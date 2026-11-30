@@ -1,0 +1,95 @@
+/**
+ * A drag handle for a pane's left edge. It holds no width of its own: the
+ * caller passes the width and bounds in and gets every change back through
+ * `onResize`, so the caller can also set the width without a drag.
+ *
+ * The handle is on the pane's LEFT edge, so moving it left widens the pane:
+ * a drag to the left and ArrowLeft both grow the width.
+ */
+
+import { cn } from "@/lib/utils";
+
+/** px per arrow-key press; Shift moves four steps at once. */
+const KEY_STEP = 16;
+
+interface Props {
+  width: number;
+  min: number;
+  max: number;
+  /** The width a double-click goes back to. */
+  defaultWidth: number;
+  /** Receives the wanted width; the caller clamps it to the bounds. */
+  onResize: (px: number) => void;
+}
+
+export function InspectorResizeHandle({
+  width,
+  min,
+  max,
+  defaultWidth,
+  onResize,
+}: Props) {
+  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    // Each move is measured from the drag's start, not accumulated.
+    const startX = e.clientX;
+    const startWidth = width;
+    const listening = new AbortController();
+    const end = () => {
+      listening.abort();
+      document.body.style.removeProperty("cursor");
+      document.body.style.removeProperty("user-select");
+    };
+    const opts = { signal: listening.signal };
+    window.addEventListener(
+      "pointermove",
+      (ev) => onResize(startWidth + startX - ev.clientX),
+      opts,
+    );
+    window.addEventListener("pointerup", end, opts);
+    window.addEventListener("pointercancel", end, opts);
+    // Keep the resize cursor and stop text selection while the pointer is
+    // over the editor or the pane rather than the thin handle.
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    const step = e.shiftKey ? KEY_STEP * 4 : KEY_STEP;
+    const next: Record<string, number> = {
+      ArrowLeft: width + step,
+      ArrowRight: width - step,
+      Home: min,
+      End: max,
+    };
+    if (!(e.key in next)) return;
+    e.preventDefault();
+    onResize(next[e.key]);
+  }
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize inspector"
+      aria-valuenow={width}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      tabIndex={0}
+      title="Drag to resize, double-click to reset"
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      onDoubleClick={() => onResize(defaultWidth)}
+      className={cn(
+        // A 6px hit area along the pane's left edge (inside it: the pane
+        // clips overflow); the line it shows on hover or focus sits just
+        // inside the pane's border. z-20 keeps it above the Grid view's
+        // sticky z-10 header cells.
+        "absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize",
+        "after:absolute after:inset-y-0 after:left-0 after:w-0.5 after:transition-colors",
+        "hover:after:bg-primary/50 focus-visible:outline-none focus-visible:after:bg-primary",
+      )}
+    />
+  );
+}
