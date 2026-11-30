@@ -337,7 +337,7 @@ capability files).
 | Async approval handler on `run_streamed` not verified | Spike it first (step 1 below). Fallback: run non-streamed, which still shows tool chips once the run ends |
 | gpt-4o-mini refuses the scene 1 request, or skips `get_logs` | Write the instructions so the agent acts like "a doer". Rehearse with the real key. The scripted model is the fallback |
 | Docker Desktop's memory use, which you hit earlier | `./demo/run down` stops the containers. The launcher starts only Postgres, Redpanda and ClickHouse |
-| Slow network on filming day | Run once beforehand: everything is cached in `demo/.tools`, uv's cache and Docker. After that the demo needs only OpenAI's API, or nothing with the scripted model |
+| Slow network on filming day | Run once beforehand: everything is cached in `demo/.tools`, uv's cache and Docker. After that the demo needs only the model APIs: OpenAI's for the copilot (none with the scripted model), and OpenRouter's for the policy assistant's default model |
 | `/v1/demo-login` is a passwordless admin | Same as now: bound to localhost, only when the kit starts the API |
 | The policy assistant runs a live model, so its wording changes from take to take | Play its scene live, never filmed, until a scripted assistant model exists (DP2 in plans/demo-assistant). A failed start hides the Assistant tab instead of stopping the demo |
 
