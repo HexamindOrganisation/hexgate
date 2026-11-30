@@ -1,5 +1,5 @@
-"""The composed-format example the policy assistant's prompt and the
-policy-store page both show: one set of files, in the format the store parses."""
+"""The policy-store page: its example files, in the format the store parses,
+and the rules it states."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from hexgate.security.modules import LinkError
 from tests.docs.test_docs_coverage import YAML_BLOCK
 
 REPO = Path(__file__).resolve().parents[2]
-PROMPT = REPO / "platform" / "assistant" / "hexgate_assistant" / "prompt.md"
 PAGE = REPO / "docs" / "policy" / "policy-store.mdx"
 
 
@@ -30,7 +29,6 @@ def _example(path: Path) -> dict[str, str]:
 def test_policy_store_example_happy_path(tmp_path):
     example = _example(PAGE)
 
-    assert _example(PROMPT) == example
     assert example.keys() == {"policy.yaml", "caps/read.yaml", "caps/refund.yaml"}
     for name, text in example.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -166,17 +164,3 @@ def test_when_a_boundary_caps_a_tool_then_only_an_allow_fence_keeps_it(
         ).outcome.value
 
     assert (refund(10), refund(5000)) == (small, large)
-
-
-GATE_RULE = ("Tools:", "Boundaries:", "Leave admission, reach and skill entries")
-
-
-def test_when_the_prompt_states_the_rule_then_the_page_states_it_word_for_word():
-    def paragraphs(path: Path) -> list[str]:
-        lines = path.read_text(encoding="utf-8").splitlines()
-        return [line for line in lines if line.startswith(GATE_RULE)]
-
-    page = paragraphs(PAGE)
-
-    assert len(page) == len(GATE_RULE)
-    assert paragraphs(PROMPT) == page

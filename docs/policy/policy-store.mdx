@@ -61,7 +61,7 @@ Tools: to deny a tool, don't grant it. A tool that no scope of the role grants (
 
 Boundaries: use a `boundary:` only to cap a grant, or when a grant cannot be moved. A boundary is an allow-list: everything it does not list is denied for every role it covers (a top-level boundary covers every agent and role, an agent's boundary all its roles, a role's boundary that role). To cap a tool, list it with `mode: allow` or `mode: approval_required` and a constraint describing what stays allowed (e.g. `args.amount <= 1000`). A tool listed with `mode: deny` is always denied in that scope, whatever its constraints.
 
-Leave admission, reach and skill entries as they are unless the user asks to change them; if asked, read policy_reference first and tell the user the dry run may not match the runtime for them.
+Admission, reach and skill entries: a dry run may not match the runtime for them; change them only on purpose.
 
 ## Single-file keys the store refuses
 
