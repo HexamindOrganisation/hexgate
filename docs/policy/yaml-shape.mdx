@@ -146,9 +146,10 @@ guards:
 
 - A guard the policy doesn't mention runs. `enabled` is required in each entry.
 - The block is agent-wide. A `guards:` under a tool entry is rejected, and every
-  role must set the same values, or `hexgate policy validate` fails.
-- With `--manifest`, `validate` also fails on a name the agent doesn't declare
-  (`unknown-guard`) or one two of its guards share (`ambiguous-guard`).
+  role must set the same values, or validation fails.
+- Checked against the agent's manifest, validation also fails on a name the
+  agent doesn't declare (`unknown-guard`) or one two of its guards share
+  (`ambiguous-guard`).
 
 What guards are, and how an agent declares them in its manifest, is in
 [guards](/concepts/guards).

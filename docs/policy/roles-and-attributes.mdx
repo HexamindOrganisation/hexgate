@@ -83,11 +83,10 @@ carrying a name you never defined. If `default` allows a tool, treat that as
 inherits `default`'s permissions. For a baseline genuinely shared by every role,
 write it as a mixin and `inherits` it, so it is explicit in the YAML.
 
-`hexgate policy validate` warns (`permissive-default`) when the `default` role
-grants something no named role grants, and (`implicit-default`) when a policy
+Validation warns (`permissive-default`) when the `default` role grants
+something no named role grants, and (`implicit-default`) when a policy
 declares roles but names none of them `default` — the loader then aliases one,
-handing its whole grant set to every undefined name. Run it with
-`--max-severity warning` in CI to make either a hard failure.
+handing its whole grant set to every undefined name.
 </Warning>
 
 Two practical limits: at most **32** distinct roles are evaluated per call (extra
