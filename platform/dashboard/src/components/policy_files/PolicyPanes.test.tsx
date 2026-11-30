@@ -137,6 +137,8 @@ describe("PolicyPanes", () => {
       const handle = renderPanes();
       expect(inspectorColumn()).toBe("40px minmax(0,1fr) 780px");
       expect(handle).toHaveAttribute("aria-valuenow", "780");
+      // The pane stops at the snap in Focus, so that is its minimum.
+      expect(handle).toHaveAttribute("aria-valuemin", "780");
       expect(screen.getByText("tree")).not.toBeVisible();
       expect(useUi.getState().inspectorWidth).toBe(INSPECTOR_WIDTH.default);
     });

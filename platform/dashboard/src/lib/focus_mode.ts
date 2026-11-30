@@ -75,12 +75,13 @@ export function useLaptop(): boolean {
 }
 
 /** Whether Esc is free to end Focus: nothing else used it, it was not
- * pressed in the editor (its search and autocomplete close on Esc), and no
- * dialog or menu is open to take it. */
+ * pressed while typing (the chat box, an input, the editor, whose search and
+ * autocomplete close on Esc) or to dismiss an IME candidate, and no dialog or
+ * menu is open to take it. */
 function escIsFree(e: KeyboardEvent): boolean {
-  if (e.defaultPrevented) return false;
-  if (e.target instanceof Element && e.target.closest(".cm-editor"))
-    return false;
+  if (e.defaultPrevented || isEditableTarget(e.target)) return false;
+  // Safari reports the Esc that ends an IME composition as keyCode 229.
+  if (e.isComposing || e.keyCode === 229) return false;
   return !document.querySelector(
     '[role="dialog"], [role="alertdialog"], [role="menu"]',
   );

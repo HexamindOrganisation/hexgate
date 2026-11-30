@@ -13,6 +13,12 @@ export function isEditableTarget(t: EventTarget | null): boolean {
   );
 }
 
+/** How the ⌘/Ctrl modifier is written on this platform, for tooltips. */
+export const MOD_KEY_LABEL =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
+    ? "⌘"
+    : "Ctrl+";
+
 /** A plain ⌘/Ctrl + `key` press: no key repeat, no Alt, and no Shift unless
  * `allowShift`, for a character some layouts type with Shift (AZERTY's "."). */
 export function isModKey(

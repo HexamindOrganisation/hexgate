@@ -216,6 +216,26 @@ describe("ChangeCard", () => {
       expect(screen.getByText("Every file parses")).toBeVisible();
     });
 
+    it("lays out wide before the first resize report", () => {
+      stubChange(Response.json(STORED));
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
+        800,
+      );
+      // An observer that never reports: the first layout is the hook's own
+      // measurement.
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      );
+      renderWithProviders(<ChangeCard projectId="p1" change={CHANGE} />);
+      expect(
+        screen.queryByRole("tab", { name: "Effect" }),
+      ).not.toBeInTheDocument();
+    });
+
     it("keeps the tabs below 640 px", () => {
       stubChange(Response.json(STORED));
       layOut(639);

@@ -115,6 +115,25 @@ describe("useFocusShortcuts", () => {
     expect(result.current).toBe(false);
   });
 
+  it("leaves Esc to the chat box and to an IME composition", () => {
+    const { result } = renderFocus();
+    enterFocus();
+    const box = document.createElement("textarea");
+    document.body.appendChild(box);
+    act(() => {
+      fireEvent.keyDown(box, { key: "Escape" });
+    });
+    expect(result.current).toBe(true);
+    box.remove();
+    act(() => {
+      fireEvent.keyDown(window, { key: "Escape", isComposing: true });
+    });
+    act(() => {
+      fireEvent.keyDown(window, { key: "Escape", keyCode: 229 });
+    });
+    expect(result.current).toBe(true);
+  });
+
   it("leaves Esc to the editor's search panel", () => {
     const { result } = renderFocus();
     enterFocus();

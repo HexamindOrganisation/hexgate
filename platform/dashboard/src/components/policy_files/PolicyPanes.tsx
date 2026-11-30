@@ -18,6 +18,7 @@ import { FolderTree } from "lucide-react";
 
 import {
   focusDragWidth,
+  focusSnap,
   focusWidth,
   RAIL_PX,
   treeWidth,
@@ -95,7 +96,8 @@ export function PolicyPanes({ tree: treePane, editor, inspector }: Props) {
       <div className="relative overflow-hidden border-l border-border bg-editor">
         <InspectorResizeHandle
           width={width}
-          min={INSPECTOR_WIDTH.min}
+          // In Focus the pane stops at the snap, so that is its minimum.
+          min={focus ? focusSnap(laptop, max) : INSPECTOR_WIDTH.min}
           max={max}
           onResize={(px) => {
             // The store is read live: the handle keeps the callback from the

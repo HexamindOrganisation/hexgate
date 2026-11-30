@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { MATRIX_MODE_TONE } from "@/lib/policy_files";
 import { verdictLabel } from "@/lib/policy";
 import { useAssistantConfig, type AssistantEditor } from "@/lib/assistant";
+import { MOD_KEY_LABEL } from "@/lib/hotkeys";
 import { useUi } from "@/lib/ui";
 
 type Tab = "assistant" | "resolved" | "lints" | "test";
@@ -160,10 +161,18 @@ export function InspectorTabs({
   const [picked, setPicked] = useState<Tab>("assistant");
   const focus = useUi((s) => s.focus);
   const toggleFocus = useUi((s) => s.toggleFocus);
-  const assistantEnabled = useAssistantConfig(projectId).data?.enabled ?? false;
+  const config = useAssistantConfig(projectId);
+  const assistantEnabled = config.data?.enabled ?? false;
   // The page opens on the assistant. The tab picked stays picked; it shows
-  // only while the platform enables it, Resolved standing in until then.
-  const tab = picked === "assistant" && !assistantEnabled ? "resolved" : picked;
+  // only while the platform enables it, Resolved standing in when it does
+  // not. Until the config answers, no tab shows, so the pane never swaps
+  // under the user once it arrives.
+  const tab: Tab | null =
+    picked !== "assistant" || assistantEnabled
+      ? picked
+      : config.isPending
+        ? null
+        : "resolved";
   const [graphOpen, setGraphOpen] = useState(false);
   const errorCount = lints.filter((l) => l.severity === "error").length;
   // Roles come from whatever resolved — a compose project has no separate role
@@ -227,7 +236,7 @@ export function InspectorTabs({
             onClick={toggleFocus}
             aria-pressed={focus}
             aria-label="Focus"
-            title={focus ? "Leave Focus (Esc)" : "Focus (⌘.)"}
+            title={focus ? "Leave Focus (Esc)" : `Focus (${MOD_KEY_LABEL}.)`}
             className={cn(
               HEADER_BUTTON,
               // An icon only, so the tabs keep their room at the default width.
