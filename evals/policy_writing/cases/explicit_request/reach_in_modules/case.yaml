@@ -1,6 +1,6 @@
 starting_project: support_bot_modules
 agent: support-bot
-request: Billing may call billing-bot as a tool freely, but a handoff to billing-bot needs a human approval. Security also wants admin-bot unreachable for every role, in a way no team capability can override.
+request: Billing may call billing-bot as a tool freely. Only billing may hand off to billing-bot, and only with a human approval. Security also wants admin-bot unreachable for every role, in a way no team capability can override.
 expect:
   changed: [policies/boundaries/org_core.yaml, roles.yaml]
   decisions:
