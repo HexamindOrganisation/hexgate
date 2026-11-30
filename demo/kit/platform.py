@@ -108,7 +108,7 @@ BIND_HOST_VAR = "HEXGATE_ASSISTANT_BIND_HOST"
 ENABLED_VAR = "HEXGATE_ASSISTANT_ENABLED"
 # The prefixes build_model() accepts (platform/assistant/hexgate_assistant/model.py), and the key each reads.
 KEY_VAR_BY_PREFIX = {"openrouter:": OPENROUTER_KEY_VAR, "openai:": OPENAI_KEY_VAR, "openai-chat:": OPENAI_KEY_VAR}
-MODEL_KEY_VARS = (OPENAI_KEY_VAR, OPENROUTER_KEY_VAR)
+MODEL_KEY_VARS = tuple(dict.fromkeys(KEY_VAR_BY_PREFIX.values()))
 UNSET = ""  # every service reads an empty value as unset
 ENABLED, DISABLED = "1", "0"
 
@@ -212,8 +212,7 @@ def _tree_stamp(rel: str) -> str:
 
 
 def _stamp_ok(name: str, stamp: str, artifact: Path) -> bool:
-    f = RUN / f"{name}.stamp"
-    return artifact.exists() and f.exists() and f.read_text() == stamp
+    return artifact.exists() and _stamp(name) == stamp
 
 
 def _set_stamp(name: str, stamp: str) -> None:
