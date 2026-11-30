@@ -54,6 +54,7 @@
             "group": "Policy",
             "pages": [
               "policy/yaml-shape",
+              "policy/policy-store",
               "policy/writing-a-policy",
               "policy/common-mistakes",
               "policy/roles-and-attributes",
