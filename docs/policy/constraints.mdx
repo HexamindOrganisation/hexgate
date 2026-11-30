@@ -503,10 +503,11 @@ scheduled run without a `HexgateContext` user is then refused.
 
 ### Dry-running a quota
 
-A dry-run sets the combined value a decision would read for `agent_usage.*` or
-`user_usage.*` ([User usage](#user-usage-user_usage)); no platform is involved.
-How a given tool takes those values is on its own page: the CLI's flags are in
-[hexgate policy](/cli/policy).
+A dry-run tool that can supply `agent_usage.*` or `user_usage.*` values
+([User usage](#user-usage-user_usage)) lets you test a cap at its limit; the
+CLI's flags are in [hexgate policy](/cli/policy). If yours can't, the value is
+missing, and a cap written as a plain comparison denies even below its limit:
+report those rows as "not run" rather than editing the cap.
 
 In a pytest suite, build the namespace with `agent_usage_namespace`, or
 `user_usage_namespace` for a user cap:
@@ -641,7 +642,8 @@ except AgentNotAdmittedError as exc:
   stays the same. A user dropped from that cache starts again from its platform
   count, or from zero without one.
 - **Dry-run** with `user_usage_namespace` and `assert_denies(..., user_usage=...)`,
-  or with a dry-run tool ([Dry-running a quota](#dry-running-a-quota)).
+  or with a dry-run tool that can supply usage values
+  ([Dry-running a quota](#dry-running-a-quota)).
 
 ## Where a constraint can live
 
