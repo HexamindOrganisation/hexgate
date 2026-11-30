@@ -345,19 +345,8 @@ def register(mcp: FastMCP, api: ApiClient) -> None:
         are missing, and a comparison on a missing value is false, so a usage
         cap such as `run.tool_calls < 20` denies even below its limit. Report
         such a deny as "not run"; never edit a cap to make a dry run pass.
-        Admission (`agent.run`), handoff reach (`agent.handoff:<target>`),
-        agent-as-tool reach (`agent.tool:<target>`) and skill keys
-        (`skill:<name>`, `skill.resource:<name>`, `skill.script:<name>`) are
-        checked as if their gate were on: an ungranted one reports deny even
-        when the gate is off and the runtime does not check that key. Each
-        gate is off until some role of the agent has an entry that switches it
-        on, in a grant or a boundary: admission by an `admission` entry,
-        handoff reach by any reach entry, agent-as-tool reach only by a reach
-        entry whose `as` includes `tool` (it does when `as:` is left out),
-        skills by a skill entry. While the agent-as-tool reach or skill
-        gate is off, the runtime decides the call by the underlying tool's own
-        `tools:` rule (the delegation tool, or the tool that loads the skill
-        such as `read_file` or `load_skill`), so dry-run that tool instead.
+        A deny on an agent.* or skill* key may not match the runtime; check
+        the policy before trusting it.
         The verdict comes from the SDK's Python evaluator, not the compiled
         WASM bundle."""
         await refuse_without_store(project_id, drafts)
