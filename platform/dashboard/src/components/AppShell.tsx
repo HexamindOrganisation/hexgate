@@ -54,7 +54,8 @@ import { useActiveBanCount, useCanManageBans } from "@/lib/bans";
 import { useLogout, useUser } from "@/lib/auth";
 import { useOrgs } from "@/lib/orgs";
 import { useProjects } from "@/lib/projects";
-import { useUi } from "@/lib/ui";
+import { isEditableTarget, isModKey } from "@/lib/hotkeys";
+import { selectSidebarCollapsed, useUi } from "@/lib/ui";
 import {
   type Mode,
   SCHEMES,
@@ -413,7 +414,7 @@ export function AppShell() {
   // state. Idempotent — won't overwrite an existing valid selection.
   useActiveBootstrap();
   // Selectors, so quickstart open/step changes don't re-render the shell.
-  const sidebarCollapsed = useUi((s) => s.sidebarCollapsed);
+  const sidebarCollapsed = useUi(selectSidebarCollapsed);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const navigate = useNavigate();
 
@@ -462,15 +463,8 @@ export function AppShell() {
   // target (an input, or the CodeMirror policy editor, which binds Ctrl-B to
   // move-cursor-left) so the shortcut never hijacks typing.
   useEffect(() => {
-    const isEditable = (t: EventTarget | null): boolean =>
-      t instanceof HTMLElement &&
-      (t.isContentEditable ||
-        ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) ||
-        t.closest(".cm-editor") !== null);
     const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || e.altKey || e.shiftKey) return;
-      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "b") return;
-      if (isEditable(e.target)) return;
+      if (!isModKey(e, "b") || isEditableTarget(e.target)) return;
       e.preventDefault();
       toggleSidebar();
     };

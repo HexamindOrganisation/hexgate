@@ -13,6 +13,7 @@ import {
   INSPECTOR_WIDTH,
   inspectorMaxFor,
   selectInspectorWidth,
+  selectSidebarCollapsed,
   useUi,
 } from "@/lib/ui";
 
@@ -21,6 +22,7 @@ describe("useUi", () => {
     window.localStorage.clear();
     useUi.setState({
       sidebarCollapsed: false,
+      focus: false,
       quickstartOpen: false,
       quickstartSeen: false,
       quickstartStep: 0,
@@ -42,6 +44,20 @@ describe("useUi", () => {
     expect(useUi.getState().sidebarCollapsed).toBe(true);
     useUi.getState().toggleSidebar();
     expect(useUi.getState().sidebarCollapsed).toBe(false);
+  });
+
+  it("toggleSidebar ends Focus instead of flipping the hidden choice", () => {
+    useUi.getState().setFocus(true);
+    expect(selectSidebarCollapsed(useUi.getState())).toBe(true);
+    useUi.getState().toggleSidebar();
+    expect(useUi.getState().focus).toBe(false);
+    expect(useUi.getState().sidebarCollapsed).toBe(false);
+  });
+
+  it("never persists Focus mode", () => {
+    useUi.getState().setFocus(true);
+    useUi.getState().toggleSidebar();
+    expect(window.localStorage.getItem("hexgate-ui")).not.toContain("focus");
   });
 
   it("persists the collapsed state to localStorage", () => {

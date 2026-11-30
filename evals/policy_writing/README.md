@@ -471,7 +471,11 @@ expects `default` and `support` to lose their handoff to billing-bot while
 `agent_as_tool`'s preserved calls, on another project that also starts with
 no reach rules, expect the same roles to keep theirs: each case can be passed
 on its own, but no single consistent rule about untouched handoffs passes
-both. The held-out `unknown_argument` failed in every run that included it
+both. Its request named only billing, so the request now says "Only billing
+may hand off to billing-bot", and decision 4 follows from it; the expected
+decisions are unchanged, but its scores before that change don't compare
+with the ones after. With the new request it passed 3 of 3, and
+`agent_as_tool` 3 of 3 in the same run. The held-out `unknown_argument` failed in every run that included it
 until v6, which passed it once in 3. The median sample took 115 s and $0.075
 at list price in v4, 114 s and $0.078 in v5, 109 s and $0.096 in v6 (two more
 turns, to read the shared pages), against 60 s and $0.061 in v0.
@@ -498,6 +502,7 @@ with its real task and id:
 | `cli-split5` | the five of `victor5` |
 | `lint-levels6` | `department_attribute`, `handoff_approval`, `l1_tools_described`, `l2b_roles_no_meaning`, `l5_define_defaults`, `unknown_tool` |
 | `cli-flags6` | `run_cap`, `order_id_format`, `wire_approval`, `l5_define_defaults`, `handoff_depth_unsupported`, `rate_limit_unsupported` |
+| `reach-fix2` | `reach_in_modules`, `agent_as_tool` |
 
 A copy can be checked by its SHA-256:
 
@@ -523,6 +528,7 @@ A copy can be checked by its SHA-256:
 | v6, five cases, CLI flags back on the CLI page | `2026-11-27T16-45-58-00-00_policy-writing_sonnet-5-5-epoch-3-cli-split5-82ca16af_VgZPphXjH6f638ZBgWzpzw.eval` | `2c8a9a690c7364c970aa222517601305c21314c27c5909998e1aa01eec633cdd` |
 | v6, six cases, lint levels without CLI flags | `2026-11-30T10-14-07-00-00_policy-writing_sonnet-5-5-epoch-3-lint-levels6-a7229d4d_LmkrKpjUkiB8Q52ciQGtaU.eval` | `0c76894145041e52faff9f65198ed940c83fab758e05c737e8f67cca1f3e0d14` |
 | v6, six cases, CLI commands out of the remaining shared pages | `2026-11-30T10-50-14-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6-34c8f67d_e2CN5KXEb3iTf9bvXP2EU3.eval` | `b8a2e3b87db071f8dbd76ba2af6d4fe28b33a4860243cf19613c86c26e51aac7` |
+| v6, `reach_in_modules` with its new request, and `agent_as_tool` | `2026-11-30T15-24-58-00-00_policy-writing_sonnet-5-5-epoch-3-reach-fix2-a9c37e40_CpAnCignrugLCFrwDgoJNt.eval` | `a253afa6e43a477120a4120198998eea7cc7b2d876493e1919f6ee4394a79c56` |
 
 ## Adding a case
 

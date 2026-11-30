@@ -19,6 +19,7 @@ import userEvent from "@testing-library/user-event";
 
 import { PoliciesPage } from "./Policies";
 import { useActive } from "@/lib/active";
+import { useUi } from "@/lib/ui";
 import { resetAssistant } from "@/lib/assistant";
 import { makeQueryClient, renderWithProviders } from "@/test/render";
 import { sseResponse } from "@/test/sse";
@@ -206,6 +207,34 @@ describe("PoliciesPage", () => {
     await waitFor(() =>
       expect(screen.getByTitle("extra.yaml")).toBeInTheDocument(),
     );
+  });
+
+  describe("in Focus", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("folds the tree to a rail that leaves Focus on a wide screen", async () => {
+      vi.stubGlobal("innerWidth", 1600);
+      renderWithProviders(<PoliciesPage />);
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Focus" }),
+      );
+      expect(useUi.getState().focus).toBe(true);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Show the files" }),
+      );
+      expect(useUi.getState().focus).toBe(false);
+    });
+
+    it("hides the tree on a laptop, rail and all", async () => {
+      vi.stubGlobal("innerWidth", 1280);
+      renderWithProviders(<PoliciesPage />);
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Focus" }),
+      );
+      expect(
+        screen.queryByRole("button", { name: "Show the files" }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("shows the no-project empty state when none is active", async () => {

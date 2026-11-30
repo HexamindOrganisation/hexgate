@@ -11,6 +11,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { PolicyLint, PolicyMatrix, ResolvedPolicy } from "@/lib/api";
 import { InspectorTabs } from "./InspectorTabs";
 import { resetAssistant } from "@/lib/assistant";
+import { useUi } from "@/lib/ui";
 import { Route, Routes } from "react-router-dom";
 import { makeQueryClient, renderWithProviders } from "@/test/render";
 import { sseResponse } from "@/test/sse";
@@ -55,9 +56,22 @@ function stubAgents(names: string[]) {
   );
 }
 
+/** A client whose assistant config has answered "disabled", so the pane
+ * shows Resolved at once. The Assistant tab's tests pass their own. */
+function assistantOff(): QueryClient {
+  const client = makeQueryClient();
+  client.setQueryData(["assistant-config", "p1"], {
+    enabled: false,
+    mode: "read_write",
+    can_write: true,
+    verified: true,
+  });
+  return client;
+}
+
 function renderInspector(
   props: Partial<Parameters<typeof InspectorTabs>[0]> = {},
-  client?: QueryClient,
+  client: QueryClient = assistantOff(),
 ) {
   return renderWithProviders(
     <InspectorTabs
@@ -321,9 +335,44 @@ describe("InspectorTabs Assistant tab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows the Focus button pressed while in Focus, and toggles it", async () => {
+    useUi.setState({ focus: true });
+    renderInspector();
+    const button = screen.getByRole("button", { name: "Focus" });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(button).toHaveAttribute("title", "Leave Focus (Esc)");
+    await userEvent.click(button);
+    expect(useUi.getState().focus).toBe(false);
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    // jsdom's navigator is not a Mac's.
+    expect(button).toHaveAttribute("title", "Focus (Ctrl+.)");
+  });
+
+  it("shows no tab until the config answers, then the Assistant", async () => {
+    stubAssistant(true);
+    renderInspector({}, makeQueryClient());
+    // Neither Resolved's grid nor the chat while the config is in flight.
+    expect(
+      screen.queryByRole("columnheader", { name: "support" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    await screen.findByRole("button", { name: "Assistant" });
+    expect(screen.getByRole("textbox")).toBeVisible();
+    expect(
+      screen.queryByRole("columnheader", { name: "support" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("is the tab the pane opens on", async () => {
+    stubAssistant(true);
+    renderInspector({}, makeQueryClient());
+    await screen.findByRole("button", { name: "Assistant" });
+    expect(screen.getByRole("textbox")).toBeVisible();
+  });
+
   it("comes first, and its chat survives a switch to Lints", async () => {
     stubAssistant(true);
-    renderInspector();
+    renderInspector({}, makeQueryClient());
     const tab = await screen.findByRole("button", { name: "Assistant" });
     const tabs = screen.getAllByRole("button");
     expect(tabs.indexOf(tab)).toBeLessThan(
@@ -380,7 +429,7 @@ describe("InspectorTabs Assistant tab", () => {
 
   it("keeps an unsent draft across a switch to Lints", async () => {
     stubAssistant(true);
-    renderInspector();
+    renderInspector({}, makeQueryClient());
     await userEvent.click(
       await screen.findByRole("button", { name: "Assistant" }),
     );
