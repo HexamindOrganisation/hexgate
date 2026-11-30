@@ -32,17 +32,22 @@ from hexgate_api.main import create_app
 
 FIRST_EVENT = b'data: {"type":"RUN_STARTED"}\n\n'
 LAST_EVENT = b'data: {"type":"RUN_FINISHED"}\n\n'
+UPSTREAM_ENV = "HEXGATE_ASSISTANT_UPSTREAM"
+DEFAULT_UPSTREAM = "http://127.0.0.1:8090"
 UPSTREAM = "http://assistant.test"
 TURNS = "/v1/assistant/projects/p1/turns"
 HEALTH = "/v1/assistant/health"
 SPA_ROUTE = "/{full_path:path}"
 HEALTH_BODY = {"status": "ok"}
 NOT_FOUND_BODY = {"detail": "Not Found"}
+EVENT_STREAM = "text/event-stream"
 WAIT_SECONDS = 5  # bounds every cross-thread wait so a regression fails, not hangs
 CHUNK_BYTES = 64 * 1024
 OVERSIZED_CHUNKS = 17
 
 Handler = Callable[[httpx.Request], httpx.Response]
+ClientFor = Callable[[Handler], TestClient]
+BodyFactory = Callable[[], bytes | Iterator[bytes]]
 
 
 def _built_dist(tmp_path, monkeypatch) -> None:
@@ -55,7 +60,7 @@ def _built_dist(tmp_path, monkeypatch) -> None:
 def _demo_app(handler: Handler, tmp_path, monkeypatch) -> FastAPI:
     """A demo app whose assistant is ``handler`` behind httpx.MockTransport."""
     _built_dist(tmp_path, monkeypatch)
-    monkeypatch.setenv("HEXGATE_ASSISTANT_UPSTREAM", UPSTREAM)
+    monkeypatch.setenv(UPSTREAM_ENV, UPSTREAM)
     app = FastAPI()
     enable_demo(
         app, assistant_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -63,18 +68,27 @@ def _demo_app(handler: Handler, tmp_path, monkeypatch) -> FastAPI:
     return app
 
 
-def _route_index(app: FastAPI, path: str) -> int:
-    return next(
+@pytest.fixture
+def client_for(tmp_path, monkeypatch) -> ClientFor:
+    return lambda handler: TestClient(_demo_app(handler, tmp_path, monkeypatch))
+
+
+def _routes_at(app: FastAPI, path: str) -> list[int]:
+    return [
         i for i, r in enumerate(app.routes) if isinstance(r, Route) and r.path == path
-    )
+    ]
+
+
+def _responding(status_code: int = 200, **kwargs: object) -> Handler:
+    return lambda _: httpx.Response(status_code, **kwargs)
+
+
+def _refusal_body(code: str) -> dict[str, dict[str, str]]:
+    return {"detail": {"code": code}}
 
 
 def _never_called(_: httpx.Request) -> httpx.Response:
     raise AssertionError("the request must not reach the assistant")
-
-
-def _health(_: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, json=HEALTH_BODY)
 
 
 def test_when_demo_off_then_assistant_paths_are_not_routed(
@@ -85,9 +99,7 @@ def test_when_demo_off_then_assistant_paths_are_not_routed(
     _built_dist(tmp_path, monkeypatch)
     mount_spa(app)
 
-    assert not any(
-        isinstance(r, Route) and r.path == ASSISTANT_ROUTE for r in app.routes
-    )
+    assert not _routes_at(app, ASSISTANT_ROUTE)
     client = TestClient(app)
     health = client.get(HEALTH)
     assert health.status_code == 404
@@ -96,17 +108,17 @@ def test_when_demo_off_then_assistant_paths_are_not_routed(
 
 
 def test_when_demo_on_then_route_precedes_spa(tmp_path, monkeypatch) -> None:
-    app = _demo_app(_health, tmp_path, monkeypatch)
+    app = _demo_app(_responding(json=HEALTH_BODY), tmp_path, monkeypatch)
 
     resp = TestClient(app).get(HEALTH)
 
     assert resp.status_code == 200
     assert resp.json() == HEALTH_BODY
-    assert _route_index(app, ASSISTANT_ROUTE) < _route_index(app, SPA_ROUTE)
+    assert _routes_at(app, ASSISTANT_ROUTE)[0] < _routes_at(app, SPA_ROUTE)[0]
 
 
 def test_turn_forwarded_with_authorization_and_body_not_cookie(
-    tmp_path, monkeypatch
+    client_for: ClientFor,
 ) -> None:
     seen: list[httpx.Request] = []
 
@@ -114,9 +126,8 @@ def test_turn_forwarded_with_authorization_and_body_not_cookie(
         seen.append(req)
         return httpx.Response(200, json={})
 
-    client = TestClient(_demo_app(handler, tmp_path, monkeypatch))
     body = b'{"message":"hi"}'
-    client.post(
+    client_for(handler).post(
         f"{TURNS}?x=1",
         content=body,
         headers={
@@ -139,7 +150,7 @@ def test_turn_forwarded_with_authorization_and_body_not_cookie(
 
 
 def test_stream_first_event_reaches_client_before_upstream_finishes(
-    tmp_path, monkeypatch
+    client_for: ClientFor,
 ) -> None:
     release = threading.Event()
     finished = threading.Event()
@@ -150,24 +161,20 @@ def test_stream_first_event_reaches_client_before_upstream_finishes(
         yield LAST_EVENT
         finished.set()
 
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            headers={"content-type": "text/event-stream", "cache-control": "no-cache"},
-            content=events(),
-        )
-
-    client = TestClient(_demo_app(handler, tmp_path, monkeypatch))
-    with client.stream("POST", TURNS, content=b'{"message":"hi"}') as resp:
+    handler = _responding(
+        headers={"content-type": EVENT_STREAM, "cache-control": "no-cache"},
+        content=events(),
+    )
+    with client_for(handler).stream("POST", TURNS, content=b'{"message":"hi"}') as resp:
         chunks = resp.iter_raw()
         assert next(chunks) == FIRST_EVENT
         assert not finished.is_set()  # the upstream is still mid-turn
         release.set()
         assert b"".join(chunks) == LAST_EVENT
-    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert resp.headers["content-type"].startswith(EVENT_STREAM)
 
 
-def test_client_disconnect_closes_upstream(tmp_path, monkeypatch) -> None:
+def test_client_disconnect_closes_upstream(client_for: ClientFor) -> None:
     closed = threading.Event()
 
     async def events() -> AsyncIterator[bytes]:
@@ -177,51 +184,40 @@ def test_client_disconnect_closes_upstream(tmp_path, monkeypatch) -> None:
         finally:
             closed.set()
 
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=events()
-        )
-
-    client = TestClient(_demo_app(handler, tmp_path, monkeypatch))
-    with client.stream("POST", TURNS, content=b"{}") as resp:
+    handler = _responding(headers={"content-type": EVENT_STREAM}, content=events())
+    with client_for(handler).stream("POST", TURNS, content=b"{}") as resp:
         assert next(resp.iter_raw()) == FIRST_EVENT
 
     assert closed.wait(WAIT_SECONDS)
 
 
-def test_response_headers_filtered(tmp_path, monkeypatch) -> None:
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            headers={
-                "content-type": "text/event-stream",
-                "cache-control": "no-cache",
-                "x-accel-buffering": "no",
-                "set-cookie": "a=b",
-            },
-            content=FIRST_EVENT,
-        )
-
-    resp = TestClient(_demo_app(handler, tmp_path, monkeypatch)).post(
-        TURNS, content=b"{}"
+def test_response_headers_filtered(client_for: ClientFor) -> None:
+    handler = _responding(
+        headers={
+            "content-type": EVENT_STREAM,
+            "cache-control": "no-cache",
+            "x-accel-buffering": "no",
+            "set-cookie": "a=b",
+        },
+        content=FIRST_EVENT,
     )
 
+    resp = client_for(handler).post(TURNS, content=b"{}")
+
     assert resp.content == FIRST_EVENT
-    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert resp.headers["content-type"].startswith(EVENT_STREAM)
     assert resp.headers["cache-control"] == "no-cache"
     for dropped in ("set-cookie", "x-accel-buffering", "content-length"):
         assert dropped not in resp.headers
 
 
-def test_unreachable_upstream_is_502(tmp_path, monkeypatch) -> None:
+def test_unreachable_upstream_is_502(client_for: ClientFor) -> None:
     def handler(req: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=req)
 
-    mocked = TestClient(_demo_app(handler, tmp_path, monkeypatch)).post(
-        TURNS, content=b"{}"
-    )
+    mocked = client_for(handler).post(TURNS, content=b"{}")
     assert mocked.status_code == 502
-    assert mocked.json() == {"detail": {"code": UNREACHABLE_CODE}}
+    assert mocked.json() == _refusal_body(UNREACHABLE_CODE)
 
     bare = FastAPI()
     bare.add_api_route(
@@ -231,7 +227,7 @@ def test_unreachable_upstream_is_502(tmp_path, monkeypatch) -> None:
     )
     real = TestClient(bare).get(HEALTH)
     assert real.status_code == 502
-    assert real.json() == {"detail": {"code": UNREACHABLE_CODE}}
+    assert real.json() == _refusal_body(UNREACHABLE_CODE)
 
 
 def _chunked_oversized_body() -> Iterator[bytes]:
@@ -240,30 +236,25 @@ def _chunked_oversized_body() -> Iterator[bytes]:
 
 
 @pytest.mark.parametrize(
-    "content",
-    [b"x" * (MAX_BODY_BYTES + 1), _chunked_oversized_body],
+    "body",
+    [lambda: b"x" * (MAX_BODY_BYTES + 1), _chunked_oversized_body],
     ids=["declared-length", "chunked"],
 )
-def test_oversized_body_is_413(content, tmp_path, monkeypatch) -> None:
-    client = TestClient(_demo_app(_never_called, tmp_path, monkeypatch))
-    body = content() if callable(content) else content
-
-    resp = client.post(TURNS, content=body)
+def test_oversized_body_is_413(body: BodyFactory, client_for: ClientFor) -> None:
+    resp = client_for(_never_called).post(TURNS, content=body())
 
     assert resp.status_code == 413
-    assert resp.json() == {"detail": {"code": TOO_LARGE_CODE}}
+    assert resp.json() == _refusal_body(TOO_LARGE_CODE)
 
 
-def test_body_at_cap_is_forwarded(tmp_path, monkeypatch) -> None:
+def test_body_at_cap_is_forwarded(client_for: ClientFor) -> None:
     sizes: list[int] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
         sizes.append(len(req.content))
         return httpx.Response(200, json={})
 
-    resp = TestClient(_demo_app(handler, tmp_path, monkeypatch)).post(
-        TURNS, content=b"x" * MAX_BODY_BYTES
-    )
+    resp = client_for(handler).post(TURNS, content=b"x" * MAX_BODY_BYTES)
 
     assert resp.status_code == 200
     assert sizes == [MAX_BODY_BYTES]
@@ -273,20 +264,17 @@ def test_body_at_cap_is_forwarded(tmp_path, monkeypatch) -> None:
     ("status_code", "body", "headers"),
     [
         (401, {"detail": "Unauthorized"}, {"www-authenticate": "Bearer"}),
-        (409, {"detail": {"code": "busy"}}, {}),
-        (503, {"detail": {"code": "disabled"}}, {}),
+        (409, _refusal_body("busy"), {}),
+        (503, _refusal_body("disabled"), {}),
         (422, {"detail": [{"loc": ["body", "message"], "msg": "too long"}]}, {}),
     ],
 )
 def test_upstream_refusals_pass_through(
-    status_code: int, body: object, headers: dict[str, str], tmp_path, monkeypatch
+    status_code: int, body: object, headers: dict[str, str], client_for: ClientFor
 ) -> None:
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(status_code, json=body, headers=headers)
+    handler = _responding(status_code, json=body, headers=headers)
 
-    resp = TestClient(_demo_app(handler, tmp_path, monkeypatch)).post(
-        TURNS, content=b"{}"
-    )
+    resp = client_for(handler).post(TURNS, content=b"{}")
 
     assert resp.status_code == status_code
     assert resp.json() == body
@@ -321,9 +309,9 @@ async def test_dot_segments_cannot_leave_assistant_prefix() -> None:
 
 
 def test_assistant_upstream_env(monkeypatch) -> None:
-    monkeypatch.delenv("HEXGATE_ASSISTANT_UPSTREAM", raising=False)
-    assert assistant_upstream() == "http://127.0.0.1:8090"
-    monkeypatch.setenv("HEXGATE_ASSISTANT_UPSTREAM", "   ")
-    assert assistant_upstream() == "http://127.0.0.1:8090"
-    monkeypatch.setenv("HEXGATE_ASSISTANT_UPSTREAM", "http://h:1/")
+    monkeypatch.delenv(UPSTREAM_ENV, raising=False)
+    assert assistant_upstream() == DEFAULT_UPSTREAM
+    monkeypatch.setenv(UPSTREAM_ENV, "   ")
+    assert assistant_upstream() == DEFAULT_UPSTREAM
+    monkeypatch.setenv(UPSTREAM_ENV, "http://h:1/")
     assert assistant_upstream() == "http://h:1"

@@ -47,8 +47,8 @@ from hexgate_api.core.spa import mount_spa
 _log = logging.getLogger(__name__)
 
 # The assistant's nginx block in prod (platform/nginx/hexgate-prod.conf:76-82).
-ASSISTANT_ROUTE = "/v1/assistant/{path:path}"
 _ASSISTANT_PREFIX = "/v1/assistant/"
+ASSISTANT_ROUTE = _ASSISTANT_PREFIX + "{path:path}"
 _UPSTREAM_ENV = "HEXGATE_ASSISTANT_UPSTREAM"
 _DEFAULT_UPSTREAM = "http://127.0.0.1:8090"
 MAX_BODY_BYTES = 1024 * 1024
