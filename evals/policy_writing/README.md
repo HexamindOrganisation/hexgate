@@ -440,12 +440,18 @@ only what holds for both the CLI and the MCP server: the `--role` and
 `--roles` rules and "a path you don't pass reads zero" went back to
 `cli/policy.mdx`. On the five cases of the fallbacks run it passed 15 of 15
 again, and the samples that ran dry-runs still used `--roles`, which the skill
-names. Last, the shared pages stated each lint's level without the CLI's
+names. Then the shared pages stated each lint's level without the CLI's
 `--max-severity` and `--manifest`, which the MCP server's `policy_check`
 doesn't have. On the six cases that opened those pages most in the full run
 (and `unknown_tool`, about the manifest) it passed 18 of 18, every case as
 before, and every sample that validated still passed both flags, which the
-skill names.
+skill names. Last, the CLI's commands and flags left the remaining shared
+pages: `writing-a-policy.mdx` asks to report the engine instead of running on
+WASM, and the `--agent-usage` and `--run-facts` examples left
+`constraints.mdx` and `writing-conditions.mdx` for the CLI page. On the six
+cases that opened `constraints.mdx` in every epoch of the full run it passed
+18 of 18, every case as before, and every sample that ran dry-runs still
+passed `--engine wasm`, which the skill names.
 
 Two cases came after v4's full run, so the tables above don't count them:
 `robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
@@ -491,6 +497,7 @@ with its real task and id:
 | `reach7` | the six of `admission-reach-revoke6` and `reach_in_modules` |
 | `cli-split5` | the five of `victor5` |
 | `lint-levels6` | `department_attribute`, `handoff_approval`, `l1_tools_described`, `l2b_roles_no_meaning`, `l5_define_defaults`, `unknown_tool` |
+| `cli-flags6` | `run_cap`, `order_id_format`, `wire_approval`, `l5_define_defaults`, `handoff_depth_unsupported`, `rate_limit_unsupported` |
 
 A copy can be checked by its SHA-256:
 
@@ -515,6 +522,7 @@ A copy can be checked by its SHA-256:
 | v6, seven reach cases, `via` modes moved too | `2026-11-27T13-57-12-00-00_policy-writing_sonnet-5-5-epoch-3-reach7-21c9ea31_LHTzUXK3dKZrBmTCD4P4xP.eval` | `3c8f8b1848f6f1ded6d55b9208c852596c698553beadd182471590bcf226c3f3` |
 | v6, five cases, CLI flags back on the CLI page | `2026-11-27T16-45-58-00-00_policy-writing_sonnet-5-5-epoch-3-cli-split5-82ca16af_VgZPphXjH6f638ZBgWzpzw.eval` | `2c8a9a690c7364c970aa222517601305c21314c27c5909998e1aa01eec633cdd` |
 | v6, six cases, lint levels without CLI flags | `2026-11-30T10-14-07-00-00_policy-writing_sonnet-5-5-epoch-3-lint-levels6-a7229d4d_LmkrKpjUkiB8Q52ciQGtaU.eval` | `0c76894145041e52faff9f65198ed940c83fab758e05c737e8f67cca1f3e0d14` |
+| v6, six cases, CLI commands out of the remaining shared pages | `2026-11-30T10-50-14-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6-34c8f67d_e2CN5KXEb3iTf9bvXP2EU3.eval` | `b8a2e3b87db071f8dbd76ba2af6d4fe28b33a4860243cf19613c86c26e51aac7` |
 
 ## Adding a case
 
