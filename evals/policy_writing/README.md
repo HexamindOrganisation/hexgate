@@ -451,7 +451,11 @@ WASM, and the `--agent-usage` and `--run-facts` examples left
 `constraints.mdx` and `writing-conditions.mdx` for the CLI page. On the six
 cases that opened `constraints.mdx` in every epoch of the full run it passed
 18 of 18, every case as before, and every sample that ran dry-runs still
-passed `--engine wasm`, which the skill names.
+passed `--engine wasm`, which the skill names. After review, those pages say
+what to do when a tool can't supply a usage value (report the row as not
+run), and the engine line follows the WASM bundles page; on the same six cases
+it passed 18 of 18 again, every sample that wrote a policy still ran its
+dry-runs on WASM and named the engine, and none reported a cap row as not run.
 
 Two cases came after v4's full run, so the tables above don't count them:
 `robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
@@ -503,6 +507,7 @@ with its real task and id:
 | `lint-levels6` | `department_attribute`, `handoff_approval`, `l1_tools_described`, `l2b_roles_no_meaning`, `l5_define_defaults`, `unknown_tool` |
 | `cli-flags6` | `run_cap`, `order_id_format`, `wire_approval`, `l5_define_defaults`, `handoff_depth_unsupported`, `rate_limit_unsupported` |
 | `reach-fix2` | `reach_in_modules`, `agent_as_tool` |
+| `cli-flags6b` | the six of `cli-flags6` |
 
 A copy can be checked by its SHA-256:
 
@@ -529,6 +534,7 @@ A copy can be checked by its SHA-256:
 | v6, six cases, lint levels without CLI flags | `2026-11-30T10-14-07-00-00_policy-writing_sonnet-5-5-epoch-3-lint-levels6-a7229d4d_LmkrKpjUkiB8Q52ciQGtaU.eval` | `0c76894145041e52faff9f65198ed940c83fab758e05c737e8f67cca1f3e0d14` |
 | v6, six cases, CLI commands out of the remaining shared pages | `2026-11-30T10-50-14-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6-34c8f67d_e2CN5KXEb3iTf9bvXP2EU3.eval` | `b8a2e3b87db071f8dbd76ba2af6d4fe28b33a4860243cf19613c86c26e51aac7` |
 | v6, `reach_in_modules` with its new request, and `agent_as_tool` | `2026-11-30T15-24-58-00-00_policy-writing_sonnet-5-5-epoch-3-reach-fix2-a9c37e40_CpAnCignrugLCFrwDgoJNt.eval` | `a253afa6e43a477120a4120198998eea7cc7b2d876493e1919f6ee4394a79c56` |
+| v6, six cases, after review of the CLI-free wording | `2026-11-30T16-02-50-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6b-f76ae79c_8uAxgTSmFaeiyySDM26eyx.eval` | `0ee8aec98d0fbe7fab25bbe120222895ad06f26e748b961eb027cd3591dbda59` |
 
 ## Adding a case
 
