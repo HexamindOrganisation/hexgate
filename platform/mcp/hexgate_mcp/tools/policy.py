@@ -343,8 +343,8 @@ def register(mcp: FastMCP, api: ApiClient) -> None:
         once per role, take that one, and say you combined them.
         There is no usage input: `run.*`, `agent_usage.*` and `user_usage.*`
         are missing, and a comparison on a missing value is false, so a usage
-        cap such as `run.tool_calls < 20` denies even below its limit. Report
-        such a deny as "not run"; never edit a cap to make a dry run pass.
+        cap such as `run.tool_calls < 20` denies even below its limit. Never
+        edit a cap to make a dry run pass.
         A deny on an agent.* or skill* key may not match the runtime; check
         the policy before trusting it.
         The verdict comes from the SDK's Python evaluator, not the compiled
