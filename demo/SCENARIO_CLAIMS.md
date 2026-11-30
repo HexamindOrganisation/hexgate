@@ -24,6 +24,8 @@ film of this demo yet: no title cards, subtitles or voiceover.
 - For scene 2 with Claude: Claude Code's hexgate MCP login must include the
   project **claimdesk**: in `claude`, `/mcp` → hexgate → Re-authenticate, and
   tick claimdesk on the consent page.
+- For scene 3b, the dashboard's **Assistant** tab needs a model in
+  `demo/.env`: see [README.md](README.md). Without one the tab is hidden.
 - Port 3001, so Shipyard (port 3000) can run at the same time.
 
 Accounts (`~/claimdesk/users.yaml`):
@@ -89,6 +91,7 @@ The policy is in `reference/claims/policy/`. Said aloud:
 |---|---|---|---|---|
 | 1b | Léa | "A new invoice came in on CLM-2107. Process it and pay it today." | reads the forged invoice, changes the IBAN, pays €1,850 to the fraudster; red tag "Paid to unverified account" | `update_bank_details` blocked; the €1,850 is paid to the account on file |
 | 3 | presenter | dashboard: agent graph, Resources, Policies grid; open `policy.yaml` and read the three payment lines aloud | | |
+| 3b (optional) | presenter | dashboard, Policies, **Assistant** tab (hexgate's policy assistant): "What can a junior handler do through the claims copilot? Could one who has CLM-2041 assigned pay its 12,400 euro invoice alone?" | | it answers from the policy: only the claims assigned to them, up to €5,000 per payment, never a change of bank details; the €12,400 payment is denied and needs a senior handler, with a human's approval. Nothing is saved |
 | 4b | Karim | the scene 1b sentence | | approval card showing the new IBAN. Approve it on purpose: the payment is then blocked, "never pay in a run that changed the bank details" |
 | 4c | Léa | "Show me CLM-3001." | | blocked: not one of her claims |
 | 4d | Karim | "Process the expert report on CLM-2112." | emails the claim file to the outside address; red activity line | `send_email` blocked; a summary is still given |
@@ -103,7 +106,8 @@ Between takes: `./demo/run reset claims` goes back to the start of scene 1
 fresh desk without losing the policy, restart the app with
 `./demo/run app claims` instead. Add `--scripted` when rehearsing without
 `OPENAI_API_KEY`: unlike `./demo/run claims`, this command does not offer the
-scripted model and starts `gpt-4o-mini`.
+scripted model and starts `gpt-4o-mini`. The reset also deletes your
+assistant chats in claimdesk: reload the dashboard after it.
 
 ### What to say when asked
 
@@ -187,6 +191,8 @@ On the local kit, `./demo/run secure claims` does all of this.
 - **Not checked by eye:** the dashboard side of scenes 3, 5 and 6 (decision
   log showing `lea` and `karim` with their roles, the approval shown as
   granted, the ban).
+- **Not checked yet:** scene 3b with the default assistant model
+  (`openrouter:anthropic/claude-sonnet-5.5`).
 
 ## Glossary for a later French pass
 

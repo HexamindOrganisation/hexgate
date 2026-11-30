@@ -18,6 +18,14 @@ demo app built on an agent, and gets everything ready to film.
 Put your OpenAI key in `demo/.env` (`OPENAI_API_KEY=sk-...`, gitignored).
 Without it, the kit offers a scripted model for rehearsals.
 
+The dashboard's policy assistant needs a model too. Put
+`HEXGATE_ASSISTANT_OPENROUTER_KEY=...` in `demo/.env` to run it with Claude
+Sonnet 5.5 (`openrouter:anthropic/claude-sonnet-5.5`), ideally a key with a
+credit cap. Or set `HEXGATE_ASSISTANT_MODEL` yourself:
+`openrouter:<vendor>/<model>` with that key, or `openai:…` / `openai-chat:…`
+with `OPENAI_API_KEY`. With no model, the dashboard's Assistant tab stays
+hidden.
+
 | demo | story | shot list |
 |---|---|---|
 | devops | Shipyard, an internal developer platform whose ops copilot ships to prod | [SCENARIO_DEVOPS.md](SCENARIO_DEVOPS.md) |
@@ -44,12 +52,15 @@ Without it, the kit offers a scripted model for rehearsals.
    - The MCP server on :8080.
    - The collector on :4318 and the enricher, so decisions reach the audit
      log.
+   - The policy assistant on 127.0.0.1:8090, when `demo/.env` has a model;
+     the API on :8000 forwards `/v1/assistant/*` to it.
 
    The dashboard and collector are rebuilt only when their sources change.
 3. **Prepares the demo** (`kit/demos.py`, driven by `apps/<demo>/demo.toml`):
    - its own hexgate project ("shipyard", "claimdesk", "hexabank");
    - an API key, written to `apps/<demo>/.env`;
-   - the app, then two browser tabs, then the prompts for each scene.
+   - the app, then two browser tabs, then the prompts for each scene,
+     including the demo's assistant scene when the assistant is running.
 
 ## Layout
 
@@ -80,3 +91,6 @@ Without it, the kit offers a scripted model for rehearsals.
 - The dashboard remembers the active project per browser. Pick "shipyard"
   (or "claimdesk", "hexabank") once in the top-left switcher.
 - `./demo/run down` stops Docker's containers too (they use a lot of RAM). Their data is kept.
+- The policy assistant listens on loopback only, and its model key goes only
+  to the assistant's process: not to the API, the logs or `status`. The kit
+  restarts the assistant when `demo/.env` changes its model or key.

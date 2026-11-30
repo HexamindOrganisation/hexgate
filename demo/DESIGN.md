@@ -45,7 +45,7 @@ The other commands are for between takes:
 | command | does |
 |---|---|
 | `./demo/run devops` | skip the menu |
-| `./demo/run reset devops` | back to the start of scene 1: agent code, policy, registration, audit rows, app state |
+| `./demo/run reset devops` | back to the start of scene 1: agent code, policy, registration, audit rows, assistant chats, app state |
 | `./demo/run secure devops` | do scene 2 without Claude (rehearsal or fallback) |
 | `./demo/run status` | what is installed and running, with ports |
 | `./demo/run down` | stop everything, including the Docker containers |
@@ -101,6 +101,15 @@ per demo.
     existing `make` targets; the API on :8000 in demo mode (`HEXGATE_DEMO=1`)
     serving the built dashboard; the MCP server on :8080; the collector on :4318
     and the enricher.
+  - Starts the policy assistant on 127.0.0.1:8090 when `demo/.env` names a
+    model, before the API. The API gets `HEXGATE_ASSISTANT_ENABLED=1` only when
+    the assistant came up healthy with a model, and `0` otherwise, so the
+    Assistant tab never shows with nothing behind it. In demo mode the API
+    forwards `/v1/assistant/*` to it, as nginx does in a deploy.
+  - Restarts the assistant when its model or key changes, and the API when its
+    flag changes. Both are tracked by stamps in `demo/.run`: the API's holds
+    `1` or `0`, the assistant's a truncated hash of its model settings, never
+    the key.
   - Builds the dashboard and the collector once, and rebuilds them only when
     their sources change (it keeps a hash of each source tree).
   - Writes logs and pids to `demo/.run/`. Stopping kills each whole process
@@ -184,6 +193,14 @@ model (the scratchpad `fake_model_run.py`, made into a module) can stand in
 for rehearsals and for anyone without a key. The launcher asks which one to
 use, and the app shows "scripted model" in its footer so nobody mistakes a
 rehearsal for a real run.
+
+The dashboard's policy assistant has its own model, separate from the apps'.
+By default it is `DEFAULT_ASSISTANT_MODEL` in `kit/platform.py`, Claude Sonnet
+5.5 on OpenRouter (`openrouter:anthropic/claude-sonnet-5.5`), so the demo runs
+what staging runs. It runs when `demo/.env` has
+`HEXGATE_ASSISTANT_OPENROUTER_KEY`; `HEXGATE_ASSISTANT_MODEL` overrides it.
+`OPENAI_API_KEY` alone doesn't start the assistant. The key goes only into
+the assistant's process.
 
 ### The interface
 
@@ -322,6 +339,7 @@ capability files).
 | Docker Desktop's memory use, which you hit earlier | `./demo/run down` stops the containers. The launcher starts only Postgres, Redpanda and ClickHouse |
 | Slow network on filming day | Run once beforehand: everything is cached in `demo/.tools`, uv's cache and Docker. After that the demo needs only OpenAI's API, or nothing with the scripted model |
 | `/v1/demo-login` is a passwordless admin | Same as now: bound to localhost, only when the kit starts the API |
+| The policy assistant runs a live model, so its wording changes from take to take | Play its scene live, never filmed, until a scripted assistant model exists (DP2 in plans/demo-assistant). A failed start hides the Assistant tab instead of stopping the demo |
 
 ## Build order
 
@@ -345,3 +363,6 @@ capability files).
 3. **Login:** users and roles come from `users.yaml`; the signed-in user shows
    at the bottom of the sidebar.
 4. **Name and look:** open until the mockup is reviewed.
+5. **Assistant model:** `openrouter:anthropic/claude-sonnet-5.5` on
+   `HEXGATE_ASSISTANT_OPENROUTER_KEY`, unless `demo/.env` sets
+   `HEXGATE_ASSISTANT_MODEL` (DP1).

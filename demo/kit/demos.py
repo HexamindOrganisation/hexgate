@@ -14,8 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kit import platform, procs, ui
-from kit.api import Api, forget_agent
-from kit.paths import API, APPS, DEMO, ENV_FILE, REFERENCE, REPO
+from kit.api import Api, forget_agent, psql
+from kit.paths import API, APPS, ASSISTANT_DB, DEMO_USER_ID, ENV_FILE, REFERENCE, REPO
+from kit.platform import read_env
 
 
 @dataclass
@@ -78,18 +79,6 @@ def get(key: str) -> Demo:
 
 
 # ------------------------------------------------------------ env files
-
-
-def read_env(path: Path) -> dict[str, str]:
-    if not path.exists():
-        return {}
-    out = {}
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, _, v = line.partition("=")
-            out[k.strip()] = v.strip().strip('"').strip("'")
-    return out
 
 
 def openai_key_set() -> bool:
@@ -289,10 +278,51 @@ def _next_steps(demo: Demo) -> None:
     print()
     ui.info(f"first time in {demo.shown_dir}: claude asks to use the folder's hexgate MCP server")
     ui.info(f"(.mcp.json): say yes; then /mcp → hexgate → Authenticate, tick “{demo.project}”")
+    _assistant_step(demo)
     print()
     print(
         f"  between takes: {ui.bold('./demo/run reset ' + demo.key)}     skip scene 2: {ui.bold('./demo/run secure ' + demo.key)}"
     )
+
+
+def _assistant_step(demo: Demo) -> None:
+    """The demo's assistant scene, printed only when the assistant can play it."""
+    assistant = demo.prompts.get("assistant", "")
+    if not assistant:
+        return
+    print()
+    if not platform.assistant_running():
+        ui.info("assistant scene skipped: the assistant isn't running (see ./demo/run status)")
+        return
+    print(
+        ui.bold(f"Scene {demo.prompts.get('assistant_scene', '')}")
+        + f"  dashboard → Policies → Assistant tab (project “{demo.project}”), ask:"
+    )
+    for line in assistant.splitlines():
+        print("  " + ui.violet(line))
+
+
+_ASSISTANT_CHATS_SQL = """\\connect {db}
+DO $$
+BEGIN
+  -- The assistant creates its tables when it first starts; none yet means no chats.
+  IF to_regclass('public.assistant_session') IS NOT NULL THEN
+    DELETE FROM assistant_message WHERE session_id IN
+      (SELECT id FROM assistant_session WHERE user_id = '{user}' AND project_id = '{project}');
+    DELETE FROM assistant_session WHERE user_id = '{user}' AND project_id = '{project}';
+  END IF;
+END $$;
+"""
+
+
+def forget_assistant_chats(project_id: str) -> None:
+    """Delete the demo user's assistant chats in this project (sessions and their messages)."""
+    try:
+        psql(_ASSISTANT_CHATS_SQL.format(db=ASSISTANT_DB, user=DEMO_USER_ID, project=project_id))
+    except subprocess.CalledProcessError:
+        ui.warn("assistant chats not touched: no assistant database yet")
+        return
+    ui.ok("assistant chats deleted")
 
 
 def reset(demo: Demo) -> None:
@@ -303,7 +333,7 @@ def reset(demo: Demo) -> None:
         shutil.copyfile(demo.ref / "agent_original.py", demo.dir / demo.agent_file)
     ui.ok(f"{demo.agent_file} restored (unprotected)")
     if not platform.is_up():
-        ui.warn("platform not running: policy, registration and audit rows not touched")
+        ui.warn("platform not running: policy, registration, audit rows and assistant chats not touched")
         return
     api = Api()
     project_id = api.ensure_project(demo.project)
@@ -311,6 +341,7 @@ def reset(demo: Demo) -> None:
     ui.ok(f"policy files deleted ({len(removed)})" if removed else "no policy files")
     forget_agent(project_id, demo.agent)
     ui.ok(f"{demo.agent} registration and audit rows deleted")
+    forget_assistant_chats(project_id)
     if app_post(demo, "/api/admin/reset"):
         ui.ok("app state reset (services, chats)")
     if not demo.workspace:
@@ -366,7 +397,7 @@ def put_policy(demo: Demo, policy: Path) -> None:
 
 def status() -> None:
     ui.step("status")
-    for name in ("api", "mcp", "collector", "enricher", *[d.proc for d in all_demos()]):
+    for name in (*platform.ALL_SERVICES, *[d.proc for d in all_demos()]):
         pid = procs.running(name)
         print(
             f"  {name:<12} {ui.green('running') if pid else ui.dim('stopped')}"
@@ -378,3 +409,13 @@ def status() -> None:
     print(
         f"  {'openai key':<12} {ui.green('set in demo/.env') if openai_key_set() else ui.yellow('missing (demo/.env)')}"
     )
+    print(f"  {'asst model':<12} {_assistant_model_status()}")
+
+
+def _assistant_model_status() -> str:
+    """The model's name, never a key value (G4)."""
+    try:
+        model = platform.resolve_assistant_model(platform.assistant_settings())
+    except platform.AssistantModelError as e:
+        return ui.yellow(str(e))
+    return ui.green(model.name) if model else ui.yellow("none: Assistant tab hidden (see demo/README.md)")
