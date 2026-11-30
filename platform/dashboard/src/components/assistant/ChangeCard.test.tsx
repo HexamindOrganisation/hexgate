@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { AssistantChange } from "@/lib/assistant";
@@ -169,5 +169,85 @@ describe("ChangeCard", () => {
     expect(
       screen.getByText("The change's effect could not be loaded."),
     ).toBeInTheDocument();
+  });
+
+  describe("in a pane the user widened", () => {
+    /** Lays the card out `width` px wide and reports it, as the browser's
+     * ResizeObserver does on observe and on every resize. */
+    function layOut(initial: number) {
+      let width = initial;
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+        () => width,
+      );
+      const callbacks: (() => void)[] = [];
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(cb: () => void) {
+            callbacks.push(cb);
+          }
+          observe() {
+            callbacks.forEach((cb) => cb());
+          }
+          disconnect() {}
+        },
+      );
+      return (next: number) => {
+        width = next;
+        act(() => callbacks.forEach((cb) => cb()));
+      };
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("puts the checks and the effect beside the diff from 640 px", async () => {
+      stubChange(Response.json(STORED));
+      layOut(640);
+      renderWithProviders(<ChangeCard projectId="p1" change={CHANGE} />);
+      expect(
+        screen.queryByRole("tab", { name: "Effect" }),
+      ).not.toBeInTheDocument();
+      expect(
+        await screen.findByText(/billing · member · refund_order/),
+      ).toBeVisible();
+      expect(screen.getByLabelText("after")).toHaveTextContent(
+        "refund_cap: 500",
+      );
+      expect(screen.getByText("Every file parses")).toBeVisible();
+    });
+
+    it("keeps the tabs below 640 px", () => {
+      stubChange(Response.json(STORED));
+      layOut(639);
+      renderWithProviders(<ChangeCard projectId="p1" change={CHANGE} />);
+      expect(screen.getByRole("tab", { name: "Effect" })).toBeInTheDocument();
+    });
+
+    it("keeps the Effect view across a wide spell", async () => {
+      stubChange(Response.json(STORED));
+      const resize = layOut(400);
+      renderWithProviders(<ChangeCard projectId="p1" change={CHANGE} />);
+      await userEvent.click(screen.getByRole("tab", { name: "Effect" }));
+      resize(800);
+      resize(400);
+      expect(screen.getByRole("tab", { name: "Effect" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    it("keeps the picked file when the pane narrows", async () => {
+      stubChange(Response.json(STORED));
+      const resize = layOut(800);
+      renderWithProviders(<ChangeCard projectId="p1" change={CHANGE} />);
+      await userEvent.click(
+        screen.getByRole("tab", { name: /caps\/new\.yaml/ }),
+      );
+      resize(400);
+      expect(screen.getByRole("tab", { name: "Effect" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("tab", { name: /caps\/new\.yaml/ }),
+      ).toHaveAttribute("aria-selected", "true");
+    });
   });
 });

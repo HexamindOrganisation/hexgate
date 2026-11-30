@@ -73,7 +73,7 @@ function stubWorkspace(): void {
 
 describe("AppShell", () => {
   beforeEach(() => {
-    useUi.setState({ sidebarCollapsed: false });
+    useUi.setState({ sidebarCollapsed: false, focus: false });
     act(() => {
       useActive.setState({
         activeOrgId: ORG_A.id,
@@ -390,6 +390,23 @@ describe("AppShell", () => {
       fireEvent.keyDown(window, { key: "b", ctrlKey: true, altKey: true });
     });
     expect(useUi.getState().sidebarCollapsed).toBe(before); // neither toggled
+  });
+
+  it("shows icons in Focus mode and keeps the user's own choice", async () => {
+    renderWithProviders(<AppShell />);
+    await waitFor(() => expect(screen.getByText("Agents")).toBeInTheDocument());
+
+    act(() => useUi.getState().setFocus(true));
+    expect(screen.queryByText("Agents")).not.toBeInTheDocument();
+    expect(useUi.getState().sidebarCollapsed).toBe(false);
+
+    // ⌘B ends Focus rather than flip the hidden flag.
+    act(() => {
+      fireEvent.keyDown(window, { key: "b", metaKey: true });
+    });
+    expect(useUi.getState().focus).toBe(false);
+    expect(useUi.getState().sidebarCollapsed).toBe(false);
+    expect(screen.getByText("Agents")).toBeInTheDocument();
   });
 
   it("shows the signed-in user and signs out", async () => {

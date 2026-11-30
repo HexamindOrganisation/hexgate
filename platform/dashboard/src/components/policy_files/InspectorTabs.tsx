@@ -5,6 +5,8 @@ import {
   FlaskConical,
   Info,
   ListChecks,
+  Maximize2,
+  Minimize2,
   Network,
   Sparkles,
 } from "lucide-react";
@@ -23,8 +25,13 @@ import { cn } from "@/lib/utils";
 import { MATRIX_MODE_TONE } from "@/lib/policy_files";
 import { verdictLabel } from "@/lib/policy";
 import { useAssistantConfig, type AssistantEditor } from "@/lib/assistant";
+import { useUi } from "@/lib/ui";
 
 type Tab = "assistant" | "resolved" | "lints" | "test";
+
+/** The header's action buttons, Graph and Focus. */
+const HEADER_BUTTON =
+  "inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground";
 
 function modeBadge(mode: string | undefined) {
   if (mode === "allow" || mode === "deny" || mode === "approval_required") {
@@ -150,9 +157,12 @@ export function InspectorTabs({
    * graph opens in a new tab so they survive. */
   editor: AssistantEditor;
 }) {
-  const [picked, setPicked] = useState<Tab>("resolved");
+  const [picked, setPicked] = useState<Tab>("assistant");
+  const focus = useUi((s) => s.focus);
+  const toggleFocus = useUi((s) => s.toggleFocus);
   const assistantEnabled = useAssistantConfig(projectId).data?.enabled ?? false;
-  // The tab picked stays picked; it shows only while the platform enables it.
+  // The page opens on the assistant. The tab picked stays picked; it shows
+  // only while the platform enables it, Resolved standing in until then.
   const tab = picked === "assistant" && !assistantEnabled ? "resolved" : picked;
   const [graphOpen, setGraphOpen] = useState(false);
   const errorCount = lints.filter((l) => l.severity === "error").length;
@@ -166,49 +176,67 @@ export function InspectorTabs({
   return (
     <div className="h-full flex flex-col">
       <div className="flex items-center gap-1 px-2 py-2 border-b border-border">
-        {assistantEnabled && (
+        {/* The tabs scroll in a narrow pane; Graph and Focus always show. */}
+        <div className="scrollbar-hover flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {assistantEnabled && (
+            <TabButton
+              active={tab === "assistant"}
+              onClick={() => setPicked("assistant")}
+              Icon={Sparkles}
+              label="Assistant"
+            />
+          )}
           <TabButton
-            active={tab === "assistant"}
-            onClick={() => setPicked("assistant")}
-            Icon={Sparkles}
-            label="Assistant"
+            active={tab === "resolved"}
+            onClick={() => setPicked("resolved")}
+            Icon={ListChecks}
+            label="Resolved"
           />
-        )}
-        <TabButton
-          active={tab === "resolved"}
-          onClick={() => setPicked("resolved")}
-          Icon={ListChecks}
-          label="Resolved"
-        />
-        <TabButton
-          active={tab === "lints"}
-          onClick={() => setPicked("lints")}
-          Icon={AlertTriangle}
-          label="Lints"
-          count={lints.length}
-          danger={errorCount > 0}
-        />
-        <TabButton
-          active={tab === "test"}
-          onClick={() => setPicked("test")}
-          Icon={FlaskConical}
-          label="Test"
-        />
-        {previewing && (
-          <span className="text-[10px] text-muted-foreground animate-pulse">
-            previewing…
-          </span>
-        )}
-        {modular && (
+          <TabButton
+            active={tab === "lints"}
+            onClick={() => setPicked("lints")}
+            Icon={AlertTriangle}
+            label="Lints"
+            count={lints.length}
+            danger={errorCount > 0}
+          />
+          <TabButton
+            active={tab === "test"}
+            onClick={() => setPicked("test")}
+            Icon={FlaskConical}
+            label="Test"
+          />
+          {previewing && (
+            <span className="text-[10px] text-muted-foreground animate-pulse">
+              previewing…
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {modular && (
+            <button
+              onClick={() => setGraphOpen(true)}
+              title="Open an agent's graph"
+              className={HEADER_BUTTON}
+            >
+              <Network size={13} />
+              Graph
+            </button>
+          )}
           <button
-            onClick={() => setGraphOpen(true)}
-            title="Open an agent's graph"
-            className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            onClick={toggleFocus}
+            aria-pressed={focus}
+            aria-label="Focus"
+            title={focus ? "Leave Focus (Esc)" : "Focus (⌘.)"}
+            className={cn(
+              HEADER_BUTTON,
+              // An icon only, so the tabs keep their room at the default width.
+              "px-1.5 aria-pressed:bg-accent aria-pressed:text-foreground",
+            )}
           >
-            <Network size={13} />
-            Graph
+            {focus ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </button>
-        )}
+        </div>
       </div>
       {graphOpen && (
         // Graphs are per agent: pick one and open its hub.

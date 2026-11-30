@@ -11,6 +11,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { PolicyLint, PolicyMatrix, ResolvedPolicy } from "@/lib/api";
 import { InspectorTabs } from "./InspectorTabs";
 import { resetAssistant } from "@/lib/assistant";
+import { useUi } from "@/lib/ui";
 import { Route, Routes } from "react-router-dom";
 import { makeQueryClient, renderWithProviders } from "@/test/render";
 import { sseResponse } from "@/test/sse";
@@ -319,6 +320,23 @@ describe("InspectorTabs Assistant tab", () => {
     expect(
       screen.queryByRole("button", { name: "Assistant" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the Focus button pressed while in Focus, and toggles it", async () => {
+    useUi.setState({ focus: true });
+    renderInspector();
+    const button = screen.getByRole("button", { name: "Focus" });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(button);
+    expect(useUi.getState().focus).toBe(false);
+    expect(button).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("is the tab the pane opens on", async () => {
+    stubAssistant(true);
+    renderInspector();
+    await screen.findByRole("button", { name: "Assistant" });
+    expect(screen.getByRole("textbox")).toBeVisible();
   });
 
   it("comes first, and its chat survives a switch to Lints", async () => {
