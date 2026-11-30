@@ -534,7 +534,7 @@ async def test_when_a_tool_result_fills_the_context_then_context_full_and_the_tu
 ):
     mcp.results["policy_resolve"] = "y" * 40_000
     # Room for the prefix and the message, not for the tool result.
-    small = replace(settings, context_tokens=8_000)
+    small = replace(settings, context_tokens=9_000)
 
     events = await run_turn(small, mcp, key, tool_then_text)
 
