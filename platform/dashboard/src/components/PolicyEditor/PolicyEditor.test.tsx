@@ -43,4 +43,27 @@ describe("PolicyEditor", () => {
     );
     expect(container.querySelector('[aria-readonly="true"]')).not.toBeNull();
   });
+
+  it("paints the assistant's lines and clears them when they go", () => {
+    const lines = (c: HTMLElement) =>
+      [...c.querySelectorAll(".cm-line")].map((l) =>
+        l.classList.contains("cm-assistant-line"),
+      );
+    const { container, rerender } = render(
+      <PolicyEditor
+        value={"a\nb\nc"}
+        onChange={() => {}}
+        assistantLines={[2]}
+      />,
+    );
+    expect(lines(container)).toEqual([false, true, false]);
+    rerender(
+      <PolicyEditor
+        value={"a\nb\nc"}
+        onChange={() => {}}
+        assistantLines={null}
+      />,
+    );
+    expect(lines(container)).toEqual([false, false, false]);
+  });
 });
