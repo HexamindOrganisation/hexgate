@@ -294,6 +294,8 @@ def _assistant_step(demo: Demo) -> None:
     if not platform.assistant_running():
         ui.info("assistant scene skipped: the assistant isn't running (see ./demo/run status)")
         return
+    if starts_from := demo.prompts.get("assistant_starts_from"):
+        print(f"first: {ui.bold(starts_from)}")
     print(
         ui.bold(f"Scene {demo.prompts.get('assistant_scene', '')}")
         + f"  dashboard → Policies → Assistant tab (project “{demo.project}”), ask:"
