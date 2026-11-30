@@ -15,13 +15,14 @@ import { InspectorResizeHandle } from "./InspectorResizeHandle";
 function Harness() {
   const width = useUi((s) => s.inspectorWidth);
   const setWidth = useUi((s) => s.setInspectorWidth);
+  const reset = useUi((s) => s.resetInspectorWidth);
   return (
     <InspectorResizeHandle
       width={width}
       min={INSPECTOR_WIDTH.min}
       max={INSPECTOR_WIDTH.max}
-      defaultWidth={INSPECTOR_WIDTH.default}
       onResize={setWidth}
+      onReset={reset}
     />
   );
 }

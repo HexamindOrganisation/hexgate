@@ -61,8 +61,11 @@ interface UiState {
    * page's layout). Set by the page as it lays out; not persisted. */
   inspectorMaxWidth: number;
   /** Set the inspector's width, clamped between the minimum and the current
-   * max. Every change goes through here: drag, keys, reset, the page. */
+   * max: drag, keys, the page. A request that leaves the shown width as it
+   * is stores nothing, so a capped wider width survives. */
   setInspectorWidth: (px: number) => void;
+  /** Back to the default width, whatever is stored. */
+  resetInspectorWidth: () => void;
   setInspectorMaxWidth: (px: number) => void;
 }
 
@@ -90,9 +93,19 @@ export const useUi = create<UiState>()(
       inspectorWidth: INSPECTOR_WIDTH.default,
       inspectorMaxWidth: INSPECTOR_WIDTH.max,
       setInspectorWidth: (px) =>
-        set((s) => ({
-          inspectorWidth: clamp(px, INSPECTOR_WIDTH.min, s.inspectorMaxWidth),
-        })),
+        set((s) => {
+          const next = clamp(px, INSPECTOR_WIDTH.min, s.inspectorMaxWidth);
+          // Nothing changes on screen (e.g. ArrowLeft at a capped max): keep
+          // a wider stored width for a wider window rather than overwriting
+          // it with the cap.
+          return next === selectInspectorWidth(s)
+            ? {}
+            : { inspectorWidth: next };
+        }),
+      // Not through setInspectorWidth: its "nothing changes on screen" guard
+      // would keep a wide stored width that a reset is meant to drop.
+      resetInspectorWidth: () =>
+        set({ inspectorWidth: INSPECTOR_WIDTH.default }),
       setInspectorMaxWidth: (px) => set({ inspectorMaxWidth: px }),
     }),
     {

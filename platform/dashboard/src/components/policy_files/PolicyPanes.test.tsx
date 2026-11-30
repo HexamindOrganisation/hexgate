@@ -79,6 +79,37 @@ describe("PolicyPanes", () => {
     expect(handle).toHaveAttribute("aria-valuenow", "900");
   });
 
+  it("keeps a stored width wider than the max when a key asks past it", () => {
+    useUi.setState({ inspectorWidth: 900 });
+    const resize = layoutAt(1200);
+    const handle = renderPanes();
+
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    fireEvent.keyDown(handle, { key: "End" });
+    expect(useUi.getState().inspectorWidth).toBe(900);
+    resize(2000);
+    expect(handle).toHaveAttribute("aria-valuenow", "900");
+  });
+
+  it("keeps the stored width when the max is the minimum and a key asks narrower", () => {
+    useUi.setState({ inspectorWidth: 700 });
+    // 800 - 320 editor floor - 240 tree is under the minimum: max = 320.
+    layoutAt(800);
+    const handle = renderPanes();
+
+    fireEvent.keyDown(handle, { key: "Home" });
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(useUi.getState().inspectorWidth).toBe(700);
+  });
+
+  it("resets a stored width wider than the max on a double-click", () => {
+    useUi.setState({ inspectorWidth: 700 });
+    // 910 - 320 editor floor - 240 tree = 350: under the 380 default.
+    layoutAt(910);
+    fireEvent.doubleClick(renderPanes());
+    expect(useUi.getState().inspectorWidth).toBe(INSPECTOR_WIDTH.default);
+  });
+
   it("holds a drag and the End key under the floor-derived max", () => {
     layoutAt(1100);
     const handle = renderPanes();

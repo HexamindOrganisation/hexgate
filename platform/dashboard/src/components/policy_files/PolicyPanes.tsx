@@ -32,6 +32,7 @@ export function PolicyPanes({ tree, editor, inspector }: Props) {
   const max = useUi((s) => s.inspectorMaxWidth);
   const setWidth = useUi((s) => s.setInspectorWidth);
   const setMax = useUi((s) => s.setInspectorMaxWidth);
+  const reset = useUi((s) => s.resetInspectorWidth);
   const grid = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -61,8 +62,8 @@ export function PolicyPanes({ tree, editor, inspector }: Props) {
           width={width}
           min={INSPECTOR_WIDTH.min}
           max={max}
-          defaultWidth={INSPECTOR_WIDTH.default}
           onResize={setWidth}
+          onReset={reset}
         />
         {inspector}
       </div>
