@@ -8,7 +8,13 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { useUi } from "@/lib/ui";
+import {
+  EDITOR_MIN_WIDTH,
+  INSPECTOR_WIDTH,
+  inspectorMaxFor,
+  selectInspectorWidth,
+  useUi,
+} from "@/lib/ui";
 
 describe("useUi", () => {
   beforeEach(() => {
@@ -18,6 +24,8 @@ describe("useUi", () => {
       quickstartOpen: false,
       quickstartSeen: false,
       quickstartStep: 0,
+      inspectorWidth: INSPECTOR_WIDTH.default,
+      inspectorMaxWidth: INSPECTOR_WIDTH.max,
     });
   });
 
@@ -68,5 +76,47 @@ describe("useUi", () => {
     expect(useUi.getState().quickstartStep).toBe(3);
     useUi.getState().closeQuickstart({ reset: true });
     expect(useUi.getState().quickstartStep).toBe(0);
+  });
+
+  it("starts the inspector at its default width, max unconstrained", () => {
+    const initial = useUi.getInitialState();
+    expect(initial.inspectorWidth).toBe(INSPECTOR_WIDTH.default);
+    expect(initial.inspectorMaxWidth).toBe(INSPECTOR_WIDTH.max);
+  });
+
+  it("clamps a width set from the page to the inspector's bounds", () => {
+    const { setInspectorWidth } = useUi.getState();
+    setInspectorWidth(10_000);
+    expect(useUi.getState().inspectorWidth).toBe(INSPECTOR_WIDTH.max);
+    setInspectorWidth(0);
+    expect(useUi.getState().inspectorWidth).toBe(INSPECTOR_WIDTH.min);
+    setInspectorWidth(500.4);
+    expect(useUi.getState().inspectorWidth).toBe(500);
+  });
+
+  it("clamps a width set from the page to the current max", () => {
+    useUi.getState().setInspectorMaxWidth(600);
+    useUi.getState().setInspectorWidth(780);
+    expect(useUi.getState().inspectorWidth).toBe(600);
+  });
+
+  it("shows the stored width held under the current max", () => {
+    useUi.setState({ inspectorWidth: 900, inspectorMaxWidth: 500 });
+    expect(selectInspectorWidth(useUi.getState())).toBe(500);
+    expect(useUi.getState().inspectorWidth).toBe(900);
+  });
+
+  it("derives the max from the editor's floor, within the bounds", () => {
+    // 1600 - 320 editor floor - 240 tree = 1040, over the 960 bound.
+    expect(inspectorMaxFor(1600, 240)).toBe(INSPECTOR_WIDTH.max);
+    expect(inspectorMaxFor(1200, 240)).toBe(1200 - EDITOR_MIN_WIDTH - 240);
+    // Too narrow for both: the inspector's minimum wins.
+    expect(inspectorMaxFor(700, 240)).toBe(INSPECTOR_WIDTH.min);
+  });
+
+  it("persists the inspector width to localStorage", () => {
+    useUi.getState().setInspectorWidth(512);
+    const state = JSON.parse(window.localStorage.getItem("hexgate-ui")!).state;
+    expect(state.inspectorWidth).toBe(512);
   });
 });
