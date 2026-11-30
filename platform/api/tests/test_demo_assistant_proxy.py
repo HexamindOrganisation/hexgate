@@ -308,6 +308,37 @@ async def test_dot_segments_cannot_leave_assistant_prefix() -> None:
     assert resp.status_code == 404
 
 
+async def test_client_leaving_mid_upload_is_not_forwarded() -> None:
+    messages = iter(
+        [
+            {"type": "http.request", "body": b"{", "more_body": True},
+            {"type": "http.disconnect"},
+        ]
+    )
+
+    async def receive() -> Message:
+        return next(messages)
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": TURNS,
+            "raw_path": TURNS.encode(),
+            "query_string": b"",
+            "headers": [],
+        },
+        receive,
+    )
+    proxy = AssistantProxy(
+        httpx.AsyncClient(transport=httpx.MockTransport(_never_called)), UPSTREAM
+    )
+
+    resp = await proxy.forward(request)
+
+    assert resp.status_code == 400
+
+
 def test_assistant_upstream_env(monkeypatch) -> None:
     monkeypatch.delenv(UPSTREAM_ENV, raising=False)
     assert assistant_upstream() == DEFAULT_UPSTREAM

@@ -41,6 +41,7 @@ import httpx
 from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 from hexgate_api.core.spa import mount_spa
 
@@ -119,6 +120,9 @@ class AssistantProxy:
             body = await _read_capped(request, MAX_BODY_BYTES)
         except _BodyTooLarge:
             return _refusal(status.HTTP_413_CONTENT_TOO_LARGE, TOO_LARGE_CODE)
+        except ClientDisconnect:
+            _log.debug("client left before sending its assistant request body")
+            return Response(status_code=status.HTTP_400_BAD_REQUEST)
         target = self._target(request)
         if not target.path.startswith(_ASSISTANT_PREFIX):
             return JSONResponse(_NOT_FOUND_BODY, status_code=status.HTTP_404_NOT_FOUND)
