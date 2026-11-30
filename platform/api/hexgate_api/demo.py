@@ -13,7 +13,12 @@ is a throwaway, per-visitor container where:
     cookie) and redirects to the playground, so the visitor lands signed-in
     with no login wall. There is exactly one org / user / project in the
     container's fresh SQLite (created by ``ensure_default_seed`` at startup),
-    so "log in as the default user" is unambiguous.
+    so "log in as the default user" is unambiguous; and
+
+  * ``/v1/assistant/*`` is forwarded to the policy assistant
+    (``HEXGATE_ASSISTANT_UPSTREAM``, default ``http://127.0.0.1:8090``), because
+    the dashboard posts turns to its own origin and no nginx stands in front of
+    the demo.
 
 Container dies → SQLite + the ephemeral org/project evaporate. Nothing to
 garbage-collect in a shared database.
@@ -28,13 +33,124 @@ warning when it's on.
 
 from __future__ import annotations
 
-from fastapi import FastAPI, Response
-from fastapi.responses import RedirectResponse
+import logging
+import os
+from collections.abc import AsyncIterator, Mapping
+
+import httpx
+from fastapi import FastAPI, Request, Response, status
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from starlette.background import BackgroundTask
 
 from hexgate_api.core.spa import mount_spa
 
+_log = logging.getLogger(__name__)
 
-def enable_demo(app: FastAPI) -> None:
+# The assistant's nginx block in prod (platform/nginx/hexgate-prod.conf:76-82).
+ASSISTANT_ROUTE = "/v1/assistant/{path:path}"
+_ASSISTANT_PREFIX = "/v1/assistant/"
+_UPSTREAM_ENV = "HEXGATE_ASSISTANT_UPSTREAM"
+_DEFAULT_UPSTREAM = "http://127.0.0.1:8090"
+MAX_BODY_BYTES = 1024 * 1024
+_READ_TIMEOUT_SECONDS = 330.0
+_CONNECT_TIMEOUT_SECONDS = 5.0
+_FORWARDED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+_FORWARDED_REQUEST_HEADERS = ("authorization", "content-type")
+_RETURNED_RESPONSE_HEADERS = ("content-type", "cache-control", "www-authenticate")
+UNREACHABLE_CODE = "assistant_unreachable"
+TOO_LARGE_CODE = "request_too_large"
+_NOT_FOUND_BODY = {"detail": "Not Found"}
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+def assistant_upstream() -> str:
+    """The assistant's base URL; empty counts as unset, like ``Settings``."""
+    raw = os.environ.get(_UPSTREAM_ENV, "").strip()
+    return raw.rstrip("/") or _DEFAULT_UPSTREAM
+
+
+def _assistant_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(_READ_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS),
+        trust_env=False,
+    )
+
+
+def _refusal(status_code: int, code: str) -> JSONResponse:
+    return JSONResponse({"detail": {"code": code}}, status_code=status_code)
+
+
+def _picked(headers: Mapping[str, str], names: tuple[str, ...]) -> dict[str, str]:
+    return {name: value for name in names if (value := headers.get(name)) is not None}
+
+
+async def _read_capped(request: Request, limit: int) -> bytes:
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        raise _BodyTooLarge
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > limit:
+            raise _BodyTooLarge
+    return bytes(body)
+
+
+async def _relay(upstream: httpx.Response) -> AsyncIterator[bytes]:
+    try:
+        async for chunk in upstream.aiter_bytes():
+            yield chunk
+    finally:
+        await upstream.aclose()
+
+
+class AssistantProxy:
+    """Forwards one request to the assistant and streams its answer back as it arrives."""
+
+    def __init__(self, client: httpx.AsyncClient, upstream: str) -> None:
+        self._client = client
+        self._upstream = httpx.URL(upstream)
+
+    async def forward(self, request: Request) -> Response:
+        try:
+            body = await _read_capped(request, MAX_BODY_BYTES)
+        except _BodyTooLarge:
+            return _refusal(status.HTTP_413_CONTENT_TOO_LARGE, TOO_LARGE_CODE)
+        target = self._target(request)
+        if not target.path.startswith(_ASSISTANT_PREFIX):
+            return JSONResponse(_NOT_FOUND_BODY, status_code=status.HTTP_404_NOT_FOUND)
+        outgoing = self._client.build_request(
+            request.method,
+            target,
+            headers=_picked(request.headers, _FORWARDED_REQUEST_HEADERS),
+            content=body,
+        )
+        try:
+            upstream = await self._client.send(outgoing, stream=True)
+        except httpx.TransportError as exc:
+            _log.warning("assistant unreachable at %s: %r", self._upstream, exc)
+            return _refusal(status.HTTP_502_BAD_GATEWAY, UNREACHABLE_CODE)
+        return StreamingResponse(
+            _relay(upstream),
+            status_code=upstream.status_code,
+            headers=_picked(upstream.headers, _RETURNED_RESPONSE_HEADERS),
+            background=BackgroundTask(upstream.aclose),
+        )
+
+    def _target(self, request: Request) -> httpx.URL:
+        raw_path: bytes = request.scope["raw_path"]
+        query: bytes = request.scope["query_string"]
+        return self._upstream.copy_with(
+            raw_path=raw_path + (b"?" + query if query else b"")
+        )
+
+
+def enable_demo(
+    app: FastAPI, assistant_client: httpx.AsyncClient | None = None
+) -> None:
     """Attach the demo-login route + SPA static serving to ``app``.
 
     MUST be called *after* ``app.include_router(v1)`` so the ``/v1`` API and
@@ -44,7 +160,10 @@ def enable_demo(app: FastAPI) -> None:
 
     The same-origin SPA serving is shared with production via
     :func:`spa.mount_spa`; the only demo-specific addition is the passwordless
-    ``/v1/demo-login`` below.
+    ``/v1/demo-login`` below. The assistant route also has to come before
+    ``mount_spa``, or the SPA's GET catch-all answers ``/v1/assistant/health``.
+
+    ``assistant_client`` replaces the forwarding client, in tests.
     """
 
     # ----- auto-login -----------------------------------------------------
@@ -83,6 +202,17 @@ def enable_demo(app: FastAPI) -> None:
             samesite=cookie_transport.cookie_samesite,
         )
         return resp
+
+    # ----- policy assistant -----------------------------------------------
+    proxy = AssistantProxy(
+        assistant_client or _assistant_client(), assistant_upstream()
+    )
+    app.add_api_route(
+        ASSISTANT_ROUTE,
+        proxy.forward,
+        methods=_FORWARDED_METHODS,
+        include_in_schema=False,
+    )
 
     # ----- static SPA -----------------------------------------------------
     # Same-origin dashboard serving, shared with the production path.
