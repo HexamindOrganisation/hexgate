@@ -32,11 +32,14 @@ from kit.paths import (
     ASSISTANT_POSTGRES_HOST,
     ASSISTANT_POSTGRES_PASSWORD,
     ASSISTANT_POSTGRES_PORT,
+    ASSISTANT_RESOURCE_URL,
     ASSISTANT_URL,
     COLLECTOR_PORT,
     ENV_FILE,
     MCP_PORT,
+    MCP_RESOURCE_URL,
     POSTGRES_DSN,
+    PUBLIC_URL,
     REPO,
     RUN,
     TOOLS,
@@ -106,6 +109,12 @@ OPENAI_KEY_VAR = "OPENAI_API_KEY"
 OPENROUTER_KEY_VAR = "HEXGATE_ASSISTANT_OPENROUTER_KEY"
 BIND_HOST_VAR = "HEXGATE_ASSISTANT_BIND_HOST"
 ENABLED_VAR = "HEXGATE_ASSISTANT_ENABLED"
+# Pinned so platform/api/.env can't move the token's iss/aud away from what the assistant and MCP accept.
+TOKEN_URL_ENV = {
+    "HEXGATE_PUBLIC_URL": PUBLIC_URL,
+    "HEXGATE_ASSISTANT_RESOURCE_URL": ASSISTANT_RESOURCE_URL,
+    "HEXGATE_MCP_RESOURCE_URL": MCP_RESOURCE_URL,
+}
 # The prefixes build_model() accepts (platform/assistant/hexgate_assistant/model.py), and the key each reads.
 KEY_VAR_BY_PREFIX = {"openrouter:": OPENROUTER_KEY_VAR, "openai:": OPENAI_KEY_VAR, "openai-chat:": OPENAI_KEY_VAR}
 MODEL_KEY_VARS = tuple(dict.fromkeys(KEY_VAR_BY_PREFIX.values()))
@@ -481,7 +490,7 @@ def up() -> None:
     dist = dashboard_dist()
     collector = collector_binary()
     # G4: model keys reach only the assistant (_assistant_env puts its own back).
-    env = {**tool_env(), **{var: UNSET for var in MODEL_KEY_VARS}}
+    env = {**tool_env(), **TOKEN_URL_ENV, **{var: UNSET for var in MODEL_KEY_VARS}}
     RUN.mkdir(parents=True, exist_ok=True)
     TOOLS_STAMP.write_text("\n".join(_tool_dirs()))
 

@@ -18,6 +18,10 @@ ASSISTANT_PORT = 8090  # fixed in platform/assistant/hexgate_assistant/settings.
 # Loopback: the assistant binds 127.0.0.1 only, and "localhost" may try ::1 first.
 ASSISTANT_URL = f"http://127.0.0.1:{ASSISTANT_PORT}"
 ASSISTANT_HEALTH = f"{ASSISTANT_URL}/v1/assistant/health"
+# Token iss/aud: the API mints with these, the assistant and the MCP server check them.
+PUBLIC_URL = API
+ASSISTANT_RESOURCE_URL = f"http://localhost:{ASSISTANT_PORT}/v1/assistant"
+MCP_RESOURCE_URL = f"http://localhost:{MCP_PORT}/mcp"
 # The assistant's own login: the committed dev password (Makefile), never a stage secret.
 ASSISTANT_POSTGRES_HOST = "localhost"
 ASSISTANT_POSTGRES_PORT = 5433
