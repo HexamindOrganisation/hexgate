@@ -339,7 +339,7 @@ capability files).
 | Docker Desktop's memory use, which you hit earlier | `./demo/run down` stops the containers. The launcher starts only Postgres, Redpanda and ClickHouse |
 | Slow network on filming day | Run once beforehand: everything is cached in `demo/.tools`, uv's cache and Docker. After that the demo needs only the model APIs: OpenAI's for the copilot (none with the scripted model), and OpenRouter's for the policy assistant's default model |
 | `/v1/demo-login` is a passwordless admin | Same as now: bound to localhost, only when the kit starts the API |
-| The policy assistant runs a live model, so its wording changes from take to take | Play its scene live, never filmed, until a scripted assistant model exists (DP2 in plans/demo-assistant). A failed start hides the Assistant tab instead of stopping the demo |
+| The policy assistant runs a live model, so its wording changes from take to take | Play its scene live, never filmed, until a scripted assistant model exists. A failed start hides the Assistant tab instead of stopping the demo |
 
 ## Build order
 
@@ -365,4 +365,4 @@ capability files).
 4. **Name and look:** open until the mockup is reviewed.
 5. **Assistant model:** `openrouter:anthropic/claude-sonnet-5.5` on
    `HEXGATE_ASSISTANT_OPENROUTER_KEY`, unless `demo/.env` sets
-   `HEXGATE_ASSISTANT_MODEL` (DP1).
+   `HEXGATE_ASSISTANT_MODEL`.

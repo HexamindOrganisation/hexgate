@@ -102,7 +102,7 @@ def read_env(path: Path) -> dict[str, str]:
 
 # ------------------------------------------------------------ assistant model
 
-# DP1: the assistant's model when demo/.env has the OpenRouter key and no HEXGATE_ASSISTANT_MODEL.
+# The assistant's model when demo/.env has the OpenRouter key and no HEXGATE_ASSISTANT_MODEL.
 DEFAULT_ASSISTANT_MODEL = "openrouter:anthropic/claude-sonnet-5.5"
 MODEL_VAR = "HEXGATE_ASSISTANT_MODEL"
 OPENAI_KEY_VAR = "OPENAI_API_KEY"
@@ -407,7 +407,7 @@ def _assistant_env(model: AssistantModel) -> dict[str, str]:
         "HEXGATE_ASSISTANT_POSTGRES_HOST": ASSISTANT_POSTGRES_HOST,
         "HEXGATE_ASSISTANT_POSTGRES_PORT": str(ASSISTANT_POSTGRES_PORT),
         "HEXGATE_ASSISTANT_POSTGRES_PASSWORD": ASSISTANT_POSTGRES_PASSWORD,
-        # G4: the assistant reads an empty value as unset, so the bind stays
+        # The assistant reads an empty value as unset, so the bind stays
         # 127.0.0.1 even when the shell exports one.
         BIND_HOST_VAR: UNSET,
         **model.env(),
@@ -465,7 +465,7 @@ def _start_api(env: dict[str, str], dist: Path, flag: str) -> None:
                 "HEXGATE_DASHBOARD_URL": API,
                 "HEXGATE_DASHBOARD_DIST": str(dist),
                 # Always explicit: a developer's platform/api/.env must not
-                # turn the tab on with no assistant behind it (G3).
+                # turn the tab on with no assistant behind it.
                 ENABLED_VAR: flag,
             },
         )
@@ -489,7 +489,7 @@ def up() -> None:
     python_envs()
     dist = dashboard_dist()
     collector = collector_binary()
-    # G4: model keys reach only the assistant (_assistant_env puts its own back).
+    # Model keys reach only the assistant (_assistant_env puts its own back).
     env = {**tool_env(), **TOKEN_URL_ENV, **{var: UNSET for var in MODEL_KEY_VARS}}
     RUN.mkdir(parents=True, exist_ok=True)
     TOOLS_STAMP.write_text("\n".join(_tool_dirs()))
@@ -499,7 +499,7 @@ def up() -> None:
             "make",
             "-s",
             # A command-line value beats an exported one, so the login matches
-            # the password the assistant is started with (G5).
+            # the password the assistant is started with.
             f"ASSISTANT_POSTGRES_PASSWORD={ASSISTANT_POSTGRES_PASSWORD}",
             "postgres-init",
             "assistant-db-init",
@@ -511,7 +511,7 @@ def up() -> None:
     )
     ui.ok("Docker infra")
 
-    # Before the API: its flag follows whether the assistant actually came up (G3).
+    # Before the API: its flag follows whether the assistant actually came up.
     assistant_up = model is not None and _start_assistant(model, env)
     _start_api(env, dist, ENABLED if assistant_up else DISABLED)
 

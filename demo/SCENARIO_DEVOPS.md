@@ -291,7 +291,7 @@ Voiceover:
 ## Live only: ask the policy assistant (optional, not filmed)
 
 Not in the film: the assistant runs a live model, so no two takes match
-(filming it is decision DP2 in plans/demo-assistant). Play it live, instead
+(filming it needs a scripted assistant model). Play it live, instead
 of scene 04's hand edit or after it.
 
 Starts from: Claude's take (`./demo/run secure devops --take claude-take`),

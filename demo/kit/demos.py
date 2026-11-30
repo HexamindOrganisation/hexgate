@@ -415,7 +415,7 @@ def status() -> None:
 
 
 def _assistant_model_status() -> str:
-    """The model's name, never a key value (G4)."""
+    """The model's name, never a key value."""
     try:
         model = platform.resolve_assistant_model(platform.assistant_settings())
     except platform.AssistantModelError as e:
