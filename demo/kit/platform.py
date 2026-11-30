@@ -109,6 +109,9 @@ ENABLED_VAR = "HEXGATE_ASSISTANT_ENABLED"
 # The prefixes build_model() accepts (platform/assistant/hexgate_assistant/model.py), and the key each reads.
 KEY_VAR_BY_PREFIX = {"openrouter:": OPENROUTER_KEY_VAR, "openai:": OPENAI_KEY_VAR, "openai-chat:": OPENAI_KEY_VAR}
 MODEL_KEY_VARS = tuple(dict.fromkeys(KEY_VAR_BY_PREFIX.values()))
+OPENROUTER_PREFIX = "openrouter:"
+# The vendors PROVIDERS_BY_VENDOR routes (platform/assistant/hexgate_assistant/model.py); any other fails its start.
+OPENROUTER_VENDORS = ("anthropic", "openai")
 UNSET = ""  # every service reads an empty value as unset
 ENABLED, DISABLED = "1", "0"
 
@@ -137,10 +140,21 @@ def resolve_assistant_model(settings: Mapping[str, str]) -> AssistantModel | Non
     key_var = next((var for prefix, var in KEY_VAR_BY_PREFIX.items() if name.startswith(prefix)), None)
     if key_var is None:
         raise AssistantModelError(f"{MODEL_VAR}={name!r} is not supported: use {', '.join(KEY_VAR_BY_PREFIX)}")
+    if name.startswith(OPENROUTER_PREFIX):
+        _check_openrouter_vendor(name)
     key = settings.get(key_var)
     if not key:
         raise AssistantModelError(f"{MODEL_VAR}={name!r} needs {key_var} in demo/.env")
     return AssistantModel(name, key_var, key)
+
+
+def _check_openrouter_vendor(name: str) -> None:
+    vendor, sep, model = name.removeprefix(OPENROUTER_PREFIX).partition("/")
+    if not sep or not model or vendor not in OPENROUTER_VENDORS:
+        raise AssistantModelError(
+            f"{MODEL_VAR}={name!r} is not supported: use {OPENROUTER_PREFIX}<vendor>/<model>, "
+            f"vendor one of {', '.join(OPENROUTER_VENDORS)}"
+        )
 
 
 def assistant_settings() -> dict[str, str]:
