@@ -19,6 +19,7 @@ import userEvent from "@testing-library/user-event";
 
 import { PoliciesPage } from "./Policies";
 import { useActive } from "@/lib/active";
+import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { useUi } from "@/lib/ui";
 import { resetAssistant } from "@/lib/assistant";
 import { makeQueryClient, renderWithProviders } from "@/test/render";
@@ -125,6 +126,16 @@ describe("PoliciesPage", () => {
     renderWithProviders(<PoliciesPage />);
     await waitFor(() => expect(screen.getByText("active")).toBeInTheDocument());
     expect(screen.getAllByText("policy.yaml").length).toBeGreaterThan(0);
+  });
+
+  // jsdom has no layout, so this pins the class contract: h-screen here made
+  // the page a banner-height taller than the space under the shell's banners.
+  it("fills the shell's main under the banners, not the window height", async () => {
+    const { container } = renderWithProviders(<PoliciesPage />);
+    await waitFor(() => expect(screen.getByText("active")).toBeInTheDocument());
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className).toContain(FULL_BLEED_PAGE);
+    expect(root).not.toHaveClass("h-screen");
   });
 
   it("opens on the agent a hub link names", async () => {

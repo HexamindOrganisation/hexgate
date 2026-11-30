@@ -66,6 +66,7 @@ import {
 import { usePresentMode } from "@/lib/present";
 import { AccentSwatch } from "@/components/ui/accent-swatch";
 import { cn } from "@/lib/utils";
+import { MAIN_PADDING } from "@/lib/layout";
 import { Badge } from "@/components/ui/badge";
 import { EmailAvatar } from "@/components/ui/email-avatar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -582,7 +583,9 @@ export function AppShell() {
         <PreviewBanner />
         <VerifyEmailBanner />
 
-        <main className="flex-1 overflow-y-auto px-8 py-6 scrollbar-thin">
+        <main
+          className={cn("flex-1 overflow-y-auto scrollbar-thin", MAIN_PADDING)}
+        >
           <Outlet />
         </main>
       </div>
