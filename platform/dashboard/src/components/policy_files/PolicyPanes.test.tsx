@@ -43,7 +43,9 @@ function renderPanes() {
 }
 
 const inspectorColumn = () =>
-  screen.getByText("tree").parentElement!.parentElement!.style
+  screen
+    .getByText("tree")
+    .closest<HTMLElement>("[style*='grid-template-columns']")!.style
     .gridTemplateColumns;
 
 describe("PolicyPanes", () => {
@@ -51,6 +53,7 @@ describe("PolicyPanes", () => {
     useUi.setState({
       inspectorWidth: INSPECTOR_WIDTH.default,
       inspectorMaxWidth: INSPECTOR_WIDTH.max,
+      focus: false,
     });
   });
 
@@ -123,5 +126,112 @@ describe("PolicyPanes", () => {
     act(() => useUi.getState().setInspectorWidth(INSPECTOR_WIDTH.min));
     fireEvent.keyDown(handle, { key: "End" });
     expect(useUi.getState().inspectorWidth).toBe(floorMax);
+  });
+
+  describe("in Focus", () => {
+    beforeEach(() => useUi.setState({ focus: true }));
+
+    it("snaps to 780 px with the tree as a rail, keeping the stored width", () => {
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      const handle = renderPanes();
+      expect(inspectorColumn()).toBe("40px minmax(0,1fr) 780px");
+      expect(handle).toHaveAttribute("aria-valuenow", "780");
+      // The pane stops at the snap in Focus, so that is its minimum.
+      expect(handle).toHaveAttribute("aria-valuemin", "780");
+      expect(screen.getByText("tree")).not.toBeVisible();
+      expect(useUi.getState().inspectorWidth).toBe(INSPECTOR_WIDTH.default);
+    });
+
+    it("measures its max with the rail, not the full tree", () => {
+      // 1200 - 320 for the editor - 240 would cap the snap at 640.
+      vi.stubGlobal("innerWidth", 1500);
+      layoutAt(1200);
+      renderPanes();
+      expect(inspectorColumn()).toBe("40px minmax(0,1fr) 780px");
+    });
+
+    it("snaps to 720 px on a laptop, with no tree column", () => {
+      vi.stubGlobal("innerWidth", 1280);
+      layoutAt(1200);
+      renderPanes();
+      expect(inspectorColumn()).toBe("0px minmax(0,1fr) 720px");
+      expect(
+        screen.queryByRole("button", { name: "Show the files" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("stays under the max that leaves the editor its floor", () => {
+      vi.stubGlobal("innerWidth", 1100);
+      layoutAt(1000);
+      renderPanes();
+      expect(inspectorColumn()).toBe(
+        `0px minmax(0,1fr) ${1000 - EDITOR_MIN_WIDTH}px`,
+      );
+    });
+
+    it("resizes on a drag, from the snap, keeping Focus and the folds", () => {
+      vi.stubGlobal("innerWidth", 1280);
+      layoutAt(1200);
+      const handle = renderPanes();
+      fireEvent.pointerDown(handle, { button: 0, clientX: 500 });
+      fireEvent.pointerMove(window, { clientX: 460 });
+      expect(useUi.getState().focus).toBe(true);
+      expect(inspectorColumn()).toBe("0px minmax(0,1fr) 760px");
+      fireEvent.pointerUp(window);
+      expect(useUi.getState().inspectorWidth).toBe(760);
+    });
+
+    it("stops a narrowing drag at the snap, keeping the width from before", () => {
+      vi.stubGlobal("innerWidth", 1280);
+      layoutAt(1200);
+      const handle = renderPanes();
+      fireEvent.pointerDown(handle, { button: 0, clientX: 500 });
+      fireEvent.pointerMove(window, { clientX: 600 });
+      fireEvent.pointerUp(window);
+      expect(inspectorColumn()).toBe("0px minmax(0,1fr) 720px");
+      expect(useUi.getState().inspectorWidth).toBe(INSPECTOR_WIDTH.default);
+    });
+
+    it("brings a wider pane down no further than the snap", () => {
+      useUi.setState({ inspectorWidth: 900 });
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      const handle = renderPanes();
+      fireEvent.pointerDown(handle, { button: 0, clientX: 500 });
+      fireEvent.pointerMove(window, { clientX: 800 });
+      fireEvent.pointerUp(window);
+      expect(useUi.getState().inspectorWidth).toBe(780);
+    });
+
+    it("keeps a pane stored wider than 780 px, in Focus and after", () => {
+      useUi.setState({ inspectorWidth: 900 });
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      renderPanes();
+      expect(inspectorColumn()).toBe("40px minmax(0,1fr) 900px");
+      act(() => useUi.getState().setFocus(false));
+      expect(inspectorColumn()).toBe("240px minmax(0,1fr) 900px");
+    });
+
+    it("resets the stored width on a double-click, still showing the snap", () => {
+      useUi.setState({ inspectorWidth: 900 });
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      const handle = renderPanes();
+      fireEvent.doubleClick(handle);
+      expect(useUi.getState().inspectorWidth).toBe(INSPECTOR_WIDTH.default);
+      expect(inspectorColumn()).toBe("40px minmax(0,1fr) 780px");
+    });
+
+    it("gives the stored width back when it ends", () => {
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      renderPanes();
+      act(() => useUi.getState().setFocus(false));
+      expect(inspectorColumn()).toBe(
+        `240px minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
+      );
+    });
   });
 });

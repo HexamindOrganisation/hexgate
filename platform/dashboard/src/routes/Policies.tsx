@@ -24,6 +24,7 @@ import {
 import { useEmptyFolders } from "@/lib/empty_folders";
 import { composeAgentNames, referencesImport } from "@/lib/imports";
 import { baseName, ENTRY_FILE, isModular } from "@/lib/file_tree";
+import { useFocusShortcuts } from "@/lib/focus_mode";
 import { cn } from "@/lib/utils";
 import { NoProjectEmptyState } from "@/components/NoProjectEmptyState";
 import { DocsLink } from "@/components/DocsLink";
@@ -315,6 +316,8 @@ export function PoliciesPage() {
         ? agentNames
         : EMPTY_AGENTS;
   if (nextAgents !== agentNames) setAgentNames(nextAgents);
+
+  useFocusShortcuts(projectId);
 
   if (scope.status === "no-project") {
     return <NoProjectEmptyState resource="policies" />;

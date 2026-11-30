@@ -2,7 +2,8 @@
  * Small persisted UI-preference store (separate from `active`, which holds the
  * org/project scope): the workspace-sidebar collapsed state, so a collapse
  * survives a reload, the quickstart dialog's open/step/seen state, and the
- * Policies inspector pane's width.
+ * Policies inspector pane's width. It also holds, unpersisted, whether that
+ * page is in Focus mode.
  */
 
 import { create } from "zustand";
@@ -37,9 +38,22 @@ export function inspectorMaxFor(containerWidth: number, treeWidth: number) {
 export const selectInspectorWidth = (s: UiState) =>
   Math.min(s.inspectorWidth, s.inspectorMaxWidth);
 
+/** Whether the sidebar shows icons: the user's own choice, or Focus mode,
+ * which folds it without touching that choice. */
+export const selectSidebarCollapsed = (s: UiState) =>
+  s.sidebarCollapsed || s.focus;
+
 interface UiState {
+  /** The user's own choice; shown through `selectSidebarCollapsed`. */
   sidebarCollapsed: boolean;
+  /** Flip the user's choice, or, in Focus, end Focus: a flip there would
+   * change a flag that only shows once Focus ends. */
   toggleSidebar: () => void;
+  /** Whether the Policies page is in Focus mode. Not persisted: Focus ends
+   * with the page. */
+  focus: boolean;
+  setFocus: (focus: boolean) => void;
+  toggleFocus: () => void;
   /** Whether the quickstart dialog is showing. Not persisted: a reload never
    * reopens it on its own. */
   quickstartOpen: boolean;
@@ -74,7 +88,14 @@ export const useUi = create<UiState>()(
     (set) => ({
       sidebarCollapsed: false,
       toggleSidebar: () =>
-        set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+        set((s) =>
+          s.focus
+            ? { focus: false }
+            : { sidebarCollapsed: !s.sidebarCollapsed },
+        ),
+      focus: false,
+      setFocus: (focus) => set({ focus }),
+      toggleFocus: () => set((s) => ({ focus: !s.focus })),
       quickstartOpen: false,
       quickstartStep: 0,
       quickstartSeen: false,
