@@ -18,9 +18,10 @@ Boundaries: use a `boundary:` only to cap a grant, or when a grant cannot be mov
 
 Leave admission, reach and skill entries as they are unless the user asks to change them; if asked, read policy_reference first and tell the user the dry run may not match the runtime for them.
 
-This minimal file passes `policy_check`:
+This minimal policy, three files, passes `policy_check`:
 
 ```yaml
+# policy.yaml
 version: 1
 
 boundary:
@@ -29,23 +30,33 @@ boundary:
     refund_order:
       constraints:
         - args.amount <= 500
-    delete_account:
-      mode: deny
-
-tools:
-  read_file:
-    mode: allow
 
 agents:
   support_bot:
     roles:
       support:
-        tools:
-          refund_order:
-            mode: approval_required
-            constraints:
-              - run.tool_calls < 20
+        import: [caps/read.yaml, caps/refund.yaml]
+      viewer:
+        import: [caps/read.yaml]
 ```
+
+```yaml
+# caps/read.yaml
+tools:
+  read_file:
+    mode: allow
+```
+
+```yaml
+# caps/refund.yaml
+tools:
+  refund_order:
+    mode: approval_required
+    constraints:
+      - run.tool_calls < 20
+```
+
+Follow the project's file layout: the boundary stays in `policy.yaml`, and each capability lives in its own file that roles list under `import:`. A new capability is a new file, drafted and saved together with the file that imports it.
 
 `drafts` (`policy_check`, `policy_dry_run`, `policy_diff`) holds one object per changed file, each `{"name": "<file name>", "content": "<the whole file>"}`, never a bare file name; a new file goes in together with the file that imports it, such as `policy.yaml`.
 

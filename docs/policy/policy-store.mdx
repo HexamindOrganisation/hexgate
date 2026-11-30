@@ -9,6 +9,7 @@ The platform refuses a file that uses `default_policy`, a top-level
 `constraints:` or `mode: deny` on a grant.
 
 ```yaml
+# policy.yaml
 version: 1
 
 boundary:
@@ -17,27 +18,37 @@ boundary:
     refund_order:
       constraints:
         - args.amount <= 500
-    delete_account:
-      mode: deny
-
-tools:
-  read_file:
-    mode: allow
 
 agents:
   support_bot:
     roles:
       support:
-        tools:
-          refund_order:
-            mode: approval_required
-            constraints:
-              - run.tool_calls < 20
+        import: [caps/read.yaml, caps/refund.yaml]
+      viewer:
+        import: [caps/read.yaml]
 ```
 
-Every role of every agent may call `read_file`. The `support` role of
-`support_bot` may also call `refund_order`, after a person approves it, for at
-most 500, within its first 20 tool calls. No one may call `delete_account`.
+```yaml
+# caps/read.yaml
+tools:
+  read_file:
+    mode: allow
+```
+
+```yaml
+# caps/refund.yaml
+tools:
+  refund_order:
+    mode: approval_required
+    constraints:
+      - run.tool_calls < 20
+```
+
+`policy.yaml` holds the boundary, and each role imports the capability files
+it gets. The `viewer` role of `support_bot` may call `read_file`. The `support`
+role may call `read_file`, and `refund_order` after a person approves it, for at
+most 500, within its first 20 tool calls. No other agent or role may call
+anything.
 
 ## How it reads
 

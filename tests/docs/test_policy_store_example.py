@@ -1,5 +1,5 @@
 """The composed-format example the policy assistant's prompt and the
-policy-store page both show: one example, in the format the store parses."""
+policy-store page both show: one set of files, in the format the store parses."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from hexgate.security.analyzer import analyze_policy
-from hexgate.security.compose import parse_entry, resolve_text
+from hexgate.security.compose import parse_entry, resolve_file, resolve_text
 from hexgate.security.modules import LinkError
 from tests.docs.test_docs_coverage import YAML_BLOCK
 
@@ -17,26 +17,33 @@ PROMPT = REPO / "platform" / "assistant" / "hexgate_assistant" / "prompt.md"
 PAGE = REPO / "docs" / "policy" / "policy-store.mdx"
 
 
-def _example(path: Path) -> str:
-    blocks = YAML_BLOCK.findall(path.read_text(encoding="utf-8"))
-    assert len(blocks) == 1, f"{path.name}: expected one yaml example"
-    return blocks[0]
+def _example(path: Path) -> dict[str, str]:
+    """The example's files by name: each yaml block opens with `# <name>`."""
+    files = {}
+    for block in YAML_BLOCK.findall(path.read_text(encoding="utf-8")):
+        first, _, _ = block.partition("\n")
+        assert first.startswith("# "), f"{path.name}: a block without its file name"
+        files[first.removeprefix("# ")] = block
+    return files
 
 
-def test_policy_store_example_happy_path():
+def test_policy_store_example_happy_path(tmp_path):
     example = _example(PAGE)
 
     assert _example(PROMPT) == example
-    assert parse_entry(example).agents.keys() == {"support_bot"}
-    # What the page says under the example: every role may read files, the
-    # support role may refund after approval within the caps, no one deletes.
-    assert _tools(example, "*", "default") == {
+    assert example.keys() == {"policy.yaml", "caps/read.yaml", "caps/refund.yaml"}
+    for name, text in example.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    entry = tmp_path / "policy.yaml"
+    assert parse_entry(example["policy.yaml"]).agents.keys() == {"support_bot"}
+    # What the page says under the example: viewer reads, support also
+    # refunds after approval within the caps, and no one else calls anything.
+    assert _tools(entry, "*", "default") == {}
+    assert _tools(entry, "support_bot", "default") == {}
+    assert _tools(entry, "support_bot", "viewer") == {"read_file": ("allow", [])}
+    assert _tools(entry, "support_bot", "support") == {
         "read_file": ("allow", []),
-        "delete_account": ("deny", []),
-    }
-    assert _tools(example, "support_bot", "support") == {
-        "read_file": ("allow", []),
-        "delete_account": ("deny", []),
         "refund_order": (
             "approval_required",
             ["args.amount <= 500", "(run.tool_calls < 20)"],
@@ -44,9 +51,9 @@ def test_policy_store_example_happy_path():
     }
 
 
-def _tools(example: str, agent: str, role: str) -> dict[str, tuple[str, list[str]]]:
+def _tools(entry: Path, agent: str, role: str) -> dict[str, tuple[str, list[str]]]:
     """Each tool one role's resolved policy names: its mode and constraints."""
-    result = resolve_text(example, agent=agent)
+    result = resolve_file(entry, agent=agent)
     assert not [
         lint for lint in analyze_policy(result.policy_set) if lint.severity == "error"
     ]
