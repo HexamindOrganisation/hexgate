@@ -27,7 +27,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError
 
 from hexgate_api.features.policy_modules.risk_facts import _MIRROR
-from hexgate_api.features.policy_modules.service import ENTRY_FILE, InvalidModuleError
+from hexgate_api.features.policy_modules.service import ENTRY_FILE
 
 WIDENED = "widened"
 TIGHTENED = "tightened"
@@ -69,10 +69,8 @@ def boundary_changes(
     is parsed on both sides, and either side that does not parse, or holds a
     block the lowering rejects, raises the SDK's ``LinkError``.
 
-    Raises :class:`InvalidModuleError` when the draft adds the first
-    ``policy.yaml``, as ``diff_project`` does: such a project enforces from the
-    module store or each agent's own policy, which no block here describes, so
-    there is no saved side to compare.
+    A file absent from ``saved`` has no blocks, so each of its drafted
+    blocks is a new ceiling (``tightened``), a first ``policy.yaml``'s too.
     """
     return _compare(saved, drafted, lenient=False).changes
 
@@ -95,12 +93,6 @@ def _compare(
 ) -> BoundaryComparison:
     from hexgate.security.modules import LinkError
 
-    if ENTRY_FILE in drafted and ENTRY_FILE not in saved:
-        raise InvalidModuleError(
-            f"this project has no {ENTRY_FILE!r}, so it does not enforce from policy "
-            f"files and there is nothing to compare; saving a first {ENTRY_FILE!r} "
-            "would switch every agent onto the file store"
-        )
     changes: list[BoundaryChange] = []
     uncompared: list[str] = []
     for name in sorted(saved.keys() | drafted.keys()):

@@ -71,13 +71,17 @@ def register(mcp: FastMCP, api: ApiClient) -> None:
         file's `base_hash`, the `text_hash` policy_read_file returned for it,
         or null for a file that does not exist yet. `summary` says what the
         change is for; `samples` (up to 20) are tool calls that must get the
-        `expect`ed outcome once saved. Run policy_check first.
+        `expect`ed outcome once saved. Run policy_check first. A project
+        with no `policy.yaml` enforces each agent's own policy or its role
+        bindings; a change that adds the first one switches the project to
+        the composed files and replaces that, so tell the user before saving
+        it.
         `applied: true` means the change is saved; `applied: false` means a
         check failed and nothing was saved, `checks` says which. Errors: 409
         `stale` lists the files that changed since you read them, so read
-        them again and rebuild the change; 409 `layout` means the project has
-        no `policy.yaml`; 403 `assistant_mode` means the organization does not
-        let the assistant write. If the call times out or fails with no
+        them again and rebuild the change; 403 `assistant_mode` means the
+        organization does not let the assistant write. If the call times out
+        or fails with no
         answer, the change may be saved: read the files again before
         retrying, since a retry then gets 409 `stale`."""
         token = caller("policy:apply", project_id=project_id)

@@ -401,25 +401,32 @@ def test_when_project_has_role_bindings_only_then_resolved_views_answer(
     ],
 )
 @pytest.mark.parametrize(
-    ("roles", "expected"),
-    [
-        # Module store: the preview could only answer link-error, and the test
-        # route would evaluate the saved policy, ignoring the draft.
-        ({"support": {"*": ["refunds"]}}, "a draft file cannot apply"),
-        # Classic: a retry without the draft would be refused too, so the
-        # refusal names the real reason at once.
-        ({}, "each agent enforces its own policy"),
-    ],
+    "roles",
+    [{"support": {"*": ["refunds"]}}, {}],
+    ids=["module-store", "classic"],
 )
-def test_when_project_has_no_entry_file_then_a_draft_is_refused(
-    token, name, arguments, roles, expected
+def test_when_project_has_no_entry_file_then_a_draft_without_one_is_refused(
+    token, name, arguments, roles
 ):
+    """Either way the drafts would be read by nothing; a draft policy.yaml is
+    the way forward, and replaces what the agents enforce today."""
     mock_api(**{"/policy-files": [CAP], "/policy-roles": {"roles": roles}})
 
     message = error(call(token, name, **arguments))
 
-    assert expected in message
+    assert "include one" in message
+    assert "tell the user before saving it" in message
     assert {r.method for r in api_requests()} == {"GET"}
+
+
+def test_when_project_has_no_entry_file_nor_bindings_then_a_call_without_drafts_is_refused(
+    token,
+):
+    mock_api(**{"/policy-files": [CAP], "/policy-roles": {"roles": {}}})
+
+    message = error(call(token, "policy_check"))
+
+    assert "each agent enforces its own policy" in message
 
 
 def test_when_api_refuses_then_the_tool_error_carries_its_detail(token):

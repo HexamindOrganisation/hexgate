@@ -48,6 +48,11 @@ Status = Literal["pass", "warn", "fail", "skipped"]
 
 # A check lists at most this many items; its detail counts the rest.
 MAX_ITEMS = 50
+# The boundary detail of a change adding the first policy.yaml: the saved side
+# holds none of the policies the agents enforced until now.
+FIRST_ENTRY_NOTE = (
+    "nothing was compared: a first policy.yaml replaces each agent's own policy"
+)
 
 
 class Check(BaseModel):
@@ -279,17 +284,22 @@ async def _dry_run(run: _Run, sample: Sample) -> tuple[str | None, str | None]:
 
 async def _boundary(run: _Run) -> tuple[Check, list[BoundaryChange]]:
     """The check and every change the comparison reported. Fails on any
-    widened block, and when the comparison itself refuses the drafts (a first
-    ``policy.yaml``, a drafted block that does not lower): an unchecked
+    widened block, and when a drafted block does not lower: an unchecked
     boundary is never a pass. A saved block outside ``policy.yaml`` that does
-    not lower is a ``warn``: it holds no ceiling to compare."""
+    not lower is a ``warn``: it holds no ceiling to compare. Until a
+    ``policy.yaml`` is stored no file is in force, so a first one is compared
+    against nothing: every block of the drafted project is a new ceiling, and
+    the detail says the policies the agents enforced until now were not
+    compared."""
     from hexgate.security.modules import LinkError
 
     saved = await service._files_map(run.session, run.project_id)
     drafted = service.overlay_drafts(saved, run.drafts)
+    first_entry = service.ENTRY_FILE not in saved
+    in_force = {} if first_entry else saved
     try:
-        comparison = await asyncio.to_thread(compare_boundaries, saved, drafted)
-    except (service.InvalidModuleError, LinkError) as exc:
+        comparison = await asyncio.to_thread(compare_boundaries, in_force, drafted)
+    except LinkError as exc:
         return _check("boundary", "fail", str(exc)), []
     except RecursionError:  # a constraint nested past the parser's stack
         return _check("boundary", "fail", "a constraint is nested too deeply"), []
@@ -299,6 +309,8 @@ async def _boundary(run: _Run) -> tuple[Check, list[BoundaryChange]]:
         detail = f"{widened} boundary change(s) widen a ceiling"
         return _check("boundary", "fail", detail), changes
     detail = f"{len(changes)} boundary change(s), none widen"
+    if first_entry:
+        detail = f"{detail}; {FIRST_ENTRY_NOTE}"
     if comparison.uncompared:
         items = [
             {"file": name, "error": "saved block does not lower; no ceiling to compare"}

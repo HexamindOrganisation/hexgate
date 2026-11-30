@@ -11,6 +11,7 @@ from hexgate.security import PolicyLint, compose
 from hexgate_api.features.agents import service as agents_service
 from hexgate_api.features.policy_modules import service
 from hexgate_api.features.policy_modules.apply_checks import (
+    FIRST_ENTRY_NOTE,
     MAX_ITEMS,
     Check,
     ChecksResult,
@@ -274,13 +275,29 @@ async def test_when_a_boundary_is_only_tightened_then_boundary_passes(session) -
     assert [c.kind for c in result.boundary_changes] == ["tightened"]
 
 
-async def test_when_the_draft_adds_the_first_policy_yaml_then_boundary_fails(
+async def test_when_the_draft_adds_the_first_policy_yaml_then_its_blocks_are_tightened(
     session,
 ) -> None:
+    """Nothing saved holds a ceiling, so each drafted block is a new one."""
     result = await _run(session, {"policy.yaml": _ENTRY, "grants.yaml": _GRANTS})
-    assert _statuses(result) == ["pass", "pass", "pass", "pass", "fail"]
-    assert "no 'policy.yaml'" in _by_id(result, "boundary").detail
-    assert result.boundary_changes == []
+    assert _by_id(result, "boundary").status == "pass"
+    assert {c.kind for c in result.boundary_changes} == {"tightened"}
+
+
+async def test_when_a_stored_file_drops_a_block_with_the_first_policy_yaml_then_nothing_widens(
+    session,
+) -> None:
+    """Without a policy.yaml no stored file is in force, so its block was no
+    ceiling: dropping it along with a first policy.yaml loosens nothing."""
+    ceiling = "boundary:\n  tools:\n    refund: { mode: deny }\n" + _GRANTS
+    await _store(session, {"grants.yaml": ceiling})
+
+    result = await _run(session, {"policy.yaml": _ENTRY, "grants.yaml": _GRANTS})
+
+    boundary = _by_id(result, "boundary")
+    assert boundary.status == "pass", boundary.detail
+    assert FIRST_ENTRY_NOTE in boundary.detail
+    assert {c.kind for c in result.boundary_changes} == {"tightened"}
 
 
 @pytest.mark.usefixtures("stored")
