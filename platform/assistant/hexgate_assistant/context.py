@@ -267,8 +267,9 @@ def as_text(result: Any) -> str:
 
 
 # The reference sections the model is given beside its instructions, after
-# the list of every section.
-REFERENCE_SECTIONS = ("yaml-shape", "writing-conditions")
+# the list of every section. An unknown section fails every turn, so
+# platform/mcp/tests/test_reference.py checks the MCP serves each one.
+REFERENCE_SECTIONS = ("yaml-shape", "policy-store", "writing-conditions")
 
 
 async def read_reference(mcp: MCPToolset[Any]) -> str:

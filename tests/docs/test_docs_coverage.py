@@ -36,25 +36,20 @@ DOCS = REPO / "docs"
 
 # What the docs don't cover yet. Remove an entry when you document it.
 KNOWN_POLICY_KEYS = {
-    # The authoring grammar (hexgate/security/compose/grammar.py): boundary,
-    # reach, mcp, import/export and the agents/roles bodies. Explained only in
-    # docs/internals/policy-modules.md so far.
+    # The authoring grammar (hexgate/security/compose/grammar.py). Its tool
+    # grants, boundary tools and roles are in docs/policy/policy-store.mdx;
+    # reach, mcp, import/export, admission and skills are not documented yet.
     "agents.admission",
     "agents.boundary",
-    "agents.constraints",
     "agents.guards",
     "agents.import",
     "agents.mcp",
     "agents.reach",
-    "agents.roles",
     "agents.skills",
-    "agents.tools",
     "agents.usage",
-    "boundary",
     "boundary.admission",
     "boundary.reach",
     "boundary.skills",
-    "boundary.tools",
     "export",
     "export.admission",
     "export.boundary",
