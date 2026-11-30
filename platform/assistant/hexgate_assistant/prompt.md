@@ -47,7 +47,7 @@ agents:
               - run.tool_calls < 20
 ```
 
-Each item of `drafts` (`policy_check`, `policy_dry_run`, `policy_diff`) is an object `{"name": "policy.yaml", "content": "<the whole file>"}`, never a bare file name.
+`drafts` (`policy_check`, `policy_dry_run`, `policy_diff`) holds one object per changed file, each `{"name": "<file name>", "content": "<the whole file>"}`, never a bare file name; a new file goes in together with the file that imports it, such as `policy.yaml`.
 
 ## Changing files
 
