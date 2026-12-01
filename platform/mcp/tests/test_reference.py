@@ -1,3 +1,4 @@
+import ast
 import re
 from pathlib import Path
 
@@ -45,6 +46,7 @@ async def test_policy_reference_happy_path():
     for name in {p.stem for p in REPO_DOCS.glob("*.mdx")}:
         assert f"\n- {name}: " in text
     assert "\n- yaml-shape: Policy YAML shape — version, constraints" in text
+    assert "\n- policy-store: The platform's policy store — " in text
 
 
 async def test_when_section_is_known_then_policy_reference_returns_it():
@@ -55,6 +57,32 @@ async def test_when_section_is_known_then_policy_reference_returns_it():
     raw = (REPO_DOCS / "yaml-shape.mdx").read_text(encoding="utf-8")
     assert text == reference.absolute_links(raw, set(sections))
     assert "](https://docs.hexgate.ai/concepts/skills)" in text
+
+
+# The policy assistant reads these sections on every turn, and an unknown one
+# fails the turn. It is another package, so its source is read, not imported.
+ASSISTANT_CONTEXT = (
+    REPO_DOCS.parents[1] / "platform/assistant/hexgate_assistant/context.py"
+)
+
+
+def _assistant_sections() -> tuple[str, ...]:
+    tree = ast.parse(ASSISTANT_CONTEXT.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "REFERENCE_SECTIONS"
+            for t in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    raise AssertionError("REFERENCE_SECTIONS not found in the assistant")
+
+
+ASSISTANT_SECTIONS = _assistant_sections()
+
+
+@pytest.mark.parametrize("section", ASSISTANT_SECTIONS)
+async def test_when_the_assistant_reads_a_section_then_it_is_served(section):
+    assert await call(reference.load_sections(REPO_DOCS), section=section)
 
 
 @pytest.mark.parametrize("section", ["nope", "yaml-shape.mdx", "../../README"])

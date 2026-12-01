@@ -182,24 +182,18 @@ Put these on `default_policy` and they apply to every tool that falls through to
 it. The counters only ever go up within a run, so once a cap trips it stays
 tripped — a circuit breaker, not a gate that flaps.
 
-Test one at its threshold without running an agent:
-
-```bash
-hexgate policy test policy.yaml --role default --tool search \
-  --run-facts '{"tool_calls": 20}'
-```
+To test one at its threshold without running an agent, dry-run it with the
+counter set to the limit, if your tool can supply it (the CLI's flags are in
+[hexgate policy](/cli/policy)). If it can't, the counter is missing, and a cap
+written as a plain comparison denies even below its limit: report the row as
+"not run" rather than editing the cap.
 
 The [constraints reference](/policy/constraints#run-facts-run) lists all 13
 paths and the handful of places the count can lag reality.
 
 To cap the agent across runs instead, use
 [`agent_usage.*`](/policy/constraints#agent-usage-agent_usage), and dry-run it the
-same way with `--agent-usage`:
-
-```bash
-hexgate policy test policy.yaml --role default --tool agent.run \
-  --args '{"agent": "support"}' --agent-usage '{"invocations_1h": 100}'
-```
+same way.
 
 ## A worked example
 

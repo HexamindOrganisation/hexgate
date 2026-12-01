@@ -132,8 +132,8 @@ How a key you don't pass is treated is in
 `--agent-usage` feeds `agent_usage.*` constraints (this agent across runs) and
 `--user-usage` feeds `user_usage.*` constraints (one end user across agents).
 Each takes a JSON object, and a path you don't pass reads zero, as on a run's
-first call or in a fresh process. That is how you dry-run a limit at its
-threshold:
+first call or in a fresh process. No platform is involved, so the usage fail
+mode isn't simulated. That is how you dry-run a limit at its threshold:
 
 ```bash
 hexgate policy test policy.yaml --role default --tool send_email \

@@ -186,12 +186,16 @@ def test_when_a_base_hash_is_stale_then_409_naming_the_file(
     _refused(r, session_factory, stored, 409, detail)
 
 
-def test_when_the_project_has_no_entry_file_then_409_layout(
+def test_when_neither_the_project_nor_the_change_has_policy_yaml_then_composes_fails(
     client: TestClient, session_factory
 ) -> None:
+    """Never a layout refusal: the change is checked, and it does not compose."""
     r = client.post(URL, json=_body(base=None), headers=_bearer())
 
-    _refused(r, session_factory, {}, 409, {"code": "layout"})
+    _refused(r, session_factory, {}, 200)
+    statuses = {c["id"]: c["status"] for c in r.json()["checks"]}
+    assert r.json()["applied"] is False
+    assert statuses["composes"] == "fail"
 
 
 def test_when_a_check_fails_then_200_not_applied_and_nothing_written(

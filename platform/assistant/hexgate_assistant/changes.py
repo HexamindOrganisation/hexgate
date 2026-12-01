@@ -154,9 +154,14 @@ def build_apply_tool(mcp_url: str) -> Tool[TurnDeps]:
         conversation first and build it from that text; on "read it again",
         read and retry. `summary` is one sentence on what the change is for.
         `samples` (up to 20) are tool calls whose outcome proves the change
-        does what was asked, each with the outcome it must get.
-        `applied: true` means it is saved; `applied: false` means a check
-        failed and nothing was saved, `checks` says which."""
+        does what was asked, each with the outcome it must get. A project
+        with no `policy.yaml` enforces each agent's own policy or its role
+        bindings; a change that adds the first one switches the project to
+        the composed files and replaces what every agent enforces today
+        (each agent's own policy, or the module store and role bindings), so
+        tell the user before saving it. `applied: true` means it is saved;
+        `applied: false` means a check failed and nothing was saved, `checks`
+        says which."""
         writes = ctx.deps.writes
         if writes is None:
             return NO_SCOPE
@@ -453,7 +458,7 @@ def _stale_files(message: str) -> list[str] | None:
     return [str(f) for f in detail.get("files", [])]
 
 
-# ——— File contents reach the model once ———
+# ——— Tool-call arguments that carry files stay out of the store and the browser ———
 
 # Where a tool's arguments carry whole files: `apply_change`'s files, the
 # draft checks' drafts.
@@ -466,8 +471,9 @@ _FILE_NAME = re.compile(r"[^\x00-\x1f]{1,255}")
 def redact(
     tool: str, args: Mapping[str, Any], change_id: str | None = None
 ) -> Mapping[str, Any]:
-    """A tool call's arguments as they are kept and shown once the call is
-    made, without the file text they may carry.
+    """A tool call's arguments as they are stored and shown to the browser,
+    without the file text they may carry. The model keeps the full text for
+    the rest of its turn; a later turn reads the files again.
 
     An `apply_change` call always becomes `{change_id, files, summary}`,
     whatever shape the model gave it: `files` the names it can tell apart,
@@ -520,54 +526,33 @@ def _names(value: Any) -> list[str] | None:
 
 
 def redact_calls(
-    messages: list[ModelMessage], applied: Applied | None, stored: int = 0
+    messages: list[ModelMessage], applied: Applied | None
 ) -> list[ModelMessage]:
-    """`messages` with every tool call's arguments :func:`redact`ed, and
-    every retry's validation errors without the arguments they echo.
-
-    The first `stored` messages are the session's stored history, which the
-    store already redacted: an `apply_change` call there keeps the change id
-    it was stored with. Every other call's id is ours (`applied`) or none."""
+    """`messages`, a turn's own as it is stored, with every tool call's
+    arguments :func:`redact`ed and every retry's validation errors without
+    the arguments they echo. An `apply_change` call's id is ours (`applied`)
+    or none."""
     return [
-        _redact_response(m, applied, trusted=index < stored)
+        _redact_response(m, applied)
         if isinstance(m, ModelResponse)
         else _redact_retries(m)
-        for index, m in enumerate(messages)
+        for m in messages
     ]
 
 
-def _redact_response(
-    response: ModelResponse, applied: Applied | None, trusted: bool
-) -> ModelResponse:
+def _redact_response(response: ModelResponse, applied: Applied | None) -> ModelResponse:
     parts = [
-        _redact_call(p, applied, trusted) if isinstance(p, ToolCallPart) else p
+        _redact_call(p, applied) if isinstance(p, ToolCallPart) else p
         for p in response.parts
     ]
     return response if parts == response.parts else replace(response, parts=parts)
 
 
-def _redact_call(
-    part: ToolCallPart, applied: Applied | None, trusted: bool
-) -> ToolCallPart:
+def _redact_call(part: ToolCallPart, applied: Applied | None) -> ToolCallPart:
     args = part.args_as_dict()
-    if trusted and part.tool_name == TOOL_NAME and _is_redacted(args):
-        return part
     mine = applied is not None and applied.call_id == part.tool_call_id
     kept = redact(part.tool_name, args, applied.change_id if mine else None)
     return part if kept is args else replace(part, args=dict(kept))
-
-
-def _is_redacted(args: Mapping[str, Any]) -> bool:
-    """Whether `args` are an `apply_change` call as :func:`redact` left it."""
-    change_id = args.get("change_id")
-    return (
-        set(args) == {"change_id", "files", "summary"}
-        and (change_id is None or isinstance(change_id, str))
-        and isinstance(args["files"], list)
-        and all(isinstance(name, str) for name in args["files"])
-        and _names(args["files"]) is not None
-        and isinstance(args["summary"], str)
-    )
 
 
 def _redact_retries(request: ModelRequest) -> ModelRequest:
@@ -593,13 +578,3 @@ def redact_retry[P](part: P) -> P:
     if retry and isinstance(part.content, str):
         return replace(part, content=_INPUT_VALUE.sub(_CUT_INPUT, part.content))
     return part
-
-
-async def redact_history(
-    ctx: RunContext[TurnDeps], messages: list[ModelMessage]
-) -> list[ModelMessage]:
-    """Before every model request: the file text of every call made so far
-    leaves the history; the model sent it, and needs it no more."""
-    writes = ctx.deps.writes
-    applied = None if writes is None else writes.applied
-    return redact_calls(messages, applied, stored=ctx.deps.turn_start)

@@ -72,6 +72,20 @@ def test_when_a_response_reported_usage_then_it_counts_instead_of_the_estimate()
     assert 55 + 100 <= measured < 1000
 
 
+def test_when_only_an_earlier_turn_reported_usage_then_it_is_estimated_instead():
+    # The earlier turn's usage counted file text the store has since cut.
+    earlier = ModelRequest(parts=[UserPromptPart("x" * 3000)])
+    counted = ModelResponse(
+        parts=[TextPart("ok")],
+        usage=RequestUsage(input_tokens=50_000, output_tokens=5),
+    )
+    now = ModelRequest(parts=[UserPromptPart("y" * 300)])
+    messages = [earlier, counted, now]
+
+    assert context_tokens(messages, prefix_tokens=0, turn_start=2) < 2_000
+    assert context_tokens(messages, prefix_tokens=0) > 50_000
+
+
 def test_when_no_response_reported_usage_then_the_prefix_is_added():
     request = ModelRequest(parts=[UserPromptPart("x" * 3000)])
 

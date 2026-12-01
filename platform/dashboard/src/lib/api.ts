@@ -1266,7 +1266,8 @@ export interface PolicyDiff {
   agent_changes?: PolicyAgentChange[];
   gate_changes?: PolicyGateChange[];
   agents_affected?: string[];
-  composes?: { before: boolean; after: boolean };
+  // before is null when no policy.yaml was saved: nothing was compared.
+  composes?: { before: boolean | null; after: boolean };
 }
 
 /** One applied policy change, as stored: the fields of schemas.py:ChangeRead

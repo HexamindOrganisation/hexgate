@@ -131,12 +131,18 @@ def context_budget(model_window: int | None, configured: int) -> int:
     return int(window * (1 - ANSWER_SHARE))
 
 
-def context_tokens(messages: Sequence[ModelMessage], prefix_tokens: int) -> int:
+def context_tokens(
+    messages: Sequence[ModelMessage], prefix_tokens: int, turn_start: int = 0
+) -> int:
     """The conversation's size: the last response's reported input and
     output tokens, which count the prefix the provider was sent, plus an
     estimate of what came after it. With no reported usage yet, an estimate
-    of every message plus `prefix_tokens`."""
-    for index in range(len(messages) - 1, -1, -1):
+    of every message plus `prefix_tokens`.
+
+    Only a response from this turn (at or after `turn_start`) is reported:
+    an earlier one counted the file text the store has since cut from it,
+    so its total overstates the history the model is sent now."""
+    for index in range(len(messages) - 1, turn_start - 1, -1):
         message = messages[index]
         if isinstance(message, ModelResponse) and message.usage.input_tokens:
             reported = message.usage.input_tokens + message.usage.output_tokens
@@ -169,9 +175,11 @@ class BudgetGuard:
 
     budget: int
     prefix_tokens: int
+    # Where this turn's messages start (see `context_tokens`).
+    turn_start: int = 0
 
     def __call__(self, messages: list[ModelMessage]) -> list[ModelMessage]:
-        if context_tokens(messages, self.prefix_tokens) > self.budget:
+        if context_tokens(messages, self.prefix_tokens, self.turn_start) > self.budget:
             raise ContextFull
         return messages
 
@@ -267,8 +275,9 @@ def as_text(result: Any) -> str:
 
 
 # The reference sections the model is given beside its instructions, after
-# the list of every section.
-REFERENCE_SECTIONS = ("yaml-shape", "writing-conditions")
+# the list of every section. An unknown section fails every turn, so
+# platform/mcp/tests/test_reference.py checks the MCP serves each one.
+REFERENCE_SECTIONS = ("yaml-shape", "policy-store", "writing-conditions")
 
 
 async def read_reference(mcp: MCPToolset[Any]) -> str:
