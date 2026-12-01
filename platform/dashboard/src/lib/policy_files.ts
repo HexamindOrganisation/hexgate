@@ -10,7 +10,7 @@
  * is a separate, debounced read of an unsaved draft — it never writes.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   keepPreviousData,
   type QueryClient,
@@ -29,6 +29,7 @@ import {
   type PolicyMatrixCell,
 } from "./api";
 import { referencesImport, rewriteImportPath } from "./imports";
+import { changedLines } from "./line_diff";
 import { useOrgs } from "./orgs";
 
 // Re-export the wire types so component imports (`@/lib/policy_files`) resolve
@@ -78,14 +79,33 @@ export function usePolicyFiles(projectId: string | null) {
 }
 
 /** One applied change, read back whole. A change row never changes once
- * written, so it is fetched once. */
-export function usePolicyChange(projectId: string, changeId: string) {
+ * written, so it is fetched once; a null `changeId` reads nothing. */
+export function usePolicyChange(projectId: string, changeId: string | null) {
   return useQuery<ChangeRead>({
-    queryKey: changeKey(projectId, changeId),
-    queryFn: () => api.getPolicyChange(projectId, changeId),
+    queryKey: changeKey(projectId, changeId ?? ""),
+    queryFn: () => api.getPolicyChange(projectId, changeId!),
+    enabled: changeId !== null,
     retry: retryTransient,
     staleTime: Infinity,
   });
+}
+
+/** The lines of `file` that the stored change `changeId` added or rewrote,
+ * 1-based; null while no change is given or its text has not loaded. */
+export function useChangedLines(
+  projectId: string,
+  changeId: string | null,
+  file: string,
+): readonly number[] | null {
+  const stored = usePolicyChange(projectId, changeId);
+  const written = stored.data?.files.find((f) => f.name === file);
+  return useMemo(
+    () =>
+      written
+        ? changedLines(written.before_content, written.after_content)
+        : null,
+    [written],
+  );
 }
 
 /** The last change each project's files were refetched for. Module-level,
