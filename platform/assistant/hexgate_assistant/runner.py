@@ -347,7 +347,11 @@ class _Run:
                     # Only the store and the browser lose it (`_store`, events).
                     capabilities=[
                         ProcessHistory(
-                            BudgetGuard(self._turns.budget, self._turns.prefix_tokens)
+                            BudgetGuard(
+                                self._turns.budget,
+                                self._turns.prefix_tokens,
+                                turn_start=len(history),
+                            )
                         ),
                     ],
                 )

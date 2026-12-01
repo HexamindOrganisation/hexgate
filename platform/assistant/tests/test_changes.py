@@ -454,12 +454,6 @@ async def stored_text(db) -> str:
     return json.dumps([r.content for r in await rows(db, AssistantMessage)])
 
 
-def tool_events(events: list[dict]) -> list[dict]:
-    """The stream without the model's own text: a scripted answer that
-    quotes a tool result it was shown is the model's, not the stream's."""
-    return [e for e in events if not e["type"].startswith("TEXT_MESSAGE")]
-
-
 @pytest.mark.parametrize(
     "call",
     [
@@ -771,7 +765,7 @@ async def test_when_the_arguments_are_invalid_then_the_retry_shows_them_to_the_m
 
     assert "summary" in repr(seen[-1][-1])
     assert SENTINEL in repr(seen[-1])
-    assert SENTINEL not in json.dumps(tool_events(events))
+    assert SENTINEL not in json.dumps(events)
     stored = json.dumps([r.content for r in await rows(db, AssistantMessage)])
     assert SENTINEL not in stored
 
@@ -843,7 +837,7 @@ async def test_when_apply_change_gets_files_in_any_shape_then_their_text_stays_o
 
     assert apply_calls(mcp) == []
     assert SENTINEL in repr(seen[-1])
-    assert SENTINEL not in json.dumps(tool_events(events))
+    assert SENTINEL not in json.dumps(events)
     assert SENTINEL not in await stored_text(db)
 
 
