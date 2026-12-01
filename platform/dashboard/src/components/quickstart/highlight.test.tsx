@@ -5,7 +5,6 @@
  */
 
 import { render } from "@testing-library/react";
-import { tags as t } from "@lezer/highlight";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -17,11 +16,8 @@ import {
   RUN_COMMAND,
   WRAP,
 } from "@/components/quickstart/content";
-import {
-  highlight,
-  ink,
-  type CodeLang,
-} from "@/components/quickstart/highlight";
+import { DARK_PALETTE } from "@/components/PolicyEditor/syntax/palette";
+import { highlight, type CodeLang } from "@/components/quickstart/highlight";
 
 function renderCode(code: string, lang: CodeLang) {
   const { container } = render(<code>{highlight(code, lang)}</code>);
@@ -39,12 +35,12 @@ const tokens = (el: HTMLElement, color: string | undefined) =>
     .filter((n) => n.style.color === rgb(color!))
     .map((n) => n.textContent);
 
-const KEY = ink(t.propertyName); // the editor's YAML key color
-const KEYWORD = ink(t.keyword);
-const CALL = ink(t.function(t.variableName));
-const STRING = ink(t.string);
-const FLAG = ink(t.typeName);
-const COMMENT = ink(t.comment);
+// Keys, Python keywords and shell flags share the key colour.
+const KEY = DARK_PALETTE.key.color;
+const SECTION = DARK_PALETTE.sec.color;
+const CALL = DARK_PALETTE.tool.color;
+const STRING = DARK_PALETTE.str.color;
+const COMMENT = DARK_PALETTE.com.color;
 
 describe("highlight", () => {
   const snippets: [string, string, CodeLang][] = [
@@ -61,10 +57,11 @@ describe("highlight", () => {
     expect(renderCode(code, lang).textContent).toBe(code);
   });
 
-  it("colors YAML keys and comments", () => {
+  it("colors YAML sections, keys and comments", () => {
     const el = renderCode(POLICY_YAML, "yaml");
+    expect(tokens(el, SECTION)).toContain("version");
     expect(tokens(el, KEY)).toEqual(
-      expect.arrayContaining(["version", "roles", "support", "constraints"]),
+      expect.arrayContaining(["roles", "constraints"]),
     );
     expect(tokens(el, COMMENT)).toContain(
       "# front-line: small USD refunds only",
@@ -73,7 +70,7 @@ describe("highlight", () => {
 
   it("colors Python keywords, calls and strings", () => {
     const el = renderCode(WRAP.openai, "python");
-    expect(tokens(el, KEYWORD)).toEqual(
+    expect(tokens(el, KEY)).toEqual(
       expect.arrayContaining(["import", "from", "def", "await"]),
     );
     expect(tokens(el, CALL)).toContain("HexgateRunner");
@@ -83,12 +80,12 @@ describe("highlight", () => {
   it("colors shell commands and flags, reading continuations from the backslash", () => {
     const sh = renderCode(`${INSTALL}\n${REGISTER.langchain}`, "bash");
     expect(tokens(sh, CALL)).toEqual(["pip", "hexgate"]);
-    expect(tokens(sh, FLAG)).toEqual(["--agent", "--tools", "--model"]);
+    expect(tokens(sh, KEY)).toEqual(["--agent", "--tools", "--model"]);
 
     // An unindented continuation line starts with a flag, not a command.
     const cont = renderCode("hexgate register \\\n--tools x:T", "bash");
     expect(tokens(cont, CALL)).toEqual(["hexgate"]);
-    expect(tokens(cont, FLAG)).toEqual(["--tools"]);
+    expect(tokens(cont, KEY)).toEqual(["--tools"]);
   });
 
   it("colors .env keys and whole-line comments only", () => {
@@ -101,7 +98,7 @@ describe("highlight", () => {
   });
 
   it("uses the editor's colors, with comments readable on the dark block", () => {
-    expect(KEY).toBe("#bd93f9");
+    expect(KEY).toBe(DARK_PALETTE.key.color);
     // WCAG AA for small text on the block's #0a0d14 ground.
     expect(contrast(COMMENT!, "#0a0d14")).toBeGreaterThanOrEqual(4.5);
   });

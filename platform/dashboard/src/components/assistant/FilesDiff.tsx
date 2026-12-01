@@ -3,7 +3,7 @@ import CodeMirror, { EditorView } from "@uiw/react-codemirror";
 import { yaml } from "@codemirror/lang-yaml";
 import { unifiedMergeView } from "@codemirror/merge";
 
-import { policyModeDecorations } from "@/components/PolicyEditor/decorations";
+import { policySyntaxDecorations } from "@/components/PolicyEditor/decorations";
 import { codeTheme } from "@/components/PolicyEditor/theme";
 import { useIsDark } from "@/lib/theme";
 
@@ -33,7 +33,7 @@ export function FilesDiff({
   const extensions = useMemo(
     () => [
       yaml(),
-      policyModeDecorations,
+      policySyntaxDecorations,
       EditorView.lineWrapping,
       unifiedMergeView({
         original: before ?? "",

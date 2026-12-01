@@ -20,7 +20,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { lintGutter, setDiagnostics } from "@codemirror/lint";
 
 import type { PolicyValidationError } from "@/lib/api";
-import { policyModeDecorations } from "./decorations";
+import { policySyntaxDecorations } from "./decorations";
 import { toCodemirrorDiagnostics } from "./diagnostics";
 import { codeTheme } from "./theme";
 import { useIsDark } from "@/lib/theme";
@@ -35,7 +35,7 @@ import { useIsDark } from "@/lib/theme";
 // `setDiagnostics` (used in the effect below) writes into the lint state
 // field that `lintGutter()` installs, so we don't need a `linter()` source
 // callback — the imperative push is the only signal the gutter needs.
-const EXTENSIONS = [yaml(), lintGutter(), policyModeDecorations];
+const EXTENSIONS = [yaml(), lintGutter(), policySyntaxDecorations];
 
 const BASIC_SETUP = {
   lineNumbers: true,
