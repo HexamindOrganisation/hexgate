@@ -24,7 +24,30 @@ const MODE_CLASS: Record<Mode, TokenClass> = {
 };
 
 function modeClassOf(text: string): TokenClass | undefined {
-  return Object.hasOwn(MODE_CLASS, text) ? MODE_CLASS[text as Mode] : undefined;
+  const value = unquote(text);
+  return Object.hasOwn(MODE_CLASS, value)
+    ? MODE_CLASS[value as Mode]
+    : undefined;
+}
+
+/** A scalar's text without one pair of matching quotes. */
+function unquote(raw: string): string {
+  const text = raw.trim();
+  const quote = text[0];
+  const quoted =
+    text.length >= 2 &&
+    (quote === '"' || quote === "'") &&
+    text.at(-1) === quote;
+  return quoted ? text.slice(1, -1) : text;
+}
+
+/** The text a constraint scalar holds, and where that text starts in the document. */
+function expressionBody(cx: Ctx, node: Node): { text: string; from: number } {
+  const raw = textOf(cx, node);
+  if (node.name === "QuotedLiteral") {
+    return { text: raw.slice(1, -1), from: node.from + 1 };
+  }
+  return { text: raw, from: node.from };
 }
 
 /** Scalars that hold a constraint expression under a `constraints` key. */
@@ -33,6 +56,7 @@ const EXPRESSION_SCALARS = new Set([
   "QuotedLiteral",
   "BlockLiteral",
 ]);
+const SCALARS = new Set(["Literal", "QuotedLiteral"]);
 
 interface Ctx {
   text: string;
@@ -105,10 +129,9 @@ function pair(node: Node, keys: string[], cx: Ctx) {
   emit(cx, keyNode, keyClass(key, keys));
   for (let value = keyNode.nextSibling; value; value = value.nextSibling) {
     if (value.name === ":") continue;
+    const isScalar = value.name === "Literal" || value.name === "QuotedLiteral";
     const modeClass =
-      key === "mode" && value.name === "Literal"
-        ? modeClassOf(textOf(cx, value))
-        : undefined;
+      key === "mode" && isScalar ? modeClassOf(textOf(cx, value)) : undefined;
     if (modeClass) emit(cx, value, modeClass);
     else walk(value, [...keys, key], cx);
   }
@@ -119,10 +142,10 @@ function item(node: Node, keys: string[], cx: Ctx) {
   const owner = keys.at(-1);
   for (let child = node.firstChild; child; child = child.nextSibling) {
     if (owner === "constraints" && EXPRESSION_SCALARS.has(child.name)) {
-      const body = textOf(cx, child);
-      cx.out.push(...expressionSpans(body, child.from));
-    } else if (owner === "inherits" && child.name === "Literal") {
-      emit(cx, child, roleClass(textOf(cx, child).trim()));
+      const { text, from } = expressionBody(cx, child);
+      cx.out.push(...expressionSpans(text, from));
+    } else if (owner === "inherits" && SCALARS.has(child.name)) {
+      emit(cx, child, roleClass(unquote(textOf(cx, child))));
     } else if (owner === "import" && child.name === "Literal") {
       emit(cx, child, "str");
     } else {

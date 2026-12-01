@@ -81,4 +81,25 @@ describe("classifyYaml", () => {
   it("when a comment is present then it is tagged as a comment", () => {
     expect(tokens("# note\n")).toEqual([["# note", "com"]]);
   });
+
+  it("when a mode is quoted then it is still tagged as that mode", () => {
+    expect(tokens('mode: "deny"\n')).toContainEqual(['"deny"', "deny"]);
+    expect(tokens("mode: 'approval_required'\n")).toContainEqual([
+      "'approval_required'",
+      "appr",
+    ]);
+  });
+
+  it("when an inherits entry is quoted then it takes its role colour", () => {
+    expect(tokens('inherits: ["operator"]\n')).toContainEqual([
+      '"operator"',
+      "role-operator",
+    ]);
+  });
+
+  it("when a whole constraint is quoted then its namespaces are still coloured", () => {
+    const result = tokens('constraints:\n  - "args.replicas <= 10"\n');
+    expect(result).toContainEqual(["args.replicas", "ns-args"]);
+    expect(result.some((t) => t[1] === "str")).toBe(false);
+  });
 });

@@ -47,4 +47,20 @@ describe("policySyntaxDecorations", () => {
     expect(classes).not.toContain("cm-pol-allow");
     expect(classes).toContain("cm-pol-str");
   });
+
+  it("when a quoted mode is used then it gets the outcome class", () => {
+    expect(classesIn('mode: "deny"\n')).toContain("cm-pol-deny");
+  });
+
+  it("when a quoted inherits role is used then it gets the role class", () => {
+    expect(classesIn('inherits: ["operator"]\n')).toContain(
+      "cm-pol-role-operator",
+    );
+  });
+
+  it("when a whole constraint is quoted then its namespace gets the namespace class", () => {
+    const classes = classesIn('constraints:\n  - "args.replicas <= 10"\n');
+    expect(classes).toContain("cm-pol-ns-args");
+    expect(classes).not.toContain("cm-pol-str");
+  });
 });
