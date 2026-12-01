@@ -126,10 +126,10 @@ async def mcp():
         yield state
 
 
-def script(*steps: ToolCallPart | None):
+def script(*steps: ToolCallPart | None, quiet: bool = False):
     """A model that makes each call in turn, one per request; at a None, or
     once the calls run out, it answers with the last result, which ends the
-    turn."""
+    turn. `quiet` answers "done" instead, not quoting the result."""
     queue = list(steps)
 
     def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
@@ -137,7 +137,8 @@ def script(*steps: ToolCallPart | None):
         if step is not None:
             return ModelResponse(parts=[step])
         last = messages[-1].parts[-1]
-        return ModelResponse(parts=[TextPart(f"saw: {last.content}")])
+        text = "done" if quiet else f"saw: {last.content}"
+        return ModelResponse(parts=[TextPart(text)])
 
     return respond
 
@@ -342,7 +343,7 @@ async def test_when_our_limit_ends_first_then_the_server_text_never_reaches_the_
     assert text == f"saw: {NO_REPLY}. {AFTER_SILENCE}"
 
 
-async def test_when_a_change_returns_then_no_later_request_or_stored_row_has_its_files(
+async def test_when_a_change_returns_then_later_requests_carry_its_files_and_no_stored_row_does(
     settings, mcp, key, db
 ):
     mcp.results["policy_apply"] = APPLIED
@@ -355,9 +356,9 @@ async def test_when_a_change_returns_then_no_later_request_or_stored_row_has_its
 
     await apply_turn(settings, mcp, key, recording)
 
-    # Requests: the first, after the read, after the apply.
-    later = repr(seen[2])
-    assert SENTINEL not in later
+    # Requests: the first, after the read, after the apply. The model's own
+    # call keeps its file text for the rest of the turn.
+    assert SENTINEL in repr(seen[2])
     call = next(
         p
         for m in seen[2]
@@ -365,15 +366,35 @@ async def test_when_a_change_returns_then_no_later_request_or_stored_row_has_its
         for p in m.parts
         if isinstance(p, ToolCallPart) and p.tool_name == "apply_change"
     )
-    assert call.args == {
-        "change_id": "chg_1",
-        "files": ["caps/refund.yaml", "caps/new.yaml"],
-        "summary": "lower the refund cap",
-    }
+    assert call.args_as_dict() == ARGS
     stored = json.dumps([r.content for r in await rows(db, AssistantMessage)])
     assert SENTINEL not in stored
     # The policy files reached MCP whole.
     assert SENTINEL in apply_calls(mcp)[0]["files"][0]["content"]
+
+
+async def test_when_a_second_request_follows_a_read_then_it_carries_the_files_in_full(
+    settings, mcp, key
+):
+    mcp.results["policy_apply"] = APPLIED
+    seen: list[list[ModelMessage]] = []
+    respond = applying(times=2)
+
+    def recording(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(list(messages))
+        return respond(messages, info)
+
+    await apply_turn(settings, mcp, key, recording)
+
+    # The first apply's call is still whole in the request after the second.
+    first = next(
+        p.args_as_dict()
+        for m in seen[3]
+        if isinstance(m, ModelResponse)
+        for p in m.parts
+        if isinstance(p, ToolCallPart) and p.tool_name == "apply_change"
+    )
+    assert first == ARGS
 
 
 async def test_when_the_server_stops_during_the_apply_then_the_stored_row_has_no_files(
@@ -583,19 +604,15 @@ def test_redact_calls_happy_path():
     )
     read = ModelResponse(parts=[ToolCallPart("policy_read_file", {"name": "x"}, "r")])
 
-    once = redact_calls([applied, unanswered, read], Applied("chg_1", "a1"))
-    # A later turn: stored history keeps the id we stored; the same call in
-    # this turn's messages (the model's own) cannot carry one.
-    later = redact_calls(once, None, stored=len(once))
-    current = redact_calls(once, None)
+    stored = redact_calls([applied, unanswered, read], Applied("chg_1", "a1"))
 
-    assert [p.args for m in later for p in m.parts] == [
+    # Stored: the id is ours only on the call whose result gave it.
+    assert [p.args for m in stored for p in m.parts] == [
         {**REDACTED, "change_id": "chg_1"},
         REDACTED,
         {"name": "x"},
     ]
-    assert current[0].parts[0].args == REDACTED
-    assert later[2] is read
+    assert stored[2] is read
 
 
 async def test_when_a_file_was_never_read_then_refused_without_mcp(settings, mcp, key):
@@ -732,13 +749,13 @@ async def test_when_the_api_refuses_the_files_then_their_contents_are_not_echoed
     assert SENTINEL not in stored
 
 
-async def test_when_the_arguments_are_invalid_then_the_retry_does_not_echo_them(
+async def test_when_the_arguments_are_invalid_then_the_retry_shows_them_to_the_model_only(
     settings, mcp, key, db
 ):
     # No summary: the retry prompt's validation error carries the arguments.
     bad = ToolCallPart("apply_change", {"files": FILES}, "a1")
     seen: list[list[ModelMessage]] = []
-    respond = script(READ, bad)
+    respond = script(READ, bad, quiet=True)
 
     def recording(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         seen.append(list(messages))
@@ -747,7 +764,7 @@ async def test_when_the_arguments_are_invalid_then_the_retry_does_not_echo_them(
     events = await apply_turn(settings, mcp, key, recording)
 
     assert "summary" in repr(seen[-1][-1])
-    assert SENTINEL not in repr(seen[-1])
+    assert SENTINEL in repr(seen[-1])
     assert SENTINEL not in json.dumps(events)
     stored = json.dumps([r.content for r in await rows(db, AssistantMessage)])
     assert SENTINEL not in stored
@@ -803,14 +820,14 @@ CONTENT = FILES[0]["content"]
         json.dumps(json.dumps(ARGS)),
         # Cut short, files as a string and as a list.
         '{"files": "' + CONTENT.replace("\n", "\\n"),
-        '{"files": [{"name": "caps/refund.yaml", "content": "' + CONTENT[:12],
+        '{"files": [{"name": "caps/refund.yaml", "content": "' + CONTENT[:24],
     ],
 )
-async def test_when_apply_change_gets_files_in_any_shape_then_their_text_goes_nowhere(
+async def test_when_apply_change_gets_files_in_any_shape_then_their_text_stays_out_of_store_and_browser(
     settings, mcp, key, db, args
 ):
     seen: list[list[ModelMessage]] = []
-    respond = script(READ, ToolCallPart("apply_change", args, "a1"))
+    respond = script(READ, ToolCallPart("apply_change", args, "a1"), quiet=True)
 
     def recording(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         seen.append(list(messages))
@@ -819,9 +836,9 @@ async def test_when_apply_change_gets_files_in_any_shape_then_their_text_goes_no
     events = await apply_turn(settings, mcp, key, recording)
 
     assert apply_calls(mcp) == []
+    assert SENTINEL in repr(seen[-1])
     assert SENTINEL not in json.dumps(events)
     assert SENTINEL not in await stored_text(db)
-    assert SENTINEL not in repr(seen[-1])
 
 
 def test_when_a_retry_quotes_the_refused_value_then_the_quote_is_cut():

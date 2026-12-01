@@ -83,7 +83,9 @@ def build_model(
             # included), after the tool definitions, and in the conversation
             # on the last message, plus a lookback point once more than 18
             # blocks follow the previous request's end, so each request of a
-            # turn and the next turn read the prefix the last one wrote. The
+            # turn reads the prefix the previous request of that turn wrote.
+            # The next turn's history is stored with file text cut from its
+            # calls, so its cache match stops at the first such call. The
             # project card is in the turn's user message, never in the
             # instructions, so a new card leaves the cached prefix before it
             # unchanged. Ignored by vendors without explicit cache control.

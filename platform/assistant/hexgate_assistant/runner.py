@@ -45,7 +45,7 @@ from hexgate_assistant.agent import (
     function_tools,
 )
 from hexgate_assistant.auth import AssistantToken
-from hexgate_assistant.changes import redact_calls, redact_history
+from hexgate_assistant.changes import redact_calls
 from hexgate_assistant.context import (
     CONTEXT_FULL_MESSAGE,
     BudgetGuard,
@@ -342,12 +342,16 @@ class _Run:
                     usage_limits=TURN_LIMITS,
                     timeout=max(deadline, 0),
                     event_stream_handler=self._forward,
+                    # The model's own calls keep their file text for the whole
+                    # turn: a draft cut down to its name reads as malformed.
+                    # Only the store and the browser lose it (`_store`, events).
                     capabilities=[
-                        # First: the budget is measured without the file
-                        # text the calls made so far no longer carry.
-                        ProcessHistory(redact_history),
                         ProcessHistory(
-                            BudgetGuard(self._turns.budget, self._turns.prefix_tokens)
+                            BudgetGuard(
+                                self._turns.budget,
+                                self._turns.prefix_tokens,
+                                turn_start=len(history),
+                            )
                         ),
                     ],
                 )
@@ -397,7 +401,7 @@ class _Run:
             return
         model = self._turns.agent.model
         assert isinstance(model, Model)
-        # The last call's contents too, when no request followed its result.
+        # The file text stays out of the store: the next turn reads it again.
         new = redact_calls(new, None if self._writes is None else self._writes.applied)
         try:
             await self._turns.store.append_messages(
