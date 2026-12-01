@@ -145,8 +145,9 @@ role resolved to see its effective policy.
   dry-run takes one role at a time, run each role and take the most permissive
   result, and say so in the report.
 
-Run the dry-runs on the production engine (WASM) when you can, and say so when
-you couldn't. Every result must match the table. When one doesn't, fix the
+Say in the report which engine your dry-runs used: the two engines return the
+same decisions, but WASM is the one production ships
+([WASM bundles](/policy/wasm-bundles)). Every result must match the table. When one doesn't, fix the
 policy, not the table, unless the table was wrong.
 
 ## 6. Report

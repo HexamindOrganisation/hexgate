@@ -95,6 +95,11 @@ const chromeAndDecorationsTheme = EditorView.theme({
     color: "hsl(var(--semantic-allow))",
     fontWeight: "600",
   },
+  // Listed twice so the line under the cursor keeps its green: the active
+  // line's own tint would otherwise win at the same specificity.
+  ".cm-assistant-line, .cm-activeLine.cm-assistant-line": {
+    backgroundColor: "hsl(var(--editor-added) / 0.14)",
+  },
   ".cm-policy-deny": { color: "hsl(var(--semantic-deny))", fontWeight: "600" },
   ".cm-policy-approval": {
     color: "hsl(var(--semantic-approval))",

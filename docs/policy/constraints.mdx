@@ -371,8 +371,7 @@ fails closed, like any missing field.
 - **Write caps as plain comparisons.** Under `deny`, `agent_usage.invocations_1h < 100`
   denies when the value is missing, but `not (agent_usage.invocations_1h >= 100)`
   **passes**. A boundary module's `deny` on `agent_usage.invocations_1h >= 100`
-  runs as that same `not`. `hexgate policy validate` flags both as
-  `negated-usage-cap`.
+  runs as that same `not`. Validation flags both as `negated-usage-cap`.
 - **Per path.** When a policy update adds a usage path the cached snapshot doesn't
   have yet, only that path follows the fail mode until the next refresh. The rest of
   the policy keeps its platform counts.
@@ -504,22 +503,11 @@ scheduled run without a `HexgateContext` user is then refused.
 
 ### Dry-running a quota
 
-`hexgate policy test` takes `--agent-usage`, which sets the combined value a decision
-would read; no platform is involved. Unset paths read zero, as in a fresh process, so
-the fail mode isn't simulated:
-
-```bash
-hexgate policy test policy.yaml --role default --tool agent.run \
-  --args '{"agent": "billing"}' --agent-usage '{"invocations_1h": 100}'
-```
-
-`--user-usage` does the same for `user_usage.*`
-([User usage](#user-usage-user_usage)):
-
-```bash
-hexgate policy test policy.yaml --role default --tool agent.run \
-  --args '{"agent": "billing"}' --user-usage '{"invocations_1h": 50}'
-```
+A dry-run tool that can supply `agent_usage.*` or `user_usage.*` values
+([User usage](#user-usage-user_usage)) lets you test a cap at its limit; the
+CLI's flags are in [hexgate policy](/cli/policy). If yours can't, the value is
+missing, and a cap written as a plain comparison denies even below its limit:
+report those rows as "not run" rather than editing the cap.
 
 In a pytest suite, build the namespace with `agent_usage_namespace`, or
 `user_usage_namespace` for a user cap:
@@ -653,8 +641,8 @@ except AgentNotAdmittedError as exc:
   Every window's buckets are kept per user, with a platform or without, so the cost
   stays the same. A user dropped from that cache starts again from its platform
   count, or from zero without one.
-- **Dry-run** with `--user-usage` (same shape as `--agent-usage`), or
-  `user_usage_namespace` with `assert_denies(..., user_usage=...)`
+- **Dry-run** with `user_usage_namespace` and `assert_denies(..., user_usage=...)`,
+  or with a dry-run tool that can supply usage values
   ([Dry-running a quota](#dry-running-a-quota)).
 
 ## Where a constraint can live
@@ -790,7 +778,7 @@ then and now.)
 **Role-keyed documents activate one release later.** A document with a top-level
 `roles:` key validated only what sat *inside* each role, so a `constraints:`
 sibling was dropped there even after the release above — including a malformed
-expression, which `hexgate policy validate` could not see either, since there was
+expression, which validation could not see either, since there was
 nothing left to validate. It now unions into every role, so the same upgrade note
 applies: grep role-keyed policies too. Any
 *other* unrecognised sibling of `roles:` is now a load error rather than a silent
