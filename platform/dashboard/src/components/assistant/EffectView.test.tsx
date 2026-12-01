@@ -210,4 +210,14 @@ describe("EffectView", () => {
     );
     expect(screen.getByText(/neither before nor after/)).toBeInTheDocument();
   });
+
+  it("says nothing was compared when no policy.yaml was saved before", () => {
+    render(<EffectView effect={{ composes: { before: null, after: true } }} />);
+    expect(
+      screen.getByText(
+        "Every agent now enforces these files in place of what it enforced before; the two were not compared.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No agent gains or loses/)).toBeNull();
+  });
 });

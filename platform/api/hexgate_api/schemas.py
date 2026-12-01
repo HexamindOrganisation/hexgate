@@ -799,7 +799,8 @@ class PolicyGateChangeOut(BaseModel):
 
 
 class PolicyComposesOut(BaseModel):
-    before: bool
+    # None: no policy.yaml was saved, so the saved side was not compared.
+    before: bool | None
     after: bool
 
 

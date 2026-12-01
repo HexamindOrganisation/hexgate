@@ -298,7 +298,7 @@ async def test_when_the_platform_refuses_then_nothing_saved_and_the_model_may_re
 async def test_when_any_conflict_reaches_mcp_then_writing_ends_for_the_turn(
     settings, mcp, key
 ):
-    refusal = '409 conflict: {"code":"layout"}'
+    refusal = '409 conflict: {"code":"other"}'
     mcp.errors["policy_apply"] = refusal
 
     events = await apply_turn(settings, mcp, key, applying(times=2))
@@ -1039,3 +1039,15 @@ async def test_when_the_call_is_never_sent_then_it_still_counts_as_an_attempt(
 
     assert apply_calls(mcp) == []
     assert answer(events) == f"saw: {ATTEMPT_LIMIT}"
+
+
+def test_apply_change_description_says_a_first_policy_yaml_replaces_the_agents_policies():
+    text = " ".join((changes.build_apply_tool("http://mcp").description or "").split())
+
+    assert "adds the first one switches the project" in text
+    assert "tell the user before saving it" in text
+
+
+def test_instructions_tell_the_model_to_warn_before_a_first_policy_yaml():
+    assert "A first `policy.yaml` replaces each agent's own policy" in INSTRUCTIONS
+    assert "Layout is `modules`" not in INSTRUCTIONS
