@@ -16,10 +16,18 @@ REPO = Path(__file__).resolve().parents[2]
 PAGE = REPO / "docs" / "policy" / "policy-store.mdx"
 
 
-def _example(path: Path) -> dict[str, str]:
-    """The example's files by name: each yaml block opens with `# <name>`."""
+def _example(path: Path, section: str | None = None) -> dict[str, str]:
+    """The example's files by name: each yaml block opens with `# <name>`. The
+    page's opening example by default, or the one under the `## <section>`
+    heading."""
+    text = path.read_text(encoding="utf-8")
+    parts = text.split("\n## ")
+    if section is None:
+        text = parts[0]
+    else:
+        [text] = [p for p in parts if p.startswith(section + "\n")]
     files = {}
-    for block in YAML_BLOCK.findall(path.read_text(encoding="utf-8")):
+    for block in YAML_BLOCK.findall(text):
         first, _, _ = block.partition("\n")
         assert first.startswith("# "), f"{path.name}: a block without its file name"
         files[first.removeprefix("# ")] = block
@@ -47,6 +55,61 @@ def test_policy_store_example_happy_path(tmp_path):
             ["args.amount <= 500", "(run.tool_calls < 20)"],
         ),
     }
+
+
+def test_admission_reach_and_skills_example_does_what_the_page_says(tmp_path):
+    example = _example(PAGE, "Admission, reach and skills")
+    assert example.keys() == {"policy.yaml"}
+    entry = tmp_path / "policy.yaml"
+    entry.write_text(example["policy.yaml"], encoding="utf-8")
+    policy_set = resolve_file(entry, agent="support_bot").policy_set
+
+    def outcome(tool: str) -> str:
+        return policy_set.evaluate(role="support", tool=tool, args={}).outcome.value
+
+    # support may call billing_bot as a tool but not hand off to it, may start
+    # the agent, and may use triage's instructions only.
+    assert outcome("agent.tool:billing_bot") == "allow"
+    assert outcome("agent.handoff:billing_bot") == "deny"
+    assert outcome("agent.run") == "allow"
+    assert outcome("skill:triage") == "allow"
+    assert outcome("skill.script:triage") == "deny"
+
+
+@pytest.mark.parametrize(
+    ("boundary", "outcome"),
+    [
+        ("boundary:\n  tools: { view: {} }\n", "deny"),  # not listed: blocked
+        ("boundary:\n  reach: { helper: {} }\n", "allow"),  # listed: the grant stands
+        ("", "allow"),  # no boundary: the grant alone
+    ],
+)
+def test_a_boundary_is_an_allow_list_for_reach(boundary, outcome):
+    text = boundary + (
+        "agents:\n  bot:\n    roles:\n"
+        "      a: { reach: { helper: { as: [tool], mode: allow } } }\n"
+    )
+    policy_set = resolve_text(text, agent="bot").policy_set
+    verdict = policy_set.evaluate(role="a", tool="agent.tool:helper", args={})
+    assert verdict.outcome.value == outcome
+
+
+def test_a_target_kept_in_boundary_reach_stays_declared_and_refused():
+    # Revoking by removing the grant but keeping the boundary line: the gate
+    # stays on and the target is refused.
+    text = (
+        "boundary:\n  reach: { helper: {} }\n"
+        "agents:\n  bot:\n    roles:\n      a: { tools: { view: { mode: allow } } }\n"
+    )
+    policy_set = resolve_text(text, agent="bot").policy_set
+    assert policy_set.declares_reach()
+    verdict = policy_set.evaluate(role="a", tool="agent.handoff:helper", args={})
+    assert verdict.outcome.value == "deny"
+
+
+def test_boundary_reach_takes_no_deny():
+    with pytest.raises(LinkError, match="boundary.reach.admin.mode"):
+        resolve_text("boundary:\n  reach: { admin: { mode: deny } }\n")
 
 
 def _tools(entry: Path, agent: str, role: str) -> dict[str, tuple[str, list[str]]]:

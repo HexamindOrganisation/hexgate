@@ -61,7 +61,69 @@ Tools: to deny a tool, don't grant it. A tool that no scope of the role grants (
 
 Boundaries: use a `boundary:` only to cap a grant, or when a grant cannot be moved. A boundary is an allow-list: everything it does not list is denied for every role it covers (a top-level boundary covers every agent and role, an agent's boundary all its roles, a role's boundary that role). To cap a tool, list it with `mode: allow` or `mode: approval_required` and a constraint describing what stays allowed (e.g. `args.amount <= 1000`). A tool listed with `mode: deny` is always denied in that scope, whatever its constraints.
 
-Admission, reach and skill entries: a dry run may not match the runtime for them; change them only on purpose.
+## Admission, reach and skills
+
+These blocks sit at the same scopes as `tools:` and grant the same way:
+`allow` or `approval_required`, never a deny.
+
+```yaml
+# policy.yaml
+boundary:
+  tools:
+    read_file: {}
+  reach:
+    billing_bot: { as: [tool, handoff] }
+  admission: {}
+  skills:
+    triage: { via: [instructions] }
+
+agents:
+  support_bot:
+    roles:
+      support:
+        admission: { mode: allow }
+        reach:
+          billing_bot: { as: [tool], mode: allow }
+        skills:
+          triage: { via: [instructions], mode: allow }
+```
+
+- **`reach:`** maps a target agent to how a role may reach it: `as:` lists
+  `tool`, `handoff` or both (both when left out), with a `mode` and optional
+  `constraints`. Above, `support` may call `billing_bot` as a tool but not hand
+  off to it.
+- **`admission:`** says whether a role may start the agent at all: one `mode`
+  and optional `constraints` on the caller. It is decided before the run has
+  any counters, so `run.*` reads zero there: put a run budget on a tool or a
+  reach entry instead.
+- **`skills:`** maps a skill to the levels a role may use: `via:` lists
+  `instructions`, `resource` or `script` (all three when left out), with a
+  `mode` and optional `constraints`.
+
+A boundary is an allow-list for these blocks too. Once a boundary covers a
+role, a reach target, admission or a skill level it does not list is denied
+for that role, even when a grant names it. So list the target under
+`boundary.reach`, `admission:` and the skill under `boundary.skills` before
+granting them. A file with no boundary at all needs only the grants.
+`boundary.reach` takes no `mode: deny`: to keep an agent unreachable, leave it
+out of the boundary.
+
+Each of these gates is on only while the file declares it, and then it applies
+to every role, which a role is then refused unless it has a grant:
+
+- **Admission** is on while there is an `admission:` entry, a grant or a
+  boundary line.
+- **Handoff reach** is on while there is any reach entry, a grant or a
+  `boundary.reach` line, whatever its `as:`.
+- **Agent-as-tool reach** is on only while a reach entry covers `as: tool`.
+
+A grant can't deny, so revoke a role's reach by removing its grant and keeping
+the target listed under `boundary.reach`: the target stays declared and is
+refused for every role without a grant. If you also remove the boundary line
+and no other reach entry is left, the gate turns off and reopens what it
+closed. The same holds for admission with `admission:` in the boundary. A dry
+run may not match the runtime for these entries, so change them only on
+purpose.
 
 ## Single-file keys the store refuses
 
