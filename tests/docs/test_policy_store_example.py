@@ -107,6 +107,39 @@ def test_a_target_kept_in_boundary_reach_stays_declared_and_refused():
     assert verdict.outcome.value == "deny"
 
 
+def test_two_modes_for_one_target_need_two_scopes(tmp_path):
+    # One mode in the role, the other in an imported file: both hold.
+    (tmp_path / "handoff.yaml").write_text(
+        "reach:\n  helper: { as: [handoff], mode: approval_required }\n"
+    )
+    entry = tmp_path / "policy.yaml"
+    entry.write_text(
+        "boundary:\n  reach: { helper: { as: [tool, handoff] } }\n"
+        "agents:\n  bot:\n    roles:\n      a:\n"
+        "        reach: { helper: { as: [tool], mode: allow } }\n"
+        "        import: [handoff.yaml]\n"
+    )
+    policy_set = resolve_file(entry, agent="bot").policy_set
+
+    def outcome(tool: str) -> str:
+        return policy_set.evaluate(role="a", tool=tool, args={}).outcome.value
+
+    assert outcome("agent.tool:helper") == "allow"
+    assert outcome("agent.handoff:helper") == "needs_approval"
+
+
+def test_a_second_entry_for_a_target_in_one_block_replaces_the_first():
+    text = (
+        "boundary:\n  reach: { helper: { as: [tool, handoff] } }\n"
+        "agents:\n  bot:\n    roles:\n      a:\n        reach:\n"
+        "          helper: { as: [tool], mode: allow }\n"
+        "          helper: { as: [handoff], mode: approval_required }\n"
+    )
+    policy_set = resolve_text(text, agent="bot").policy_set
+    verdict = policy_set.evaluate(role="a", tool="agent.tool:helper", args={})
+    assert verdict.outcome.value == "deny"  # the tool entry is gone
+
+
 def test_boundary_reach_takes_no_deny():
     with pytest.raises(LinkError, match="boundary.reach.admin.mode"):
         resolve_text("boundary:\n  reach: { admin: { mode: deny } }\n")
