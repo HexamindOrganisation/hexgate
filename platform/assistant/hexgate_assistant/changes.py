@@ -154,9 +154,14 @@ def build_apply_tool(mcp_url: str) -> Tool[TurnDeps]:
         conversation first and build it from that text; on "read it again",
         read and retry. `summary` is one sentence on what the change is for.
         `samples` (up to 20) are tool calls whose outcome proves the change
-        does what was asked, each with the outcome it must get.
-        `applied: true` means it is saved; `applied: false` means a check
-        failed and nothing was saved, `checks` says which."""
+        does what was asked, each with the outcome it must get. A project
+        with no `policy.yaml` enforces each agent's own policy or its role
+        bindings; a change that adds the first one switches the project to
+        the composed files and replaces what every agent enforces today
+        (each agent's own policy, or the module store and role bindings), so
+        tell the user before saving it. `applied: true` means it is saved;
+        `applied: false` means a check failed and nothing was saved, `checks`
+        says which."""
         writes = ctx.deps.writes
         if writes is None:
             return NO_SCOPE

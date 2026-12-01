@@ -694,11 +694,12 @@ async def api_diff_policy(
     differs, agent-wide guard and usage changes, and the admission / reach /
     tool_reach / skills checks the drafts switch on or off (a switch changes
     every role at once, so it may have no per-tool row). A side that does not compose
-    shows as ``composes`` false (/policy/check says why); 422 when no entry file
-    is stored, since there is then no saved policy file to compare against."""
+    shows as ``composes`` false (/policy/check says why); with no entry file
+    stored, ``composes.before`` is null and nothing is listed. 422 when neither
+    the project nor the drafts hold an entry file."""
     try:
         out = await diff.diff_project(session, project_id, body.drafts)
-    except service.InvalidModuleError as exc:
+    except service.DraftWithoutEntryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return PolicyDiffResponse(**out)
 
@@ -719,8 +720,7 @@ async def api_apply_policy(
     passes, save it with its record and the agents' rebuilt bundles at once.
     A failed check is a 200 with ``applied`` false and nothing saved. 409
     ``{"code": "stale", "files": [...]}`` when a file changed since the caller
-    read it; 409 ``{"code": "layout"}`` when the project has no stored
-    ``policy.yaml``; 403 ``{"code": "assistant_mode"}`` when the dashboard's
+    read it; 403 ``{"code": "assistant_mode"}`` when the dashboard's
     assistant calls in an org that does not let it write."""
     caller, member = membership
     client_id = oauth_client_id(request)
@@ -731,8 +731,6 @@ async def api_apply_policy(
         await _require_assistant_may_write(session, member.org_id)
     try:
         return await apply.apply_change(session, project_id, body, actor, client_id)
-    except service.NoEntryFileError as exc:
-        raise HTTPException(status_code=409, detail={"code": "layout"}) from exc
     except service.StaleBaseError as exc:
         raise HTTPException(
             status_code=409, detail={"code": "stale", "files": exc.files}

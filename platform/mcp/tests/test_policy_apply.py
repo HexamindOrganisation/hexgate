@@ -69,7 +69,6 @@ def test_when_apply_is_sent_then_it_waits_for_the_answer_past_the_client_default
     ("status", "detail", "text"),
     [
         (409, {"code": "stale", "files": ["policy.yaml"]}, "409 conflict: "),
-        (409, {"code": "layout"}, "409 conflict: "),
         (403, {"code": "assistant_mode"}, "403 forbidden: "),
         (422, "bad", "422 invalid request: "),
     ],
@@ -145,11 +144,21 @@ def test_when_the_apply_gets_no_answer_then_error_says_it_may_be_saved(key, fail
     )
 
 
-async def test_description_tells_the_model_a_timed_out_apply_may_be_saved():
+async def _description() -> str:
     mcp = FastMCP("test")
     policy_apply.register(mcp, ApiClient(API_URL, httpx.AsyncClient()))
     [tool] = await mcp.list_tools()
+    return " ".join(tool.description.split())
 
-    text = " ".join(tool.description.split())
+
+async def test_description_tells_the_model_a_timed_out_apply_may_be_saved():
+    text = await _description()
     assert "may be saved" in text
     assert "409 `stale`" in text
+
+
+async def test_description_says_a_first_policy_yaml_replaces_the_agents_policies():
+    text = await _description()
+    assert "adds the first one switches the project" in text
+    assert "tell the user before saving it" in text
+    assert "layout" not in text

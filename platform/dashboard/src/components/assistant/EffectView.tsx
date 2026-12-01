@@ -61,11 +61,14 @@ export function EffectView({ effect }: { effect: PolicyDiff }) {
 
 function ComposesNote({ composes }: { composes: PolicyDiff["composes"] }) {
   if (!composes || (composes.before && composes.after)) return null;
-  const text = composes.before
-    ? "The policy does not compose after this change."
-    : composes.after
-      ? "The policy did not compose before this change."
-      : "The policy composes neither before nor after this change.";
+  const text =
+    composes.before === null
+      ? "Every agent now enforces these files in place of what it enforced before; the two were not compared."
+      : composes.before
+        ? "The policy does not compose after this change."
+        : composes.after
+          ? "The policy did not compose before this change."
+          : "The policy composes neither before nor after this change.";
   return <p className="text-muted-foreground">{text}</p>;
 }
 

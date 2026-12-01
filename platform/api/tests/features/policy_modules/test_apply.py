@@ -14,6 +14,7 @@ from hexgate_api.constants import DEFAULT_ORG_ID, DEFAULT_PROJECT_ID, DEFAULT_US
 from hexgate_api.features.agents import service as agents_service
 from hexgate_api.features.policy_modules import service
 from hexgate_api.features.policy_modules.apply import apply_change
+from hexgate_api.features.policy_modules.apply_checks import FIRST_ENTRY_NOTE
 from hexgate_api.models import Agent, AssistantChange, PolicyFile, Project
 from hexgate_api.schemas import (
     APPLY_MAX_FILE_BYTES,
@@ -61,6 +62,32 @@ def compiled(monkeypatch) -> list[str]:
     return seen
 
 
+async def _register_bot(session, tools) -> None:
+    """``bot``, registered with ``tools`` (``(name, properties)`` pairs) and
+    enforcing ``_OLD_WASM``."""
+    manifest = AgentManifest.model_validate(
+        {
+            "name": "bot",
+            "framework": "hexgate",
+            "tools": [
+                {
+                    "name": t,
+                    "description": t,
+                    "input_schema": {"properties": props, "required": []},
+                }
+                for t, props in tools
+            ],
+        }
+    )
+    await agents_service.register_manifest(
+        session, PID, manifest, sign=lambda _: b"sig"
+    )
+    agent = await agents_service.get_agent(session, PID, "bot")
+    agent.compiled_wasm = _OLD_WASM
+    session.add(agent)
+    await session.commit()
+
+
 @pytest.fixture
 async def project(session_factory, compiled):
     """The saved files and ``bot``, registered, enforcing ``_OLD_WASM``."""
@@ -69,27 +96,15 @@ async def project(session_factory, compiled):
             await service.upsert_file(
                 session, project_id=PID, name=name, content=content, actor_user_id=ACTOR
             )
-        manifest = AgentManifest.model_validate(
-            {
-                "name": "bot",
-                "framework": "hexgate",
-                "tools": [
-                    {
-                        "name": t,
-                        "description": t,
-                        "input_schema": {"properties": props, "required": []},
-                    }
-                    for t, props in (("refund", _AMOUNT), ("view", {}))
-                ],
-            }
-        )
-        await agents_service.register_manifest(
-            session, PID, manifest, sign=lambda _: b"sig"
-        )
-        agent = await agents_service.get_agent(session, PID, "bot")
-        agent.compiled_wasm = _OLD_WASM
-        session.add(agent)
-        await session.commit()
+        await _register_bot(session, (("refund", _AMOUNT), ("view", {})))
+    compiled.clear()
+
+
+@pytest.fixture
+async def empty_project(session_factory, compiled) -> None:
+    """No policy stored; ``bot`` enforces ``_OLD_WASM`` from its own policy."""
+    async with session_factory() as session:
+        await _register_bot(session, ())
     compiled.clear()
 
 
@@ -380,9 +395,52 @@ async def test_when_the_project_has_no_agents_then_the_change_is_applied(
         assert stored.updated_via_change_id == out.change_id
 
 
-async def test_when_the_project_has_no_policy_yaml_then_the_layout_error(
-    session_factory,
-) -> None:
+# --- a first policy.yaml: any project takes it ---------------------------------
+
+_CAPABILITY = "tools:\n  view: { mode: allow }\n"
+
+
+async def _store_modules(session_factory) -> None:
+    """A module store: one capability, bound to role ``legacy``."""
+    async with session_factory() as session:
+        await service.upsert_module(
+            session,
+            project_id=PID,
+            tier="capability",
+            path="read_only",
+            content=_CAPABILITY,
+            actor_user_id=ACTOR,
+        )
+        await service.set_roles(
+            session,
+            project_id=PID,
+            roles={"legacy": ["read_only"]},
+            created_by_user_id=ACTOR,
+        )
+        await session.commit()
+
+
+async def _assert_first_entry_saved(session_factory, compiled, out) -> None:
+    """Both files saved by the change, and every agent compiled from them."""
+    assert out.applied, out.checks
+    assert [c["id"] for c in out.checks] == CHECKS
+    boundary = next(c for c in out.checks if c["id"] == "boundary")
+    assert boundary["status"] == "warn"
+    assert FIRST_ENTRY_NOTE in boundary["detail"]
+    files, [change], wasm = await _stored(session_factory)
+    assert {n: f.content for n, f in files.items()} == {
+        "policy.yaml": _ENTRY,
+        "grants.yaml": _GRANTS,
+    }
+    assert {f.updated_via_change_id for f in files.values()} == {out.change_id}
+    assert change.effect["composes"] == {"before": None, "after": True}
+    assert wasm == b"new-wasm"
+    # bot's bundle holds the file's role; no agent keeps the module store's.
+    assert any("support:" in policy for policy in compiled)
+    assert not any("legacy" in policy for policy in compiled)
+
+
+async def _store_grants(session_factory) -> None:
     async with session_factory() as session:
         await service.upsert_file(
             session,
@@ -392,12 +450,62 @@ async def test_when_the_project_has_no_policy_yaml_then_the_layout_error(
             actor_user_id=ACTOR,
         )
 
-    request = _request(("policy.yaml", _ENTRY, None))
-    with pytest.raises(service.NoEntryFileError):
-        await _apply(session_factory, request)
 
-    files, changes, _ = await _stored(session_factory)
-    assert set(files) == {"grants.yaml"} and changes == []
+async def _nothing(session_factory) -> None:
+    pass
+
+
+@pytest.mark.usefixtures("empty_project")
+@pytest.mark.parametrize(
+    ("setup", "grants_base"),
+    [(_nothing, None), (_store_modules, None), (_store_grants, _GRANTS)],
+    ids=["empty", "module-store", "files-without-entry"],
+)
+async def test_when_no_policy_yaml_is_stored_then_a_first_one_is_applied(
+    session_factory, compiled, setup, grants_base
+) -> None:
+    """Whatever the project holds; its agents then compile from the files."""
+    await setup(session_factory)
+    compiled.clear()
+    base = None if grants_base is None else _h(grants_base)
+    request = _request(
+        ("policy.yaml", _ENTRY, None), ("grants.yaml", _GRANTS, base), samples=()
+    )
+
+    out = await _apply(session_factory, request)
+
+    assert {c["kind"] for c in out.boundary_changes} == {"tightened"}
+    await _assert_first_entry_saved(session_factory, compiled, out)
+
+
+@pytest.mark.usefixtures("empty_project")
+@pytest.mark.parametrize("modules", [False, True], ids=["empty", "module-store"])
+async def test_when_no_policy_yaml_is_stored_or_drafted_then_composes_fails(
+    session_factory, modules: bool
+) -> None:
+    """Checked and refused as an answer, never raised: nothing is written."""
+    if modules:
+        await _store_modules(session_factory)
+
+    out = await _apply(session_factory, _request(("grants.yaml", _GRANTS, None)))
+
+    assert not out.applied
+    statuses = {c["id"]: c["status"] for c in out.checks}
+    assert statuses["composes"] == "fail"
+    assert statuses["bundle"] == "skipped"
+    assert await _stored(session_factory) == ({}, [], _OLD_WASM)
+
+
+@pytest.mark.usefixtures("project")
+async def test_when_policy_yaml_is_stored_then_a_first_policy_yaml_is_stale(
+    session_factory,
+) -> None:
+    """A stored entry is never replaced by a change that read it as absent."""
+    with pytest.raises(service.StaleBaseError) as raised:
+        await _apply(session_factory, _request(("policy.yaml", _ENTRY, None)))
+
+    assert raised.value.files == ["policy.yaml"]
+    await _assert_nothing_written(session_factory)
 
 
 async def test_recompile_project_when_commit_is_false_then_a_rollback_drops_the_bundles(
