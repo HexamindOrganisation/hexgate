@@ -70,12 +70,6 @@ class NoPolicyStoreError(Exception):
     enforce their own ``policy_yaml``, which the store's reads don't see."""
 
 
-class NoEntryFileError(Exception):
-    """A change applied to a project with no stored entry file (→ 409
-    ``layout``): it enforces from the module store or each agent's own policy,
-    and a first ``policy.yaml`` would switch every agent onto the file store."""
-
-
 class StaleBaseError(Exception):
     """Files whose stored text is no longer what the caller read (→ 409
     ``stale``). ``files`` names them, in request order."""
@@ -776,9 +770,10 @@ def overlay_drafts(
     drafted = {d.name: d.content for d in drafts}
     if drafted and ENTRY_FILE not in stored and ENTRY_FILE not in drafted:
         raise DraftWithoutEntryError(
-            f"this project has no {ENTRY_FILE!r}, so a draft file cannot apply to "
-            f"it; saving a first {ENTRY_FILE!r} would switch every agent onto the "
-            "file store"
+            f"this project has no {ENTRY_FILE!r}, so a draft file applies only "
+            f"together with a draft {ENTRY_FILE!r} that imports it; include one. A "
+            f"first {ENTRY_FILE!r} replaces what every agent enforces today "
+            "(each agent's own policy, or the module store and role bindings)"
         )
     return stored | drafted
 
