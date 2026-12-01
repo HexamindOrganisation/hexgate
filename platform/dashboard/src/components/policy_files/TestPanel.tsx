@@ -10,6 +10,7 @@ import {
   type PolicyTestResponse,
 } from "@/lib/api";
 import { useTestPolicy } from "@/lib/policy_files";
+import { policySyntaxDecorations } from "@/components/PolicyEditor/decorations";
 import { codeThemeTransparent } from "@/components/PolicyEditor/theme";
 import { useIsDark } from "@/lib/theme";
 import { Button } from "@/components/ui/button";
@@ -17,7 +18,7 @@ import { cn } from "@/lib/utils";
 
 // JSON is a subset of YAML, so the YAML grammar highlights the call JSON
 // (keys / strings / numbers) without pulling in a separate lang-json dep.
-const JSON_EXTENSIONS = [yaml()];
+const JSON_EXTENSIONS = [yaml(), policySyntaxDecorations];
 const JSON_BASIC_SETUP = {
   lineNumbers: false,
   foldGutter: false,
