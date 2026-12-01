@@ -170,6 +170,15 @@ it has a policy. It is ours, not part of what the agent receives.
 `tests/evals/test_starting_projects.py` checks each shared project alone: it
 loads, lints clean, and every preserved call holds on the untouched project.
 
+A `policy.yaml` in the composed format (a `boundary:` and roles that import
+capability files, see `docs/policy/policy-store.mdx`) is scored as
+`hexgate policy validate` checks it: every agent it declares must resolve and
+lint clean, and the case's agent's resolved roles are the ones dry-run.
+`support_bot_composed` is `support_bot_modules` in that format, with the same
+decisions for every role; its boundary is an allow-list, and it lives in
+`policy.yaml`, so it isn't protected as `policies/boundaries/**` is (a case that
+must keep it lists `policy.yaml` in `unchanged`).
+
 The scorer lints a module tree (`policies/` with a `roles.yaml`) against
 `agents.json` in every answer, including one that changes nothing, so a
 starting project must already pass: every named `roles.yaml` column is an agent in `agents.json`,
