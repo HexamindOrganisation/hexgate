@@ -5,6 +5,7 @@ import { unifiedMergeView } from "@codemirror/merge";
 
 import { policyModeDecorations } from "@/components/PolicyEditor/decorations";
 import { codeTheme } from "@/components/PolicyEditor/theme";
+import { POLICY_DIFF_CONFIG } from "@/lib/line_diff";
 import { useIsDark } from "@/lib/theme";
 
 const BASIC_SETUP = {
@@ -38,6 +39,7 @@ export function FilesDiff({
       unifiedMergeView({
         original: before ?? "",
         mergeControls: false,
+        diffConfig: POLICY_DIFF_CONFIG,
         gutter: true,
         collapseUnchanged: { margin: 2, minSize: 4 },
       }),
