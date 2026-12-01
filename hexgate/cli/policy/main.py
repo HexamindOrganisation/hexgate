@@ -32,6 +32,8 @@ from hexgate.runtime.context import ContextAttributeValue
 if TYPE_CHECKING:
     from hexgate.manifest.models import AgentManifest
     from hexgate.security.analyzer import PolicyLint
+    from hexgate.security.compose import Entry
+    from hexgate.security.modules import ProjectLinkResult
 from hexgate.runtime.agent_usage import (
     AGENT_USAGE_VOCABULARY,
     KNOWN_AGENT_USAGE_PATHS,
@@ -168,7 +170,9 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         help="Parse the YAML and check every constraint against the grammar.",
         description=(
             "Runs the same checks the platform's /validate endpoint does, "
-            "but locally — no network needed. Exits 1 on a parse or build "
+            "but locally — no network needed. A composed policy.yaml (an entry "
+            "file with imports) is resolved and checked for the generic agent "
+            "and every agent it declares. Exits 1 on a parse or build "
             "error, or on a lint at or above --max-severity; 0 otherwise."
         ),
     )
@@ -281,6 +285,15 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
             "One end user's usage across agents as a JSON object, exposed to "
             "user_usage.* constraints (e.g. '{\"invocations_1h\": 49}'). Unset paths "
             "read zero, matching a user this process hasn't seen. Defaults to {}."
+        ),
+    )
+    p_test.add_argument(
+        "--agent",
+        default=DEFAULT_AGENT,
+        help=(
+            "For a composed policy.yaml (an entry file with imports): the "
+            f'executing agent whose roles to test (default: the generic "{DEFAULT_AGENT}" '
+            "agent). Ignored for a single-file policy."
         ),
     )
     p_test.add_argument(
@@ -546,6 +559,8 @@ def _main_validate(args: argparse.Namespace) -> int:
     if err is not None:
         print(err, file=sys.stderr)
         return 1
+    if _is_composed(payload):
+        return _validate_composed(args, source_path, source_text)
 
     errors: list[str] = []
 
@@ -610,6 +625,84 @@ def _main_validate(args: argparse.Namespace) -> int:
         )
         return 1
 
+    print("✓ Policy parses cleanly.")
+    return 0
+
+
+def _validate_composed(
+    args: argparse.Namespace, source_path: Path, source_text: str
+) -> int:
+    """Validate a composed policy.yaml the way the platform checks its entry file.
+
+    Resolves the generic ``"*"`` view and every agent the file declares, compiles
+    each to Rego (a build-time rejection fails validate, as for a single file),
+    and lints each resolved policy set. A manifest applies to the agent it names,
+    or to the generic view when the file declares no such agent (that agent runs
+    on the generic view). A named agent's lint already reported by the generic
+    view is printed once.
+    """
+    from hexgate.security.analyzer import SEVERITY_RANK, analyze_policy
+
+    manifest = None
+    manifest_path = getattr(args, "manifest", None)
+    if manifest_path:
+        manifest, mf_err = _load_manifest(manifest_path)
+        if mf_err is not None:
+            print(mf_err, file=sys.stderr)
+            return 1
+
+    entry, generic, err = _resolve_composed(source_path, source_text, DEFAULT_AGENT)
+    if err is not None:
+        print(err, file=sys.stderr)
+        return 1
+    assert entry is not None and generic is not None
+    declared = sorted(entry.agents)
+    manifest_agent = (
+        manifest.name if manifest is not None and manifest.name in declared else None
+    )
+
+    seen: set[tuple[object, ...]] = set()
+    lints: list[tuple[str, PolicyLint]] = []
+    for agent in (DEFAULT_AGENT, *declared):
+        if agent == DEFAULT_AGENT:
+            result = generic
+        else:
+            _, result, err = _resolve_composed(source_path, source_text, agent)
+            if err is not None:
+                print(err, file=sys.stderr)
+                return 1
+            assert result is not None
+        try:
+            compile_to_rego(_resolved_payload(result))
+        except (PolicySetError, ConstraintParseError, ValidationError) as exc:
+            print(f"policy build (agent {agent!r}): {exc}", file=sys.stderr)
+            return 1
+        uses_manifest = agent == (manifest_agent or DEFAULT_AGENT)
+        for lint in analyze_policy(
+            result.policy_set,
+            manifest=manifest if uses_manifest else None,
+            source=str(source_path),
+        ):
+            key = (lint.code, lint.severity, lint.message, lint.tool)
+            if key in seen:
+                continue
+            seen.add(key)
+            lints.append((agent, lint))
+
+    for agent, lint in lints:
+        prefix = "" if agent == DEFAULT_AGENT else f"[agent {agent}] "
+        print(prefix + _format_lint(lint), file=sys.stderr)
+
+    severity = getattr(args, "max_severity", _DEFAULT_MAX_SEVERITY)
+    threshold = SEVERITY_RANK[severity]
+    gating = sum(1 for _, lint in lints if SEVERITY_RANK[lint.severity] <= threshold)
+    if gating:
+        print(
+            f"✗ Policy parses, but {gating} lint(s) are at or above "
+            f"--max-severity {severity}.",
+            file=sys.stderr,
+        )
+        return 1
     print("✓ Policy parses cleanly.")
     return 0
 
@@ -698,45 +791,19 @@ def _main_resolve(args: argparse.Namespace) -> int:
     # --file (compose grammar) and --dir (policies/ tree) are the two front-ends;
     # both produce the same ProjectLinkResult, so the print path below is shared.
     if args.file is not None:
-        from hexgate.security.compose import file_loader, parse_entry, resolve_entry
-
         file_path = Path(args.file)
         try:
             text = file_path.read_text(encoding="utf-8")
         except OSError as exc:
             print(f"load error: {exc}", file=sys.stderr)
             return 1
-        # Parse once: resolve_entry reuses the Entry, and the agent hint below reads
-        # its declared agents. resolve_entry surfaces every failure as LinkError.
-        # `import:` refs resolve relative to the entry file's directory (sandboxed).
-        try:
-            entry = parse_entry(text, source=args.file)
-            result = resolve_entry(
-                entry,
-                agent=args.agent,
-                source=args.file,
-                loader=file_loader(file_path.parent),
-                entry_path=file_path.name,
-            )
-        except LinkError as exc:
-            print(f"link error: {exc}", file=sys.stderr)
+        entry, composed, err = _resolve_composed(file_path, text, args.agent)
+        if err is not None:
+            print(err, file=sys.stderr)
             return 1
-        # Roles live under a named agent. Nudge if the generic "*" view hides named
-        # agents; warn if a named --agent isn't defined (a typo resolves to the
-        # generic baseline rather than erroring — matching resolve_for_project).
-        declared = sorted(entry.agents)
-        if args.agent == DEFAULT_AGENT and declared:
-            print(
-                f"note: resolved the generic '*' agent; this policy also defines "
-                f"agents {declared} — pass --agent NAME to resolve one.",
-                file=sys.stderr,
-            )
-        elif args.agent != DEFAULT_AGENT and args.agent not in declared:
-            print(
-                f"warning: agent {args.agent!r} is not defined in this policy "
-                f"(defined: {declared or 'none'}); resolved the generic baseline.",
-                file=sys.stderr,
-            )
+        assert entry is not None and composed is not None
+        result = composed
+        _note_composed_agent(entry, args.agent)
     else:
         try:
             boundaries, capabilities = load_local_modules(args.dir)
@@ -939,6 +1006,18 @@ def _main_test(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     usage = UsageInputs(agent_usage=agent_usage, user_usage=user_usage)
+
+    if _is_composed(payload):
+        # Resolve the executing agent's roles first; both engines then read the
+        # same resolved payload the platform compiles.
+        agent = getattr(args, "agent", DEFAULT_AGENT)
+        entry, result, err = _resolve_composed(source_path, source_text, agent)
+        if err is not None:
+            print(err, file=sys.stderr)
+            return 1
+        assert entry is not None and result is not None
+        _note_composed_agent(entry, agent)
+        payload = _resolved_payload(result)
 
     try:
         policy_set = load_policy_set_from_dict(payload)
@@ -1232,6 +1311,94 @@ def _read_and_parse(
     if not isinstance(parsed, dict):
         return text, {}, f"{source_path} must contain a YAML mapping at top level"
     return text, parsed, None
+
+
+# Keys that only the composed format (an entry policy.yaml with imports, the
+# platform store's format) has at the top level, and the keys of one of its
+# agent bodies. A single-file policy's `agents:` entry is a reach rule (mode,
+# via, constraints), so these never appear there.
+_COMPOSED_TOP_KEYS = frozenset({"boundary", "reach", "mcp", "import", "export"})
+_COMPOSED_AGENT_KEYS = frozenset(
+    {
+        "roles",
+        "tools",
+        "boundary",
+        "reach",
+        "mcp",
+        "import",
+        "admission",
+        "skills",
+        "guards",
+        "usage",
+    }
+)
+
+
+def _is_composed(payload: dict[str, Any]) -> bool:
+    """Whether a parsed policy.yaml is in the composed format rather than the
+    single-file one. A document valid in both (``version`` and top-level
+    ``tools`` only) reads as single-file, where it means the same thing."""
+    if _COMPOSED_TOP_KEYS & payload.keys():
+        return True
+    agents = payload.get("agents")
+    if not isinstance(agents, dict):
+        return False
+    return any(
+        isinstance(body, dict) and _COMPOSED_AGENT_KEYS & body.keys()
+        for body in agents.values()
+    )
+
+
+def _resolve_composed(
+    source_path: Path, text: str, agent: str
+) -> "tuple[Entry | None, ProjectLinkResult | None, str | None]":
+    """Resolve a composed policy.yaml for one executing ``agent``, with
+    ``import:`` refs read relative to the file (sandboxed to its directory).
+    Returns ``(entry, result, error_message?)``."""
+    from hexgate.security import LinkError
+    from hexgate.security.compose import file_loader, parse_entry, resolve_entry
+
+    source = str(source_path)
+    try:
+        entry = parse_entry(text, source=source)
+        result = resolve_entry(
+            entry,
+            agent=agent,
+            source=source,
+            loader=file_loader(source_path.parent),
+            entry_path=source_path.name,
+        )
+    except LinkError as exc:
+        return None, None, f"link error: {exc}"
+    return entry, result, None
+
+
+def _resolved_payload(result: "ProjectLinkResult") -> dict[str, Any]:
+    """One agent's resolved roles in the shape a single-file loader and
+    ``compile_to_rego`` accept: what the platform compiles for a composed
+    project (``resolved_policy_yaml``)."""
+    from hexgate.security import RESOLVED_POLICY_MARKER, effective_policy_by_role
+
+    return {"roles": effective_policy_by_role(result), RESOLVED_POLICY_MARKER: True}
+
+
+def _note_composed_agent(entry: "Entry", agent: str) -> None:
+    """Roles live under a named agent. Nudge if the generic "*" view hides named
+    agents; warn if a named agent isn't defined (it resolves to the generic
+    baseline rather than erroring, matching resolve_for_project)."""
+    declared = sorted(entry.agents)
+    if agent == DEFAULT_AGENT and declared:
+        print(
+            f"note: resolved the generic '*' agent; this policy also defines "
+            f"agents {declared} — pass --agent NAME to resolve one.",
+            file=sys.stderr,
+        )
+    elif agent != DEFAULT_AGENT and agent not in declared:
+        print(
+            f"warning: agent {agent!r} is not defined in this policy "
+            f"(defined: {declared or 'none'}); resolved the generic baseline.",
+            file=sys.stderr,
+        )
 
 
 def _read_signing_key(key_path: Path) -> tuple[bytes | None, str | None]:
