@@ -1313,40 +1313,12 @@ def _read_and_parse(
     return text, parsed, None
 
 
-# Keys that only the composed format (an entry policy.yaml with imports, the
-# platform store's format) has at the top level, and the keys of one of its
-# agent bodies. A single-file policy's `agents:` entry is a reach rule (mode,
-# via, constraints), so these never appear there.
-_COMPOSED_TOP_KEYS = frozenset({"boundary", "reach", "mcp", "import", "export"})
-_COMPOSED_AGENT_KEYS = frozenset(
-    {
-        "roles",
-        "tools",
-        "boundary",
-        "reach",
-        "mcp",
-        "import",
-        "admission",
-        "skills",
-        "guards",
-        "usage",
-    }
-)
-
-
 def _is_composed(payload: dict[str, Any]) -> bool:
-    """Whether a parsed policy.yaml is in the composed format rather than the
-    single-file one. A document valid in both (``version`` and top-level
-    ``tools`` only) reads as single-file, where it means the same thing."""
-    if _COMPOSED_TOP_KEYS & payload.keys():
-        return True
-    agents = payload.get("agents")
-    if not isinstance(agents, dict):
-        return False
-    return any(
-        isinstance(body, dict) and _COMPOSED_AGENT_KEYS & body.keys()
-        for body in agents.values()
-    )
+    """Whether a parsed policy.yaml is in the composed format (an entry file with
+    imports, the platform store's format) rather than the single-file one."""
+    from hexgate.security.compose import is_composed
+
+    return is_composed(payload)
 
 
 def _resolve_composed(
