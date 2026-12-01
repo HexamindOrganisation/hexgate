@@ -425,6 +425,7 @@ async def _assert_first_entry_saved(session_factory, compiled, out) -> None:
     assert out.applied, out.checks
     assert [c["id"] for c in out.checks] == CHECKS
     boundary = next(c for c in out.checks if c["id"] == "boundary")
+    assert boundary["status"] == "warn"
     assert FIRST_ENTRY_NOTE in boundary["detail"]
     files, [change], wasm = await _stored(session_factory)
     assert {n: f.content for n, f in files.items()} == {
@@ -432,7 +433,7 @@ async def _assert_first_entry_saved(session_factory, compiled, out) -> None:
         "grants.yaml": _GRANTS,
     }
     assert {f.updated_via_change_id for f in files.values()} == {out.change_id}
-    assert change.effect["composes"] == {"before": False, "after": True}
+    assert change.effect["composes"] == {"before": None, "after": True}
     assert wasm == b"new-wasm"
     # bot's bundle holds the file's role; no agent keeps the module store's.
     assert any("support:" in policy for policy in compiled)

@@ -695,7 +695,7 @@ async def api_diff_policy(
     tool_reach / skills checks the drafts switch on or off (a switch changes
     every role at once, so it may have no per-tool row). A side that does not compose
     shows as ``composes`` false (/policy/check says why); with no entry file
-    stored, ``composes.before`` is false and nothing is listed. 422 when neither
+    stored, ``composes.before`` is null and nothing is listed. 422 when neither
     the project nor the drafts hold an entry file."""
     try:
         out = await diff.diff_project(session, project_id, body.drafts)

@@ -74,8 +74,9 @@ def register(mcp: FastMCP, api: ApiClient) -> None:
         `expect`ed outcome once saved. Run policy_check first. A project
         with no `policy.yaml` enforces each agent's own policy or its role
         bindings; a change that adds the first one switches the project to
-        the composed files and replaces that, so tell the user before saving
-        it.
+        the composed files and replaces what every agent enforces today
+        (each agent's own policy, or the module store and role bindings), so
+        tell the user before saving it.
         `applied: true` means the change is saved; `applied: false` means a
         check failed and nothing was saved, `checks` says which. Errors: 409
         `stale` lists the files that changed since you read them, so read

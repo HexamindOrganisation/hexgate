@@ -248,7 +248,9 @@ def test_api_diff_policy_happy_path(client) -> None:
         # Neither saved nor drafted: the drafts would apply to nothing.
         (
             {"drafts": [{"name": "grants.yaml", "content": "tools: {}\n"}]},
-            "include one",
+            "include one. A first 'policy.yaml' replaces what every agent "
+            "enforces today (each agent's own policy, or the module store and "
+            "role bindings)",
         ),
         ({"drafts": []}, "at least 1 item"),
         (
@@ -270,7 +272,7 @@ _NOTHING_LISTED = {
     "agent_changes": [],
     "gate_changes": [],
     "agents_affected": [],
-    "composes": {"before": False, "after": True},
+    "composes": {"before": None, "after": True},
 }
 
 

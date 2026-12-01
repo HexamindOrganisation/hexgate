@@ -278,10 +278,48 @@ async def test_when_a_boundary_is_only_tightened_then_boundary_passes(session) -
 async def test_when_the_draft_adds_the_first_policy_yaml_then_its_blocks_are_tightened(
     session,
 ) -> None:
-    """Nothing saved holds a ceiling, so each drafted block is a new one."""
+    """Nothing saved holds a ceiling, so each drafted block is a new one, and
+    the check warns that what the agents enforce today was not compared."""
     result = await _run(session, {"policy.yaml": _ENTRY, "grants.yaml": _GRANTS})
-    assert _by_id(result, "boundary").status == "pass"
+    boundary = _by_id(result, "boundary")
+    assert boundary.status == "warn"
+    assert boundary.detail == f"1 boundary change(s), {FIRST_ENTRY_NOTE}"
     assert {c.kind for c in result.boundary_changes} == {"tightened"}
+    assert result.passed
+
+
+async def test_when_a_first_policy_yaml_grants_allow_then_it_is_saveable_with_a_warn(
+    session,
+) -> None:
+    """A first entry may loosen what the agents enforce today; nothing is
+    compared, so it warns and does not block."""
+    entry = (
+        "boundary:\n  tools:\n    refund: { mode: allow }\n"
+        "agents:\n  bot:\n    roles:\n"
+        "      support:\n        tools:\n          refund: { mode: allow }\n"
+    )
+    result = await _run(session, {"policy.yaml": entry})
+    assert _statuses(result) == ["pass", "pass", "pass", "pass", "warn"]
+    assert result.passed
+    assert FIRST_ENTRY_NOTE in _by_id(result, "boundary").detail
+
+
+async def test_when_a_leftover_stored_file_does_not_lower_then_a_first_policy_yaml_still_applies(
+    session,
+) -> None:
+    """A stored file neither drafted nor imported is not compared against a
+    first entry: its block that does not lower is a warn item, not a fail."""
+    await _store(session, {"loose.yaml": _LOOSE})
+
+    result = await _run(session, {"policy.yaml": _ENTRY, "grants.yaml": _GRANTS})
+
+    boundary = _by_id(result, "boundary")
+    assert boundary.status == "warn", boundary.detail
+    assert boundary.items == [
+        {"file": "loose.yaml", "error": "stored file not drafted and not compared"}
+    ]
+    assert result.passed
+    assert "loose.yaml" not in {c.file for c in result.boundary_changes}
 
 
 async def test_when_a_stored_file_drops_a_block_with_the_first_policy_yaml_then_nothing_widens(
@@ -295,7 +333,7 @@ async def test_when_a_stored_file_drops_a_block_with_the_first_policy_yaml_then_
     result = await _run(session, {"policy.yaml": _ENTRY, "grants.yaml": _GRANTS})
 
     boundary = _by_id(result, "boundary")
-    assert boundary.status == "pass", boundary.detail
+    assert boundary.status == "warn", boundary.detail
     assert FIRST_ENTRY_NOTE in boundary.detail
     assert {c.kind for c in result.boundary_changes} == {"tightened"}
 

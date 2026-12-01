@@ -772,7 +772,8 @@ def overlay_drafts(
         raise DraftWithoutEntryError(
             f"this project has no {ENTRY_FILE!r}, so a draft file applies only "
             f"together with a draft {ENTRY_FILE!r} that imports it; include one. A "
-            f"first {ENTRY_FILE!r} replaces each agent's own policy"
+            f"first {ENTRY_FILE!r} replaces what every agent enforces today "
+            "(each agent's own policy, or the module store and role bindings)"
         )
     return stored | drafted
 

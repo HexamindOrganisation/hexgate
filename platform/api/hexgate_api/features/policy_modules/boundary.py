@@ -58,6 +58,8 @@ class BoundaryComparison:
     # Changed files outside ``policy.yaml`` whose saved side does not lower:
     # they hold no ceiling to compare, so only their drafted side was checked.
     uncompared: list[str]
+    # Files given as ``untouched`` that do not lower: never compared.
+    untouched_errors: list[str] = dataclasses.field(default_factory=list)
 
 
 def boundary_changes(
@@ -76,7 +78,10 @@ def boundary_changes(
 
 
 def compare_boundaries(
-    saved: Mapping[str, str], drafted: Mapping[str, str]
+    saved: Mapping[str, str],
+    drafted: Mapping[str, str],
+    *,
+    untouched: frozenset[str] = frozenset(),
 ) -> BoundaryComparison:
     """:func:`boundary_changes`, except that a changed file outside
     ``policy.yaml`` whose saved side does not lower is listed as
@@ -84,22 +89,35 @@ def compare_boundaries(
     nothing in force can be loosened, and a draft that repairs it must not be
     refused for it. A drafted side that does not lower still raises, and so
     does a saved ``policy.yaml``, whose blocks the draft would put in force
-    with nothing to compare them against."""
-    return _compare(saved, drafted, lenient=True)
+    with nothing to compare them against. A file in ``untouched`` (stored,
+    not drafted, compared against nothing) that does not lower is listed in
+    ``untouched_errors`` instead: the change did not write it."""
+    return _compare(saved, drafted, lenient=True, untouched=untouched)
 
 
 def _compare(
-    saved: Mapping[str, str], drafted: Mapping[str, str], *, lenient: bool
+    saved: Mapping[str, str],
+    drafted: Mapping[str, str],
+    *,
+    lenient: bool,
+    untouched: frozenset[str] = frozenset(),
 ) -> BoundaryComparison:
     from hexgate.security.modules import LinkError
 
     changes: list[BoundaryChange] = []
     uncompared: list[str] = []
+    untouched_errors: list[str] = []
     for name in sorted(saved.keys() | drafted.keys()):
         old, new = saved.get(name), drafted.get(name)
         if old == new:
             continue
-        new_blocks = _blocks(new, name)
+        try:
+            new_blocks = _blocks(new, name)
+        except LinkError:
+            if name not in untouched:
+                raise
+            untouched_errors.append(name)
+            continue
         try:
             old_blocks = _blocks(old, name)
         except LinkError:
@@ -108,7 +126,7 @@ def _compare(
             uncompared.append(name)
             continue
         changes += _file_changes(name, old_blocks, new_blocks)
-    return BoundaryComparison(changes, uncompared)
+    return BoundaryComparison(changes, uncompared, untouched_errors)
 
 
 def _blocks(text: str | None, name: str) -> dict[BlockPath, Any]:

@@ -415,7 +415,10 @@ def test_when_project_has_no_entry_file_then_a_draft_without_one_is_refused(
     message = error(call(token, name, **arguments))
 
     assert "include one" in message
-    assert "tell the user before saving it" in message
+    assert (
+        "replaces what every agent enforces today (each agent's own policy, "
+        "or the module store and role bindings): tell the user before saving it"
+    ) in message
     assert {r.method for r in api_requests()} == {"GET"}
 
 

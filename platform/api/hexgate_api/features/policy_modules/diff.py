@@ -220,10 +220,13 @@ def _diff_agent_tools(agent: str, a, b, gates: tuple[dict, dict]) -> list[dict]:
 def diff_files(saved: Mapping[str, str], drafted: Mapping[str, str]) -> dict:
     """Compare the saved project with the drafted one. When either side does not
     resolve there is nothing to compare: ``changes`` is empty and ``composes``
-    says which side failed (``/policy/check`` reports why)."""
+    says which side failed (``/policy/check`` reports why). With no
+    ``policy.yaml`` saved, ``composes.before`` is None: the saved side is what
+    each agent enforces today, which no file describes, so it was not compared."""
     old = _resolve(saved)
     new = old if drafted == saved else _resolve(drafted)
-    composes = {"before": old is not None, "after": new is not None}
+    before = old is not None if ENTRY_FILE in saved else None
+    composes = {"before": before, "after": new is not None}
     if old is None or new is None or new is old:
         return _response([], [], [], composes)
     changes, agent_changes, gate_changes = [], [], []
@@ -253,7 +256,7 @@ async def diff_project(
 ) -> dict:
     """:func:`diff_rows` of the stored files against them with ``drafts`` applied.
     With no ``policy.yaml`` stored, a first one drafted lists nothing and
-    ``composes.before`` is false: the project enforces each agent's own policy
+    ``composes.before`` is None: the project enforces each agent's own policy
     or its module store, which no file here describes. Drafts without one
     raise :class:`~service.DraftWithoutEntryError` (``overlay_drafts``)."""
     # One read: both sides come from the same snapshot of the store.
@@ -265,6 +268,6 @@ async def diff_rows(saved: dict[str, str], drafts: Iterable[PolicyFileDraft]) ->
     ``drafts`` applied. Both sides are built here and only the two plain maps go
     to a worker thread: resolving a large project takes seconds, which would
     otherwise block the event loop. A ``saved`` without ``policy.yaml`` does
-    not resolve: ``composes.before`` is false and nothing is listed."""
+    not resolve: ``composes.before`` is None and nothing is listed."""
     drafted = overlay_drafts(saved, drafts)
     return await asyncio.to_thread(diff_files, saved, drafted)

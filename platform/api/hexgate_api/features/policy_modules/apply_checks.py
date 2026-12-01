@@ -25,12 +25,14 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.features.policy_modules import service
+from hexgate_api.features.policy_modules.service import ENTRY_FILE
 from hexgate_api.features.policy_modules.boundary import (
     WIDENED,
     BoundaryChange,
@@ -51,7 +53,8 @@ MAX_ITEMS = 50
 # The boundary detail of a change adding the first policy.yaml: the saved side
 # holds none of the policies the agents enforced until now.
 FIRST_ENTRY_NOTE = (
-    "nothing was compared: a first policy.yaml replaces each agent's own policy"
+    "compared against nothing: this replaces what every agent enforces today "
+    "and may loosen it"
 )
 
 
@@ -288,34 +291,45 @@ async def _boundary(run: _Run) -> tuple[Check, list[BoundaryChange]]:
     boundary is never a pass. A saved block outside ``policy.yaml`` that does
     not lower is a ``warn``: it holds no ceiling to compare. Until a
     ``policy.yaml`` is stored no file is in force, so a first one is compared
-    against nothing: every block of the drafted project is a new ceiling, and
-    the detail says the policies the agents enforced until now were not
-    compared."""
+    against nothing: every drafted block is a new ceiling, and the check is
+    always a ``warn`` whose detail says the policies the agents enforced until
+    now were not compared. A stored file that is neither drafted nor
+    ``policy.yaml`` is then not compared either: one that does not lower is
+    a ``warn`` item, never a fail, and its blocks are not listed."""
     from hexgate.security.modules import LinkError
 
     saved = await service._files_map(run.session, run.project_id)
     drafted = service.overlay_drafts(saved, run.drafts)
-    first_entry = service.ENTRY_FILE not in saved
+    first_entry = ENTRY_FILE not in saved
     in_force = {} if first_entry else saved
+    untouched = frozenset()
+    if first_entry:
+        untouched = frozenset(saved) - {d.name for d in run.drafts} - {ENTRY_FILE}
     try:
-        comparison = await asyncio.to_thread(compare_boundaries, in_force, drafted)
+        comparison = await asyncio.to_thread(
+            partial(compare_boundaries, untouched=untouched), in_force, drafted
+        )
     except LinkError as exc:
         return _check("boundary", "fail", str(exc)), []
     except RecursionError:  # a constraint nested past the parser's stack
         return _check("boundary", "fail", "a constraint is nested too deeply"), []
-    changes = comparison.changes
+    changes = [c for c in comparison.changes if c.file not in untouched]
     widened = sum(change.kind == WIDENED for change in changes)
     if widened:
         detail = f"{widened} boundary change(s) widen a ceiling"
         return _check("boundary", "fail", detail), changes
-    detail = f"{len(changes)} boundary change(s), none widen"
+    items = [
+        {"file": name, "error": "saved block does not lower; no ceiling to compare"}
+        for name in comparison.uncompared
+    ] + [
+        {"file": name, "error": "stored file not drafted and not compared"}
+        for name in comparison.untouched_errors
+    ]
     if first_entry:
-        detail = f"{detail}; {FIRST_ENTRY_NOTE}"
-    if comparison.uncompared:
-        items = [
-            {"file": name, "error": "saved block does not lower; no ceiling to compare"}
-            for name in comparison.uncompared
-        ]
+        detail = f"{len(changes)} boundary change(s), {FIRST_ENTRY_NOTE}"
+        return _check("boundary", "warn", detail, items), changes
+    detail = f"{len(changes)} boundary change(s), none widen"
+    if items:
         return _check("boundary", "warn", detail, items), changes
     return _check("boundary", "pass", detail), changes
 

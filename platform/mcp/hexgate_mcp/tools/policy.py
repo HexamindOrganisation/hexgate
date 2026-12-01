@@ -121,8 +121,9 @@ def register(mcp: FastMCP, api: ApiClient) -> None:
             raise ToolError(
                 f"this project has no {ENTRY_FILE!r}, so drafts apply only "
                 f"together with a draft {ENTRY_FILE!r} that imports them; include "
-                f"one. A first {ENTRY_FILE!r} replaces each agent's own policy or "
-                "the module store: tell the user before saving it"
+                f"one. A first {ENTRY_FILE!r} replaces what every agent enforces "
+                "today (each agent's own policy, or the module store and role "
+                "bindings): tell the user before saving it"
             )
         if not (await read(project_id, "/policy-roles"))["roles"]:
             raise ToolError(
