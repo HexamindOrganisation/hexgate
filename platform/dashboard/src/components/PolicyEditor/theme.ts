@@ -9,8 +9,8 @@
  * the editor ground tracks the `bg-editor` panes around it. Caret/selection use
  * `hsl(var(--primary))`, so the chosen accent flows through automatically.
  */
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
-import { tokyoNightStormInit } from "@uiw/codemirror-theme-tokyo-night-storm";
 import {
   DARK_INK,
   DARK_PALETTE,
@@ -41,19 +41,37 @@ const lightChrome = {
   lineHighlight: "rgba(0,0,0,0.03)",
 } as const;
 
-function base(background: string, chrome: object) {
-  return tokyoNightStormInit({
-    settings: {
-      fontFamily: "var(--font-mono)", // dashboard mono (system mono / SF Mono)
-      fontSize: "14px", // matches text-sm
-      background,
-      gutterBackground: background,
-      ...chrome,
+/** Editor chrome for one mode: surface, gutter, caret and selection. It is a
+ * plain theme, so no lezer tag style is added; every coloured token comes from
+ * the policy marks. */
+function base(
+  background: string,
+  chrome: typeof darkChrome | typeof lightChrome,
+  dark: boolean,
+) {
+  return EditorView.theme(
+    {
+      "&": {
+        color: chrome.foreground,
+        backgroundColor: background,
+        fontSize: "14px",
+        fontFamily: "var(--font-mono)",
+      },
+      ".cm-gutters": {
+        backgroundColor: background,
+        color: chrome.gutterForeground,
+        border: "none",
+      },
+      ".cm-cursor, .cm-dropCursor": { borderLeftColor: chrome.caret },
+      "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
+        { backgroundColor: chrome.selection },
+      ".cm-selectionMatch": { backgroundColor: chrome.selectionMatch },
+      ".cm-activeLine, .cm-activeLineGutter": {
+        backgroundColor: chrome.lineHighlight,
+      },
     },
-    // The policy palette is applied by the decorations, not by a tag style:
-    // no lezer tag gets a colour here.
-    styles: [],
-  });
+    { dark },
+  );
 }
 
 /** Content padding, and one mark style per policy token class for this mode. */
@@ -64,27 +82,32 @@ function chromeAndSyntax(palette: Palette) {
       styleProps(palette[cls]),
     ]),
   );
-  return EditorView.theme({
-    ".cm-content": { padding: "12px 16px" },
-    ".cm-scroller": { fontFamily: "var(--font-mono)" },
-    ...marks,
-  });
+  return [
+    EditorView.theme({
+      ".cm-content": { padding: "12px 16px" },
+      ".cm-scroller": { fontFamily: "var(--font-mono)" },
+      ...marks,
+    }),
+    // An explicit style with no rules turns off CodeMirror's default YAML
+    // colours, which would otherwise paint over the policy marks.
+    syntaxHighlighting(HighlightStyle.define([])),
+  ];
 }
 
 const darkTheme = [
-  base("hsl(var(--editor))", darkChrome),
+  base("hsl(var(--editor))", darkChrome, true),
   chromeAndSyntax(DARK_PALETTE),
 ];
 const lightTheme = [
-  base("hsl(var(--editor))", lightChrome),
+  base("hsl(var(--editor))", lightChrome, false),
   chromeAndSyntax(LIGHT_PALETTE),
 ];
 const transparentDarkTheme = [
-  base("transparent", darkChrome),
+  base("transparent", darkChrome, true),
   chromeAndSyntax(DARK_PALETTE),
 ];
 const transparentLightTheme = [
-  base("transparent", lightChrome),
+  base("transparent", lightChrome, false),
   chromeAndSyntax(LIGHT_PALETTE),
 ];
 
