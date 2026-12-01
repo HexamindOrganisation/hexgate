@@ -189,6 +189,8 @@ export function FileTree({
             className="size-6"
             title="Hide the files"
             aria-label="Hide the files"
+            // Where focus lands when the rail opens the tree again.
+            data-tree-toggle
             onClick={() => collapseTree(true)}
           >
             <PanelLeftClose className="size-3.5" />

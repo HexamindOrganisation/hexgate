@@ -327,4 +327,62 @@ describe("PolicyPanes", () => {
       expect(treeHandle()).toBeInTheDocument();
     });
   });
+
+  describe("keyboard focus across a fold", () => {
+    /** A tree whose header button folds it, as FileTree's does. */
+    function renderWithToggle() {
+      render(
+        <PolicyPanes
+          tree={
+            <button
+              data-tree-toggle
+              onClick={() => useUi.getState().setTreeCollapsed(true)}
+            >
+              Hide the files
+            </button>
+          }
+          editor={<p>editor</p>}
+          inspector={null}
+        />,
+      );
+    }
+    const hide = () => screen.getByRole("button", { name: "Hide the files" });
+    const rail = () => screen.getByRole("button", { name: "Show the files" });
+
+    beforeEach(() => {
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+    });
+
+    it("moves to the rail on a fold, and back to the hide button on unfold", () => {
+      renderWithToggle();
+      hide().focus();
+      fireEvent.click(hide());
+      expect(rail()).toHaveFocus();
+      fireEvent.click(rail());
+      expect(hide()).toHaveFocus();
+    });
+
+    it("lands on the hide button when the rail leaves Focus", () => {
+      useUi.setState({ focus: true });
+      renderWithToggle();
+      rail().focus();
+      fireEvent.click(rail());
+      expect(hide()).toHaveFocus();
+    });
+
+    it("takes no focus for a fold restored on load", () => {
+      useUi.setState({ treeCollapsed: true });
+      renderWithToggle();
+      expect(document.body).toHaveFocus();
+    });
+
+    it("takes no focus when Focus mode starts or ends on its own", () => {
+      renderWithToggle();
+      act(() => useUi.getState().setFocus(true));
+      expect(document.body).toHaveFocus();
+      act(() => useUi.getState().setFocus(false));
+      expect(document.body).toHaveFocus();
+    });
+  });
 });

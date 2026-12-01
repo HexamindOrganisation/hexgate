@@ -38,6 +38,34 @@ import {
 } from "@/lib/ui";
 import { PaneResizeHandle } from "./PaneResizeHandle";
 
+/** Keeps keyboard focus on the toggle a fold or unfold leaves on screen:
+ * the rail once the header's hide button folds the tree, and the hide button
+ * (marked `data-tree-toggle`) once the rail opens it. Only a click moves it:
+ * a fold restored from storage is already in the first render, and entering
+ * or leaving Focus by its own keys is not a tree toggle. */
+function useTreeToggleFocus(collapsed: boolean, treeOpen: boolean) {
+  const rail = useRef<HTMLButtonElement>(null);
+  const tree = useRef<HTMLDivElement>(null);
+  const wasCollapsed = useRef(collapsed);
+  const openedFromRail = useRef(false);
+
+  useEffect(() => {
+    if (collapsed && !wasCollapsed.current) rail.current?.focus();
+    wasCollapsed.current = collapsed;
+  }, [collapsed]);
+
+  useEffect(() => {
+    if (!treeOpen || !openedFromRail.current) return;
+    openedFromRail.current = false;
+    tree.current?.querySelector<HTMLElement>("[data-tree-toggle]")?.focus();
+  }, [treeOpen]);
+
+  const railClicked = () => {
+    openedFromRail.current = true;
+  };
+  return { rail, tree, railClicked };
+}
+
 interface Props {
   tree: ReactNode;
   editor: ReactNode;
@@ -62,6 +90,11 @@ export function PolicyPanes({ tree: treePane, editor, inspector }: Props) {
   const laptop = useLaptop();
   const tree = treeColumn(focus, laptop, collapsed, treeShown);
   const treeOpen = !focus && !collapsed;
+  const {
+    rail: railRef,
+    tree: treeRef,
+    railClicked,
+  } = useTreeToggleFocus(collapsed, treeOpen);
   const width = focus ? focusWidth(laptop, stored, max) : stored;
   const grid = useRef<HTMLDivElement>(null);
   // null until measured (or with no ResizeObserver): the maxes stay as set.
@@ -103,7 +136,9 @@ export function PolicyPanes({ tree: treePane, editor, inspector }: Props) {
       >
         {tree === RAIL_PX && (
           <button
+            ref={railRef}
             onClick={() => {
+              railClicked();
               setFocus(false);
               setCollapsed(false);
             }}
@@ -115,7 +150,7 @@ export function PolicyPanes({ tree: treePane, editor, inspector }: Props) {
           </button>
         )}
         {/* Hidden, not unmounted, so the tree's open folders survive. */}
-        <div hidden={!treeOpen} className="h-full">
+        <div ref={treeRef} hidden={!treeOpen} className="h-full">
           {treePane}
         </div>
       </div>

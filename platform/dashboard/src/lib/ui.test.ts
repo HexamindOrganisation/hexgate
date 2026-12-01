@@ -187,4 +187,11 @@ describe("useUi", () => {
     expect(() => useUi.getState().setTreeCollapsed(true)).not.toThrow();
     expect(useUi.getState().treeCollapsed).toBe(true);
   });
+
+  it("clears its storage without throwing when storage refuses", () => {
+    vi.spyOn(window.localStorage, "removeItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    expect(() => useUi.persist.clearStorage()).not.toThrow();
+  });
 });
