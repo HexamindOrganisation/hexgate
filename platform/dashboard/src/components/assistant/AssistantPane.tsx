@@ -46,6 +46,9 @@ export function AssistantPane({
   // Where the user left the transcript: hiding it (display: none) resets
   // its scroll position, so it is put back when the tab shows again.
   const scrollTopRef = useRef(0);
+  // The distance to the bottom at the last scroll: a scroll down shrinks it,
+  // scroll anchoring leaves it as it was.
+  const gapRef = useRef(0);
 
   // Follow the answer as it streams, unless the user has scrolled up to read;
   // back on the tab, catch up with what streamed meanwhile.
@@ -85,9 +88,15 @@ export function AssistantPane({
         onScroll={(e) => {
           if (!active) return;
           const el = e.currentTarget;
-          scrollTopRef.current = el.scrollTop;
-          atBottomRef.current =
-            el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+          const now = {
+            top: el.scrollTop,
+            // Negative past the bottom, in Safari's overscroll bounce.
+            gap: el.scrollHeight - el.scrollTop - el.clientHeight,
+          };
+          const last = { top: scrollTopRef.current, gap: gapRef.current };
+          atBottomRef.current = follows(atBottomRef.current, last, now);
+          scrollTopRef.current = now.top;
+          gapRef.current = now.gap;
         }}
         className="flex-1 overflow-y-auto scrollbar-thin px-3 py-3"
       >
@@ -127,6 +136,41 @@ export function AssistantPane({
       </div>
     </div>
   );
+}
+
+/** How close to the bottom, in px, a user scrolling down is followed again. */
+const FOLLOW_PX = 120;
+/** Rounding slack, in px, within which the transcript is at its bottom. */
+const BOTTOM_PX = 2;
+
+/** A scroll position: `top` is scrollTop, `gap` the distance left to the
+ * bottom. */
+interface ScrollPos {
+  top: number;
+  gap: number;
+}
+
+/**
+ * Whether the transcript follows new content after a scroll from `last` to
+ * `now`. It is read from scrollTop, never from a growing gap, which only
+ * means content landed below:
+ * - moving up, away from the bottom, stops following at once, so content
+ *   that changes height as the user starts up (a code block laid out as it
+ *   nears the view) cannot pull them back down;
+ * - being at the bottom follows, also when the browser clamps the view
+ *   there after content below shrinks;
+ * - moving down follows within FOLLOW_PX of the bottom.
+ * Anything else changes nothing: content growing below before the follow's
+ * own scroll event arrives (scrollTop unchanged), and the browser's scroll
+ * anchoring when content above grows (scrollTop and the height move
+ * together, the gap unchanged up to rounding, hence BOTTOM_PX).
+ */
+function follows(following: boolean, last: ScrollPos, now: ScrollPos): boolean {
+  if (now.top < last.top && now.gap > BOTTOM_PX) return false;
+  if (now.gap <= BOTTOM_PX) return true;
+  if (now.top > last.top && now.gap < last.gap - BOTTOM_PX)
+    return now.gap < FOLLOW_PX;
+  return following;
 }
 
 /** Memoised: a streamed token re-renders only the turn it lands in. */
