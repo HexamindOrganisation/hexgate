@@ -91,7 +91,10 @@ agents:
 - **`reach:`** maps a target agent to how a role may reach it: `as:` lists
   `tool`, `handoff` or both (both when left out), with a `mode` and optional
   `constraints`. Above, `support` may call `billing_bot` as a tool but not hand
-  off to it.
+  off to it. A block holds one entry per target, and a second entry for the
+  same target in the same block silently replaces the first. To give `tool`
+  and `handoff` different modes, put them in two scopes: one in the role's
+  `reach:` and one in a file it imports, or one in each of two imported files.
 - **`admission:`** says whether a role may start the agent at all: one `mode`
   and optional `constraints` on the caller. It is decided before the run has
   any counters, so `run.*` reads zero there: put a run budget on a tool or a
