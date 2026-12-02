@@ -50,6 +50,12 @@ from hexgate.security.analyzer import (
     _declared,
     analyze_policy,
 )
+from hexgate.security.compose import (
+    file_loader,
+    is_composed,
+    parse_entry,
+    resolve_entry,
+)
 from hexgate.security.constraints import ConstraintParseError
 from hexgate.security.decision import Verdict
 from hexgate.security.models import (
@@ -74,6 +80,8 @@ from hexgate.security.testing import run_namespace
 
 # Everything the SDK raises for a policy it can't load, compile or link.
 POLICY_ERRORS = (PolicySetError, ConstraintParseError, LinkError, ValidationError)
+# A single-file policy, or a composed project's entry file.
+ENTRY_FILE = "policy.yaml"
 # The lints a manifest turns on for a name the agent's code doesn't declare
 # (`analyze_policy`, `check_project`). The name checks report them, at any
 # severity, so an invented name fails one check rather than `valid`.
@@ -441,6 +449,48 @@ def _module_drift(
     return [lint for lint in lints if lint.code in DRIFT_CODES]
 
 
+def _composed_payload(
+    ws: Path, agent: str, manifests: dict[str, AgentManifest]
+) -> tuple[dict | None, list[PolicyLint], list[str]]:
+    """What `hexgate policy validate` runs on a composed `policy.yaml` (an entry
+    file with imports, read relative to `ws`): every declared agent and the
+    generic one must resolve, compile and lint clean, each against its own
+    manifest. Returns `agent`'s resolved payload, which `effective_policy` then
+    loads as `test` would, with no drift (that comes from `_load`)."""
+    try:
+        text = (ws / ENTRY_FILE).read_text(encoding="utf-8")
+        declared = parse_entry(text, source=ENTRY_FILE).agents
+    except (OSError, UnicodeDecodeError, LinkError) as exc:
+        return None, [], [str(exc)]
+    problems: list[str] = []
+    target: dict | None = None
+    for name in sorted({DEFAULT_AGENT, agent, *declared}):
+        try:
+            # A fresh parse per agent: resolve_entry splices imports into the Entry.
+            result = resolve_entry(
+                parse_entry(text, source=ENTRY_FILE),
+                agent=name,
+                source=ENTRY_FILE,
+                loader=file_loader(ws),
+                entry_path=ENTRY_FILE,
+            )
+        except POLICY_ERRORS as exc:
+            problems.append(f"agent {name}: {exc}")
+            continue
+        payload = {
+            "roles": effective_policy_by_role(result),
+            RESOLVED_POLICY_MARKER: True,
+        }
+        if name == agent:
+            target = payload
+        else:
+            _, _, failures = _load(payload, manifests.get(name))
+            problems += [f"agent {name}: {f}" for f in failures]
+    if problems:
+        return None, [], problems
+    return target, [], []
+
+
 def _yaml_payload(ws: Path) -> tuple[dict | None, list[PolicyLint], list[str]]:
     """`policy.yaml` as `hexgate policy validate` reads it: an empty file is `{}`.
     Returns (payload, drift, failures), as `_module_payload` does; the drift
@@ -476,6 +526,11 @@ def effective_policy(
         # Without the case agent's manifest the drift lints don't run, and the
         # name checks fail on its absence.
         payload, drift, problems = _yaml_payload(ws)
+        if payload is not None and is_composed(payload):
+            manifests = agents.manifests if agents is not None else {}
+            payload, drift, problems = _composed_payload(
+                ws, agent or DEFAULT_AGENT, manifests
+            )
     if payload is None:
         return None, problems
     policy_set, resolved_drift, problems = _load(payload, None if modules else manifest)

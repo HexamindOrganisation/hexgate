@@ -672,3 +672,46 @@ def test_when_no_policy_could_dry_run_a_call_then_complete_call_raises(
 ) -> None:
     with pytest.raises(CaseError, match=error):
         complete_call(call, AGENT)
+
+
+# A composed policy.yaml (an entry file whose roles import capability files).
+COMPOSED = f"""\
+boundary:
+  tools:
+    view_orders: {{}}
+agents:
+  {AGENT}:
+    roles:
+      support:
+        import: [caps/read.yaml]
+"""
+
+
+def _composed_workspace(tmp_path, policy: str = COMPOSED):
+    ws = make_workspace(tmp_path, policy)
+    (ws / "caps").mkdir()
+    (ws / "caps" / "read.yaml").write_text("tools: { view_orders: { mode: allow } }\n")
+    return ws
+
+
+def test_when_policy_yaml_is_composed_then_the_case_agent_s_roles_are_resolved(
+    tmp_path,
+) -> None:
+    policy = valid_policy(_composed_workspace(tmp_path), AGENT)
+    call = {"tool": "view_orders", "args": {"customer_id": "c1"}}
+    complete_call(call, AGENT)
+    assert decide(policy, "support", call).outcome is DecisionOutcome.ALLOW
+
+
+def test_when_another_agent_of_a_composed_policy_breaks_then_it_is_invalid(
+    tmp_path,
+) -> None:
+    # validate checks every declared agent, so a broken one fails the policy
+    # even when the case's agent resolves.
+    broken = (
+        COMPOSED
+        + "  other-bot:\n    roles:\n      x:\n        import: [missing.yaml]\n"
+    )
+    policy, problems = effective_policy(_composed_workspace(tmp_path, broken), AGENT)
+    assert policy is None
+    assert len(problems) == 1 and problems[0].startswith("agent other-bot:")

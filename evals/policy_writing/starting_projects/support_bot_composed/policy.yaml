@@ -1,0 +1,26 @@
+version: 1
+
+# Org boundary, owned by security. It applies to every agent and role and can
+# only take permissions away: it is an allow-list, so a tool it doesn't list is
+# denied for every role whatever a capability grants, and its refund_order entry
+# is a cap (at most 1000), not a grant.
+boundary:
+  tools:
+    view_orders: {}
+    lookup_order: {}
+    send_email: {}
+    escalate: {}
+    refund_order:
+      constraints:
+        - args.amount <= 1000
+
+# Which capability files (caps/) each role of support-bot imports.
+agents:
+  support-bot:
+    roles:
+      default:
+        import: [caps/read_only.yaml]                      # fallback: read-only
+      support:
+        import: [caps/read_only.yaml, caps/support_leaf.yaml]   # + email / escalate
+      billing:
+        import: [caps/read_only.yaml, caps/payments.yaml]  # + refunds (capped by the boundary)
