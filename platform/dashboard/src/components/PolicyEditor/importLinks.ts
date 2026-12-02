@@ -68,6 +68,30 @@ const importContext = StateField.define<ImportContext | null>({
   },
 });
 
+/** Whether Ctrl/⌘ is held: the editor then carries `cm-import-mod`, and an
+ * entry that opens a file shows the pointing hand. Through the state rather
+ * than the DOM, since CodeMirror rewrites the editor's classes itself. */
+const setModHeld = StateEffect.define<boolean>();
+
+const modHeld = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setModHeld)) return e.value;
+    return value;
+  },
+  provide: (f) =>
+    EditorView.editorAttributes.from(
+      f,
+      (on): Record<string, string> => (on ? { class: "cm-import-mod" } : {}),
+    ),
+});
+
+function syncModHeld(view: EditorView, on: boolean) {
+  if (view.state.field(modHeld) !== on) {
+    view.dispatch({ effects: setModHeld.of(on) });
+  }
+}
+
 /** One entry written in an `import:` list, its quotes left out. */
 export interface ImportRef {
   from: number;
@@ -171,7 +195,10 @@ function decorate(state: EditorState, refs: ImportRef[]): DecorationSet {
       const { path, problem } = importTarget(ctx, ref);
       const open = path ? `${MOD_KEY_LABEL}click to open ${path}` : null;
       return Decoration.mark({
-        class: problem ? "cm-import-missing" : "cm-import-link",
+        class: [
+          problem ? "cm-import-missing" : "cm-import-link",
+          path ? "cm-import-open" : "",
+        ].join(" "),
         attributes: {
           title: [problem, open].filter(Boolean).join(" · "),
         },
@@ -184,9 +211,23 @@ const plugin = ViewPlugin.fromClass(
   class {
     refs: ImportRef[];
     decorations: DecorationSet;
+    // Ctrl/⌘ pressed or released while the pointer rests on the editor; a
+    // blur drops it, as the key may be released in another window.
+    onKey: (e: KeyboardEvent) => void;
+    onBlur: () => void;
     constructor(view: EditorView) {
       this.refs = importRefs(view.state.doc.toString());
       this.decorations = decorate(view.state, this.refs);
+      this.onKey = (e) => syncModHeld(view, e.ctrlKey || e.metaKey);
+      this.onBlur = () => syncModHeld(view, false);
+      window.addEventListener("keydown", this.onKey);
+      window.addEventListener("keyup", this.onKey);
+      window.addEventListener("blur", this.onBlur);
+    }
+    destroy() {
+      window.removeEventListener("keydown", this.onKey);
+      window.removeEventListener("keyup", this.onKey);
+      window.removeEventListener("blur", this.onBlur);
     }
     update(u: ViewUpdate) {
       const ctxChanged =
@@ -200,6 +241,10 @@ const plugin = ViewPlugin.fromClass(
   {
     decorations: (p) => p.decorations,
     eventHandlers: {
+      // A key pressed outside the window shows up on the next move.
+      mousemove(e, view) {
+        syncModHeld(view, e.ctrlKey || e.metaKey);
+      },
       mousedown(e, view) {
         if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
         const ctx = view.state.field(importContext);
@@ -381,6 +426,7 @@ export function importCompletions(
  * context. */
 export const importLinks = [
   importContext,
+  modHeld,
   plugin,
   autocompletion({ override: [importCompletions] }),
   // Tab takes the highlighted completion while the list is open; with no list
@@ -422,6 +468,7 @@ export const importLinks = [
       textUnderlineOffset: "3px",
     },
     ".cm-import-link:hover": { textDecorationStyle: "solid" },
+    "&.cm-import-mod .cm-import-open": { cursor: "pointer" },
     ".cm-import-missing": {
       textDecoration: "underline wavy var(--color-approval)",
       textUnderlineOffset: "3px",

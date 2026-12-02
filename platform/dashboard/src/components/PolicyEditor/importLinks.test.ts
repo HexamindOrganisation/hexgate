@@ -333,6 +333,57 @@ description: caps/read.yaml
     expect(open).not.toHaveBeenCalled();
   });
 
+  describe("pointing hand", () => {
+    const held = (v: EditorView) => v.dom.classList.contains("cm-import-mod");
+
+    it("marks every entry that opens a file, a wrong one's too", () => {
+      const v = mount();
+      expect(
+        [...v.dom.querySelectorAll(".cm-import-open")].map(
+          (e) => e.textContent,
+        ),
+      ).toEqual([
+        "caps/read.yaml",
+        "caps/refund.yaml#billing",
+        // Refused by the SDK, but the file exists and Ctrl+click opens it.
+        "teams/ops.yaml",
+      ]);
+    });
+
+    it("shows while Ctrl or ⌘ is held, and goes on release", () => {
+      const v = mount();
+      for (const key of ["Control", "Meta"] as const) {
+        const mod = key === "Control" ? { ctrlKey: true } : { metaKey: true };
+        window.dispatchEvent(new KeyboardEvent("keydown", { key, ...mod }));
+        expect(held(v)).toBe(true);
+        window.dispatchEvent(new KeyboardEvent("keyup", { key }));
+        expect(held(v)).toBe(false);
+      }
+    });
+
+    it("picks up a key pressed outside the window on the next move", () => {
+      const v = mount();
+      v.contentDOM.dispatchEvent(
+        new MouseEvent("mousemove", { bubbles: true, ctrlKey: true }),
+      );
+      expect(held(v)).toBe(true);
+      // The key released in another window: leaving it drops the hand.
+      window.dispatchEvent(new Event("blur"));
+      expect(held(v)).toBe(false);
+    });
+
+    it("stops listening once the editor is gone", () => {
+      const v = mount();
+      const dispatch = vi.spyOn(v, "dispatch");
+      v.destroy();
+      view = null;
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Control", ctrlKey: true }),
+      );
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+  });
+
   describe("Tab", () => {
     /** Stands in for the page's Tab-to-indent binding, at the default
      * precedence like @uiw/react-codemirror's. */
