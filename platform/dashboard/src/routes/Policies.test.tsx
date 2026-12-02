@@ -32,13 +32,16 @@ vi.mock("@/components/PolicyEditor", () => ({
     value,
     onChange,
     readOnly,
+    assistantLines,
   }: {
     value: string;
     onChange: (next: string) => void;
     readOnly?: boolean;
+    assistantLines?: readonly number[] | null;
   }) => (
     <textarea
       aria-label="policy editor"
+      data-assistant-lines={(assistantLines ?? []).join(",")}
       value={value}
       readOnly={readOnly}
       onChange={(e) => onChange(e.target.value)}
@@ -407,6 +410,26 @@ describe("PoliciesPage after the assistant saves a change", () => {
         can_write: true,
       },
     };
+    // The stored change, read for its text: NEW adds line 2 to OLD.
+    const wasStored = name === "policy.yaml";
+    routes[`/v1/projects/${PID}/policy/changes/${changeId}`] = {
+      id: changeId,
+      project_id: PID,
+      session_id: null,
+      summary: SUMMARY,
+      created_at: "2026-11-30T00:00:00Z",
+      files: [
+        {
+          name,
+          before_content: wasStored ? OLD : null,
+          before_hash: wasStored ? "h-old" : null,
+          after_content: NEW,
+          after_hash: "h-new",
+        },
+      ],
+      checks: [{ id: "yaml", status: "pass" }],
+      effect: { changes: [] },
+    };
     routes[`/v1/assistant/projects/${PID}/turns`] = () => {
       // The save lands on the api before the event reaches the page.
       const before = routes[`/v1/projects/${PID}/policy-files`] as {
@@ -450,6 +473,13 @@ describe("PoliciesPage after the assistant saves a change", () => {
     );
   }
 
+  /** The editor lines marked as the assistant's, as "2,3"; "" for none. */
+  function marks() {
+    return screen
+      .getByLabelText("policy editor")
+      .getAttribute("data-assistant-lines");
+  }
+
   beforeEach(() => {
     act(() => {
       useActive.setState({ activeOrgId: ORG.id, activeProjectId: PID });
@@ -477,6 +507,21 @@ describe("PoliciesPage after the assistant saves a change", () => {
     expect(
       screen.getByText(SUMMARY, { selector: "[title]" }),
     ).toBeInTheDocument();
+    // The line the change added, read from the stored change.
+    await waitFor(() => expect(marks()).toBe("2"));
+  });
+
+  it("clears the marks with the bar on the first edit", async () => {
+    stubAssistant();
+    renderWithProviders(<PoliciesPage />);
+    await askForChange();
+    await waitFor(() => expect(marks()).toBe("2"));
+
+    fireEvent.change(screen.getByLabelText("policy editor"), {
+      target: { value: NEW + "# mine\n" },
+    });
+    expect(screen.queryByText("Changed by the assistant")).toBeNull();
+    expect(marks()).toBe("");
   });
 
   it("keeps unsaved edits and shows no bar on that file", async () => {
@@ -500,6 +545,17 @@ describe("PoliciesPage after the assistant saves a change", () => {
     );
     expect(screen.getByLabelText("policy editor")).toHaveValue("# mine\n");
     expect(screen.queryByText("Changed by the assistant")).toBeNull();
+    expect(marks()).toBe("");
+    // Once the change card has read the change, its lines are known: still
+    // no marks, because the bar is not shown.
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(window.fetch)
+          .mock.calls.some(([u]) => String(u).includes("/policy/changes/")),
+      ).toBe(true),
+    );
+    expect(marks()).toBe("");
   });
 
   it("hides the bar once the file no longer holds the assistant's text", async () => {
@@ -507,7 +563,7 @@ describe("PoliciesPage after the assistant saves a change", () => {
     const qc = makeQueryClient();
     renderWithProviders(<PoliciesPage />, { client: qc });
     await askForChange();
-    await screen.findByText("Changed by the assistant");
+    await waitFor(() => expect(marks()).toBe("2"));
 
     // Saved again since, by someone else: the stored text is no longer the
     // one the change left.
@@ -521,6 +577,7 @@ describe("PoliciesPage after the assistant saves a change", () => {
       expect(screen.getByLabelText("policy editor")).toHaveValue("# theirs\n"),
     );
     expect(screen.queryByText("Changed by the assistant")).toBeNull();
+    expect(marks()).toBe("");
   });
 
   it("does not refetch the files again for a change it handled", async () => {
@@ -568,6 +625,8 @@ describe("PoliciesPage after the assistant saves a change", () => {
       expect(screen.queryByTitle("Unsaved changes")).toBeNull(),
     );
     expect(screen.getByText("Changed by the assistant")).toBeInTheDocument();
+    // A file the change created is the assistant's whole.
+    await waitFor(() => expect(marks()).toBe("1,2"));
   });
 
   /** Opens a new file from the tree, its name set in one change. */
@@ -661,9 +720,10 @@ describe("PoliciesPage after the assistant saves a change", () => {
     stubAssistant();
     renderWithProviders(<PoliciesPage />);
     await askForChange();
-    await screen.findByText("Changed by the assistant");
+    await waitFor(() => expect(marks()).toBe("2"));
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("Changed by the assistant")).toBeNull();
+    expect(marks()).toBe("");
   });
 
   it("keeps a dismissed bar closed when the page is opened again", async () => {

@@ -18,6 +18,7 @@ import {
 } from "@/lib/policy_files";
 import {
   lastChangeTo,
+  shownChange,
   useAssistantChanges,
   useClosedChangeBars,
 } from "@/lib/assistant";
@@ -249,6 +250,17 @@ export function PoliciesPage() {
   const assistantChanges = useAssistantChanges(projectId);
   useRefetchOnChange(projectId, assistantChanges.at(-1)?.change_id ?? null);
   const closedBars = useClosedChangeBars(projectId);
+  // The bar over the open file, and the lines its change wrote, show together.
+  const changeShown =
+    active === null
+      ? null
+      : shownChange({
+          last: lastChangeTo(assistantChanges, active),
+          file: active,
+          storedHash: files.find((f) => f.name === active)?.text_hash,
+          dirty: dirtyKeys.has(active),
+          closed: closedBars.closed,
+        });
 
   const debouncedDraft = useDebouncedValue(draft, 600);
   const draftActive = draft !== null;
@@ -414,18 +426,10 @@ export function PoliciesPage() {
                       );
                     })}
                   </div>
-                  {active !== null && (
-                    <AssistantChangeBar
-                      last={lastChangeTo(assistantChanges, active)}
-                      file={active}
-                      storedHash={
-                        files.find((f) => f.name === active)?.text_hash
-                      }
-                      dirty={dirtyKeys.has(active)}
-                      closed={closedBars.closed}
-                      onDismiss={closedBars.close}
-                    />
-                  )}
+                  <AssistantChangeBar
+                    shown={changeShown}
+                    onDismiss={closedBars.close}
+                  />
                   <div className="flex-1 overflow-hidden">
                     {active === null ? (
                       <div className="h-full grid place-items-center px-6 text-center">
@@ -450,6 +454,7 @@ export function PoliciesPage() {
                         onDraftChange={onDraftChange}
                         drafts={drafts}
                         onPersist={onPersist}
+                        assistantChange={changeShown?.change.change_id ?? null}
                       />
                     )}
                   </div>
