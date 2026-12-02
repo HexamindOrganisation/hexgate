@@ -9,13 +9,24 @@ and the page are checked against the same policy.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import shutil
 from pathlib import Path
 
 import pytest
 
-from hexgate.cli.policy.main import _is_composed, _main_test, _main_validate
+from hexgate.cli.policy.main import (
+    _is_composed,
+    _main_resolve,
+    _main_test,
+    _main_validate,
+)
+from hexgate.security import PolicySetError
+
+# The module itself: `hexgate.cli.policy.main` as an attribute path is the
+# package's `main` function.
+cli_main = importlib.import_module("hexgate.cli.policy.main")
 
 needs_opa = pytest.mark.skipif(
     shutil.which("opa") is None,
@@ -129,6 +140,52 @@ def test_validate_reports_a_link_error(
     assert "link error" in capsys.readouterr().err
 
 
+def test_validate_reports_an_unreadable_manifest(
+    entry: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "manifest.json"
+    bad.write_text("{not json", encoding="utf-8")
+    assert _main_validate(_ns(source=str(entry), manifest=str(bad))) == 1
+    assert capsys.readouterr().err
+
+
+def test_validate_reports_a_link_error_in_the_generic_view(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A top-level import applies to every agent, the generic one included.
+    path = tmp_path / "policy.yaml"
+    path.write_text("import: [missing.yaml]\nboundary:\n  tools: { a: {} }\n")
+    assert _main_validate(_ns(source=str(path))) == 1
+    assert "link error" in capsys.readouterr().err
+
+
+def test_validate_reports_a_build_error(
+    entry: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A policy the Rego compile rejects fails validate, as for a single file.
+    def reject(_payload: dict) -> None:
+        raise PolicySetError("rejected")
+
+    monkeypatch.setattr(cli_main, "compile_to_rego", reject)
+    assert _main_validate(_ns(source=str(entry))) == 1
+    assert "policy build (agent '*'): rejected" in capsys.readouterr().err
+
+
+def test_validate_prints_a_lint_shared_by_every_agent_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A top-level grant reaches the generic view and bot's roles alike, so its
+    # lint would otherwise print once per view.
+    path = tmp_path / "policy.yaml"
+    path.write_text(
+        "boundary:\n  tools: { a: {} }\n"
+        'tools:\n  a: { mode: allow, constraints: ["user.dept == \\"x\\""] }\n'
+        "agents:\n  bot:\n    roles:\n      support: {}\n"
+    )
+    _main_validate(_ns(source=str(path)))
+    assert capsys.readouterr().err.count("unknown-root") == 1
+
+
 def test_validate_applies_the_manifest_to_the_agent_it_names(
     entry: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -227,6 +284,27 @@ def test_several_roles_take_the_most_permissive(
     out = capsys.readouterr().out
     assert rc == 0
     assert "APPROVAL_REQUIRED" in out and "granted by: support" in out
+
+
+def test_resolve_file_reports_a_link_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "policy.yaml"
+    path.write_text("import: [missing.yaml]\n")
+    rc = _main_resolve(_ns(dir=".", file=str(path), agent="*", role=None, output=None))
+    assert rc == 1
+    assert "link error" in capsys.readouterr().err
+
+
+def test_test_reports_a_link_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "policy.yaml"
+    path.write_text(
+        "agents:\n  bot:\n    roles:\n      support:\n        import: [missing.yaml]\n"
+    )
+    assert _test(path, agent="bot", role="support", tool="a") == 1
+    assert "link error" in capsys.readouterr().err
 
 
 @needs_opa
