@@ -113,6 +113,8 @@
      track the CodeMirror editor and read correctly under theme-aware text in
      either mode. Light here; the dark value is in `.dark`. */
   --editor: 240 20% 98%;
+  /* The lines the assistant's latest change wrote, painted under the code. */
+  --editor-added: 140 55% 42%;
 
   /* Policy-graph palette (light). Per node kind: fill / stroke / text / tag,
      plus a dimmed (receded) variant and the background dot color. The dark
@@ -185,6 +187,7 @@
 
   /* Code-pane ground — dark variant (matches the dark CodeMirror editor). */
   --editor: 222 33% 6%;
+  --editor-added: 145 50% 45%;
 
   /* Policy-graph palette (dark) — the original near-black node aesthetic. */
   --gr-dots: #1b2233;
