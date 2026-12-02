@@ -15,12 +15,14 @@ import {
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 
+import type { ImportFacts } from "@/lib/imports";
 import {
   importCompletions,
   importItemAt,
   importLinks,
   importRefs,
   importTarget,
+  listSiblings,
   setImportContext,
 } from "./importLinks";
 
@@ -29,8 +31,21 @@ function at(marked: string): [string, number] {
   return [marked.replace("|", ""), marked.indexOf("|")];
 }
 
+const LEAF: ImportFacts = { leaf: true, exports: [] };
+
+/** A project: the entry, two leaf caps (one with exports), a nested leaf,
+ * and a file declaring agents. */
+const FILES = new Map<string, ImportFacts>([
+  ["policy.yaml", { leaf: false, exports: [] }],
+  ["caps/read.yaml", LEAF],
+  ["caps/refund.yaml", { leaf: true, exports: ["billing", "support"] }],
+  ["caps/deep/net.yaml", LEAF],
+  ["shared/base.yaml", LEAF],
+  ["teams/ops.yaml", { leaf: false, exports: [] }],
+]);
+
 describe("importItemAt", () => {
-  it("finds the path typed in a flow list", () => {
+  it("finds the entry typed in a flow list", () => {
     expect(importItemAt(...at("import: [|"))).toEqual({ from: 9, typed: "" });
     expect(importItemAt(...at("import: [a.yaml, ca|"))).toEqual({
       from: 17,
@@ -40,9 +55,13 @@ describe("importItemAt", () => {
       from: 12,
       typed: "ca",
     });
+    expect(importItemAt(...at("import: [caps/refund.yaml#bi|"))).toEqual({
+      from: 9,
+      typed: "caps/refund.yaml#bi",
+    });
   });
 
-  it("finds the path typed in a block list under import", () => {
+  it("finds the entry typed in a block list under import", () => {
     const [text, pos] = at(
       "roles:\n  r:\n    import:\n      - a.yaml\n      - ca|",
     );
@@ -61,44 +80,8 @@ describe("importItemAt", () => {
   });
 });
 
-describe("importCompletions", () => {
-  function complete(marked: string, file: string) {
-    const [doc, pos] = at(marked);
-    const state = EditorState.create({ doc, extensions: importLinks });
-    const ready = state.update({
-      effects: setImportContext.of({
-        file,
-        known: new Set(["policy.yaml", "caps/read.yaml", "caps/refund.yaml"]),
-        open: () => {},
-      }),
-    }).state;
-    return importCompletions(new CompletionContext(ready, pos, false));
-  }
-
-  it("offers the other files, relative to the open file", () => {
-    const result = complete("import: [|", "caps/refund.yaml");
-    expect(result?.options.map((o) => o.label)).toEqual([
-      "read.yaml",
-      "../policy.yaml",
-    ]);
-  });
-
-  it("replaces what is typed so far", () => {
-    const result = complete("import: [ca|", "policy.yaml");
-    expect(result?.from).toBe(9);
-    expect(result?.options.map((o) => o.label)).toEqual([
-      "caps/read.yaml",
-      "caps/refund.yaml",
-    ]);
-  });
-
-  it("offers nothing outside an import list", () => {
-    expect(complete("tools: [|", "policy.yaml")).toBeNull();
-  });
-});
-
-const ENTRY = `version: 1
-import: [caps/a.yaml, "caps/b.yaml"]
+describe("importRefs", () => {
+  const ENTRY = `import: [caps/a.yaml, "caps/b.yaml#x"]
 description: caps/a.yaml
 agents:
   bot:
@@ -109,12 +92,11 @@ agents:
           - './d.yaml'
 `;
 
-describe("importRefs", () => {
-  it("finds every path of flow and block import lists, quotes left out", () => {
+  it("finds every entry of flow and block lists, quotes left out", () => {
     const refs = importRefs(ENTRY);
     expect(refs.map((r) => r.ref)).toEqual([
       "caps/a.yaml",
-      "caps/b.yaml",
+      "caps/b.yaml#x",
       "caps/c.yaml",
       "./d.yaml",
     ]);
@@ -130,23 +112,127 @@ describe("importRefs", () => {
   });
 });
 
+describe("listSiblings", () => {
+  it("lists the other entries of the list the cursor is in", () => {
+    const [text, pos] = at("import: [a.yaml, b.yaml, |]\nother: [c.yaml]");
+    expect(listSiblings(text, pos)).toEqual(["a.yaml", "b.yaml"]);
+  });
+
+  it("leaves out the entry being typed", () => {
+    const [text, pos] = at("import:\n  - a.yaml\n  - b.ya|");
+    expect(listSiblings(text, pos)).toEqual(["a.yaml"]);
+  });
+});
+
 describe("importTarget", () => {
-  const ctx = { file: "caps/x.yaml", known: new Set(["caps/a.yaml"]) };
+  const ctx = { file: "caps/read.yaml", files: FILES };
 
-  it("opens a file of the project", () => {
-    expect(importTarget(ctx, "a.yaml")).toEqual({ path: "caps/a.yaml" });
-  });
-
-  it("names the path it found no file at", () => {
-    expect(importTarget(ctx, "b.yaml")).toEqual({
-      missing: "No file at caps/b.yaml",
+  it("leads to a file of the project, relative to the open file", () => {
+    expect(importTarget(ctx, "refund.yaml")).toEqual({
+      path: "caps/refund.yaml",
+      problem: null,
     });
   });
 
-  it("says a path leaves the project", () => {
-    expect(importTarget(ctx, "../../a.yaml")).toEqual({
-      missing: "This path leaves the project",
+  it("takes an export of the file after #", () => {
+    expect(importTarget(ctx, "refund.yaml#billing")).toEqual({
+      path: "caps/refund.yaml",
+      problem: null,
     });
+    expect(importTarget(ctx, "refund.yaml#nope")).toEqual({
+      path: "caps/refund.yaml",
+      problem: "caps/refund.yaml has no export named nope",
+    });
+  });
+
+  it("says what the SDK would refuse", () => {
+    expect(importTarget(ctx, "missing.yaml").problem).toBe(
+      "No file at caps/missing.yaml",
+    );
+    expect(importTarget(ctx, "../../x.yaml")).toEqual({
+      path: null,
+      problem: "This path leaves the project",
+    });
+    expect(importTarget(ctx, "../policy.yaml")).toEqual({
+      path: "policy.yaml",
+      problem: "The entry file can't be imported",
+    });
+    expect(importTarget(ctx, "../teams/ops.yaml").problem).toBe(
+      "teams/ops.yaml declares agents:, and only leaf files can be imported",
+    );
+  });
+});
+
+describe("importCompletions", () => {
+  function complete(marked: string, file = "policy.yaml") {
+    const [doc, pos] = at(marked);
+    const state = EditorState.create({ doc, extensions: importLinks });
+    const ready = state.update({
+      effects: setImportContext.of({ file, files: FILES, open: () => {} }),
+    }).state;
+    return importCompletions(new CompletionContext(ready, pos, false));
+  }
+  const labels = (marked: string, file?: string) =>
+    complete(marked, file)?.options.map((o) => o.label);
+
+  it("offers the top level first: folders, then leaf files", () => {
+    // policy.yaml is the entry, teams/ holds only a file declaring agents.
+    expect(labels("import: [|")).toEqual(["caps/", "shared/"]);
+  });
+
+  it("offers the level a folder opens, with its subfolders", () => {
+    expect(labels("import: [caps/|")).toEqual([
+      "caps/deep/",
+      "caps/read.yaml",
+      "caps/refund.yaml",
+    ]);
+    expect(complete("import: [caps/|")?.from).toBe(9);
+  });
+
+  it("offers ../ from a subfolder, and the open file never", () => {
+    expect(labels("import: [|", "caps/read.yaml")).toEqual([
+      "../",
+      "deep/",
+      "refund.yaml",
+    ]);
+    expect(labels("import: [../|", "caps/read.yaml")).toEqual([
+      "../caps/",
+      "../shared/",
+    ]);
+  });
+
+  it("leaves out a file the list already imports whole", () => {
+    expect(labels("import: [caps/read.yaml, caps/|]")).toEqual([
+      "caps/deep/",
+      "caps/refund.yaml",
+    ]);
+    // An export of it is not the whole file.
+    expect(labels("import: [caps/read.yaml#x, caps/|]")).toContain(
+      "caps/read.yaml",
+    );
+  });
+
+  it("shows a file's exports beside it", () => {
+    const refund = complete("import: [caps/|")?.options.find(
+      (o) => o.label === "caps/refund.yaml",
+    );
+    expect(refund?.detail).toBe("#billing #support");
+  });
+
+  it("offers the file's exports after #, those taken left out", () => {
+    expect(labels("import: [caps/refund.yaml#|")).toEqual([
+      "billing",
+      "support",
+    ]);
+    expect(complete("import: [caps/refund.yaml#|")?.from).toBe(26);
+    expect(
+      labels("import: [caps/refund.yaml#billing, caps/refund.yaml#|]"),
+    ).toEqual(["support"]);
+  });
+
+  it("offers nothing outside an import list or above the project", () => {
+    expect(complete("tools: [|")).toBeNull();
+    expect(complete("import: [../|")).toBeNull();
   });
 });
 
@@ -170,15 +256,28 @@ describe("importLinks", () => {
     view = null;
   });
 
-  function mount(open: (path: string) => void) {
+  const DOC = `import: [caps/read.yaml, caps/refund.yaml#billing, caps/x.yaml, teams/ops.yaml]
+description: caps/read.yaml
+`;
+
+  /** An editor holding `doc`, the cursor at its end, its imports known. */
+  function mount(
+    doc = DOC,
+    open: (path: string) => void = () => {},
+    extra: Extension[] = [],
+  ) {
     view = new EditorView({
-      state: EditorState.create({ doc: ENTRY, extensions: importLinks }),
+      state: EditorState.create({
+        doc,
+        selection: { anchor: doc.length },
+        extensions: [importLinks, ...extra],
+      }),
       parent: document.body,
     });
     view.dispatch({
       effects: setImportContext.of({
         file: "policy.yaml",
-        known: new Set(["caps/a.yaml", "caps/c.yaml"]),
+        files: FILES,
         open,
       }),
     });
@@ -194,70 +293,47 @@ describe("importLinks", () => {
     );
   }
 
-  it("underlines found paths as links and the others as missing", () => {
-    const v = mount(() => {});
+  it("underlines good entries as links and the others with the reason", () => {
+    const v = mount();
     const links = [...v.dom.querySelectorAll(".cm-import-link")];
     const missing = [...v.dom.querySelectorAll(".cm-import-missing")];
     expect(links.map((e) => e.textContent)).toEqual([
-      "caps/a.yaml",
-      "caps/c.yaml",
+      "caps/read.yaml",
+      "caps/refund.yaml#billing",
     ]);
     expect(missing.map((e) => e.getAttribute("title"))).toEqual([
-      "No file at caps/b.yaml",
-      "No file at d.yaml",
+      "No file at caps/x.yaml",
+      "teams/ops.yaml declares agents:, and only leaf files can be imported" +
+        " · Ctrl+click to open teams/ops.yaml",
     ]);
   });
 
   it("draws nothing before it knows the open file", () => {
     view = new EditorView({
-      state: EditorState.create({
-        doc: ENTRY,
-        extensions: importLinks,
-      }),
+      state: EditorState.create({ doc: DOC, extensions: importLinks }),
       parent: document.body,
     });
     expect(view.dom.querySelector(".cm-import-link")).toBeNull();
   });
 
-  it("opens the file on a Ctrl or ⌘ click", () => {
+  it("opens the file on a Ctrl or ⌘ click, a wrong entry's file too", () => {
     const open = vi.fn();
-    const v = mount(open);
-    const at = ENTRY.indexOf("caps/c.yaml") + 2;
-    clickAt(v, at, { ctrlKey: true });
-    clickAt(v, at, { metaKey: true });
-    expect(open.mock.calls).toEqual([["caps/c.yaml"], ["caps/c.yaml"]]);
+    const v = mount(DOC, open);
+    clickAt(v, DOC.indexOf("refund.yaml#") + 2, { ctrlKey: true });
+    clickAt(v, DOC.indexOf("teams/ops") + 2, { metaKey: true });
+    expect(open.mock.calls).toEqual([["caps/refund.yaml"], ["teams/ops.yaml"]]);
   });
 
-  it("leaves a plain click and a missing path to the editor", () => {
+  it("leaves a plain click and an entry with no file to the editor", () => {
     const open = vi.fn();
-    const v = mount(open);
-    clickAt(v, ENTRY.indexOf("caps/c.yaml") + 2, {});
-    clickAt(v, ENTRY.indexOf("caps/b.yaml") + 2, { ctrlKey: true });
-    clickAt(v, ENTRY.indexOf("description") + 2, { ctrlKey: true });
+    const v = mount(DOC, open);
+    clickAt(v, DOC.indexOf("caps/read.yaml") + 2, {});
+    clickAt(v, DOC.indexOf("caps/x.yaml") + 2, { ctrlKey: true });
+    clickAt(v, DOC.indexOf("description") + 2, { ctrlKey: true });
     expect(open).not.toHaveBeenCalled();
   });
 
   describe("Tab", () => {
-    /** An editor holding `doc`, the cursor at its end, its imports known. */
-    function editorAt(doc: string, extra: Extension[] = []) {
-      view = new EditorView({
-        state: EditorState.create({
-          doc,
-          selection: { anchor: doc.length },
-          extensions: [importLinks, ...extra],
-        }),
-        parent: document.body,
-      });
-      view.dispatch({
-        effects: setImportContext.of({
-          file: "policy.yaml",
-          known: new Set(["caps/read.yaml"]),
-          open: () => {},
-        }),
-      });
-      return view;
-    }
-
     /** Stands in for the page's Tab-to-indent binding, at the default
      * precedence like @uiw/react-codemirror's. */
     const indentWithTab = keymap.of([
@@ -277,20 +353,32 @@ describe("importLinks", () => {
         "editor",
       );
 
-    it("takes the completion while the list is open", async () => {
-      // The page's editor also binds Tab to indent; the list must win.
-      const v = editorAt("import: [ca", [indentWithTab]);
+    /** Opens the list and waits past its first 75ms (interactionDelay), in
+     * which it ignores keys so a key pressed as it opens doesn't take an
+     * option nobody has seen. */
+    async function openList(v: EditorView) {
       startCompletion(v);
       await vi.waitFor(() => expect(completionStatus(v.state)).toBe("active"));
-      // The list ignores keys for its first 75ms (interactionDelay), so a
-      // key pressed as it opens doesn't take an option nobody has seen.
       await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    it("takes the completion while the list is open", async () => {
+      const v = mount("import: [caps/rea", () => {}, [indentWithTab]);
+      await openList(v);
       expect(tab(v)).toBe(true);
       expect(v.state.doc.toString()).toBe("import: [caps/read.yaml");
     });
 
+    it("opens a folder's level once the folder is taken", async () => {
+      const v = mount("import: [sha", () => {}, [indentWithTab]);
+      await openList(v);
+      expect(tab(v)).toBe(true);
+      expect(v.state.doc.toString()).toBe("import: [shared/");
+      await vi.waitFor(() => expect(completionStatus(v.state)).not.toBeNull());
+    });
+
     it("indents as before with no list open", () => {
-      const v = editorAt("a:\nb", [indentWithTab]);
+      const v = mount("a:\nb", () => {}, [indentWithTab]);
       expect(tab(v)).toBe(true);
       expect(v.state.doc.toString()).toBe("a:\nb  ");
     });

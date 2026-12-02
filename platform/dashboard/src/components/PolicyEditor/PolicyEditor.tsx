@@ -24,6 +24,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { lintGutter, setDiagnostics } from "@codemirror/lint";
 
 import type { PolicyValidationError } from "@/lib/api";
+import type { ImportFacts } from "@/lib/imports";
 import {
   assistantLineMarks,
   policyModeDecorations,
@@ -81,8 +82,8 @@ export interface PolicyEditorProps {
   /** The open file's project path, which its `import:` paths resolve
    * from. Without it, or without `onOpenImport`, imports are plain text. */
   importFrom?: string;
-  /** The files an import may open. */
-  knownFiles?: readonly string[];
+  /** The files an import may name, with what each offers an importer. */
+  importFiles?: ReadonlyMap<string, ImportFacts>;
   /** Opens the file an `import:` path names (its project path). */
   onOpenImport?: (path: string) => void;
   readOnly?: boolean;
@@ -95,7 +96,7 @@ export function PolicyEditor({
   diagnostics,
   assistantLines,
   importFrom,
-  knownFiles,
+  importFiles,
   onOpenImport,
   readOnly = false,
   className,
@@ -125,22 +126,19 @@ export function PolicyEditor({
     view?.dispatch({ effects: setAssistantLines.of(assistantLines ?? []) });
   }, [view, assistantLines]);
 
-  // Compared as one string: a new array with the same names re-renders the
-  // page often and must not redraw the links each time.
-  const knownKey = (knownFiles ?? []).join("\n");
   useEffect(() => {
     view?.dispatch({
       effects: setImportContext.of(
         importFrom !== undefined && onOpenImport !== undefined
           ? {
               file: importFrom,
-              known: new Set(knownKey ? knownKey.split("\n") : []),
+              files: importFiles ?? new Map(),
               open: onOpenImport,
             }
           : null,
       ),
     });
-  }, [view, importFrom, knownKey, onOpenImport]);
+  }, [view, importFrom, importFiles, onOpenImport]);
 
   return (
     <CodeMirror

@@ -2,11 +2,48 @@ import { describe, expect, it } from "vitest";
 
 import {
   composeAgentNames,
+  importFacts,
   referencesImport,
   relativeImportPath,
   resolveImportPath,
   rewriteImportPath,
+  splitImportRef,
 } from "./imports";
+
+describe("splitImportRef", () => {
+  it("splits an export name off at the first #", () => {
+    expect(splitImportRef("caps.yaml#refunds")).toEqual({
+      path: "caps.yaml",
+      name: "refunds",
+    });
+    expect(splitImportRef("caps.yaml")).toEqual({
+      path: "caps.yaml",
+      name: null,
+    });
+    // Nothing after # is the whole file, as in the SDK.
+    expect(splitImportRef("caps.yaml#")).toEqual({
+      path: "caps.yaml",
+      name: null,
+    });
+  });
+});
+
+describe("importFacts", () => {
+  it("reads a leaf file's exports", () => {
+    expect(
+      importFacts("tools: {}\nexport:\n  support: {}\n  billing: {}\n"),
+    ).toEqual({ leaf: true, exports: ["billing", "support"] });
+  });
+
+  it("says a file declaring agents is not a leaf", () => {
+    expect(importFacts("agents:\n  bot: {}\n").leaf).toBe(false);
+  });
+
+  it("knows nothing of the exports of a file that doesn't parse", () => {
+    expect(importFacts("tools: [\n")).toEqual({ leaf: true, exports: null });
+    expect(importFacts("")).toEqual({ leaf: true, exports: [] });
+  });
+});
 
 const ENTRY = `agents:
   support_bot:

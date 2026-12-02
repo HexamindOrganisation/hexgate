@@ -94,6 +94,47 @@ export function rewriteImportPath(
   );
 }
 
+/** An `import:` entry split as the SDK splits it: `caps.yaml#refunds` names
+ * the export `refunds` of `caps.yaml`; with no `#` (or nothing after it) it
+ * is the whole file. */
+export function splitImportRef(ref: string): {
+  path: string;
+  name: string | null;
+} {
+  const at = ref.indexOf("#");
+  if (at < 0) return { path: ref, name: null };
+  return { path: ref.slice(0, at), name: ref.slice(at + 1) || null };
+}
+
+/** What a file offers an importer. */
+export interface ImportFacts {
+  /** False when it declares `agents:`: the SDK imports leaf files only. */
+  leaf: boolean;
+  /** The names of its `export:` block; null when the file doesn't parse, so
+   * nothing can be said about them. */
+  exports: string[] | null;
+}
+
+export function importFacts(content: string): ImportFacts {
+  try {
+    const doc = load(content);
+    const map =
+      doc && typeof doc === "object" && !Array.isArray(doc)
+        ? (doc as Record<string, unknown>)
+        : {};
+    const exp = map.export;
+    return {
+      leaf: map.agents === undefined,
+      exports:
+        exp && typeof exp === "object" && !Array.isArray(exp)
+          ? Object.keys(exp).sort()
+          : [],
+    };
+  } catch {
+    return { leaf: true, exports: null };
+  }
+}
+
 /** The project path an `import:` entry of `fromFile` names, resolved as the
  * SDK does (hexgate/security/compose/imports.py): relative to the importing
  * file's directory, `.` and `..` folded. Null for a path the SDK refuses, an

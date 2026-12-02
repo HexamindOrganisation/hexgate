@@ -1,18 +1,26 @@
 /**
- * Links on `import:` paths: each path in an `import:` list (flow or block)
- * is underlined, and a Ctrl/⌘ click on it opens the file it names. A path
- * naming no file of the project, or one the SDK would refuse, gets a wavy
- * amber underline instead, and no link. Typing in an `import:` list offers
- * the project's files, written relative to the open file.
+ * `import:` lists in the policy editor, read the way the SDK reads them
+ * (hexgate/security/compose/imports.py):
  *
- * The open file, the project's file names and how to open one arrive
- * through `setImportContext`, like the assistant's lines: the extension
- * itself never changes, so the editor is not reconfigured as files come and
- * go.
+ *   * Each entry is underlined; a Ctrl/⌘ click on it opens the file it
+ *     names. An entry is `path` (the whole file) or `path#name` (one export
+ *     of its `export:` block), the path relative to the open file.
+ *   * An entry the SDK would refuse gets a wavy amber underline and says why:
+ *     no such file, a path leaving the project, the entry file, a file that
+ *     declares `agents:`, or an export the file doesn't have.
+ *   * Typing in a list completes one level of the tree at a time (folders,
+ *     then the files in them), and after `#`, the file's exports. It leaves
+ *     out what the SDK refuses to import and what the list already holds.
+ *
+ * The open file, the project's files and how to open one arrive through
+ * `setImportContext`, like the assistant's lines: the extension itself never
+ * changes, so the editor is not reconfigured as files come and go.
  */
 import {
   acceptCompletion,
   autocompletion,
+  startCompletion,
+  type Completion,
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
@@ -32,14 +40,20 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 
-import { relativeImportPath, resolveImportPath } from "@/lib/imports";
+import { ENTRY_FILE } from "@/lib/file_tree";
+import {
+  resolveImportPath,
+  splitImportRef,
+  type ImportFacts,
+} from "@/lib/imports";
 import { MOD_KEY_LABEL } from "@/lib/hotkeys";
 
 export interface ImportContext {
   /** The open file's project path: its imports resolve from its directory. */
   file: string;
-  /** Every file an import may name (stored ones and unsaved new ones). */
-  known: ReadonlySet<string>;
+  /** Every file an import may name (stored ones and unsaved new ones), with
+   * what each offers an importer. */
+  files: ReadonlyMap<string, ImportFacts>;
   /** Opens a file, given its project path. */
   open: (path: string) => void;
 }
@@ -54,27 +68,32 @@ const importContext = StateField.define<ImportContext | null>({
   },
 });
 
-/** One path written in an `import:` list, its quotes left out. */
+/** One entry written in an `import:` list, its quotes left out. */
 export interface ImportRef {
   from: number;
   to: number;
   ref: string;
 }
 
-/** The paths of every `import:` list in the document, at any depth. */
+type ScalarNode = { name: string; from: number; to: number };
+
+function refOf(text: string, n: ScalarNode): ImportRef | null {
+  if (n.name === "Literal") {
+    return { from: n.from, to: n.to, ref: text.slice(n.from, n.to) };
+  }
+  if (n.name === "QuotedLiteral" && n.to - n.from >= 2) {
+    return {
+      from: n.from + 1,
+      to: n.to - 1,
+      ref: text.slice(n.from + 1, n.to - 1),
+    };
+  }
+  return null;
+}
+
+/** The entries of every `import:` list in the document, at any depth. */
 export function importRefs(text: string): ImportRef[] {
   const out: ImportRef[] = [];
-  const push = (n: { name: string; from: number; to: number }) => {
-    if (n.name === "Literal") {
-      out.push({ from: n.from, to: n.to, ref: text.slice(n.from, n.to) });
-    } else if (n.name === "QuotedLiteral" && n.to - n.from >= 2) {
-      out.push({
-        from: n.from + 1,
-        to: n.to - 1,
-        ref: text.slice(n.from + 1, n.to - 1),
-      });
-    }
-  };
   parser.parse(text).iterate({
     enter(node) {
       if (node.name !== "Pair") return;
@@ -83,7 +102,8 @@ export function importRefs(text: string): ImportRef[] {
       for (let v = key.nextSibling; v; v = v.nextSibling) {
         if (v.name === "FlowSequence" || v.name === "BlockSequence") {
           for (const item of v.getChildren("Item")) {
-            if (item.firstChild) push(item.firstChild);
+            const ref = item.firstChild && refOf(text, item.firstChild);
+            if (ref) out.push(ref);
           }
         }
       }
@@ -92,16 +112,55 @@ export function importRefs(text: string): ImportRef[] {
   return out;
 }
 
-/** Where `ref`, written in the open file, leads: the file to open, or why
- * there is none. */
+/** The other entries of the list `pos` is in, as written. */
+export function listSiblings(text: string, pos: number): string[] {
+  for (
+    let n: ReturnType<ReturnType<typeof parser.parse>["resolveInner"]> | null =
+      parser.parse(text).resolveInner(pos, -1);
+    n;
+    n = n.parent
+  ) {
+    if (n.name !== "FlowSequence" && n.name !== "BlockSequence") continue;
+    const out: string[] = [];
+    for (const item of n.getChildren("Item")) {
+      const ref = item.firstChild && refOf(text, item.firstChild);
+      if (ref && !(ref.from <= pos && pos <= ref.to)) out.push(ref.ref);
+    }
+    return out;
+  }
+  return [];
+}
+
+/** Where an entry of the open file leads: the file it names, when there is
+ * one, and what the SDK would refuse about the entry, when anything. */
 export function importTarget(
-  ctx: Pick<ImportContext, "file" | "known">,
+  ctx: Pick<ImportContext, "file" | "files">,
   ref: string,
-): { path: string } | { missing: string } {
-  const path = resolveImportPath(ctx.file, ref);
-  if (path === null) return { missing: "This path leaves the project" };
-  if (!ctx.known.has(path)) return { missing: `No file at ${path}` };
-  return { path };
+): { path: string | null; problem: string | null } {
+  const { path: written, name } = splitImportRef(ref);
+  const path = resolveImportPath(ctx.file, written);
+  if (path === null) {
+    return { path: null, problem: "This path leaves the project" };
+  }
+  const facts = ctx.files.get(path);
+  if (!facts) return { path: null, problem: `No file at ${path}` };
+  if (path === ENTRY_FILE) {
+    return { path, problem: "The entry file can't be imported" };
+  }
+  if (!facts.leaf) {
+    return {
+      path,
+      problem: `${path} declares agents:, and only leaf files can be imported`,
+    };
+  }
+  if (
+    name !== null &&
+    facts.exports !== null &&
+    !facts.exports.includes(name)
+  ) {
+    return { path, problem: `${path} has no export named ${name}` };
+  }
+  return { path, problem: null };
 }
 
 function decorate(state: EditorState, refs: ImportRef[]): DecorationSet {
@@ -109,18 +168,14 @@ function decorate(state: EditorState, refs: ImportRef[]): DecorationSet {
   if (!ctx) return Decoration.none;
   return Decoration.set(
     refs.map(({ from, to, ref }) => {
-      const target = importTarget(ctx, ref);
-      return "path" in target
-        ? Decoration.mark({
-            class: "cm-import-link",
-            attributes: {
-              title: `${MOD_KEY_LABEL}click to open ${target.path}`,
-            },
-          }).range(from, to)
-        : Decoration.mark({
-            class: "cm-import-missing",
-            attributes: { title: target.missing },
-          }).range(from, to);
+      const { path, problem } = importTarget(ctx, ref);
+      const open = path ? `${MOD_KEY_LABEL}click to open ${path}` : null;
+      return Decoration.mark({
+        class: problem ? "cm-import-missing" : "cm-import-link",
+        attributes: {
+          title: [problem, open].filter(Boolean).join(" · "),
+        },
+      }).range(from, to);
     }),
   );
 }
@@ -152,23 +207,27 @@ const plugin = ViewPlugin.fromClass(
         if (!ctx || pos === null) return false;
         const hit = this.refs.find((r) => r.from <= pos && pos <= r.to);
         if (!hit) return false;
-        const target = importTarget(ctx, hit.ref);
-        if (!("path" in target)) return false;
+        // A file opens even when the entry is wrong: it is where to look.
+        const { path } = importTarget(ctx, hit.ref);
+        if (!path) return false;
         e.preventDefault();
-        ctx.open(target.path);
+        ctx.open(path);
         return true;
       },
     },
   },
 );
-const PATH_CHARS = String.raw`[\w./-]*`;
+
+const ENTRY_CHARS = String.raw`[\w./#-]*`;
 const FLOW_ITEM = new RegExp(
-  String.raw`\bimport\s*:\s*\[(?:[^\]]*,)?\s*["']?(` + PATH_CHARS + ")$",
+  String.raw`\bimport\s*:\s*\[(?:[^\]]*,)?\s*["']?(` + ENTRY_CHARS + ")$",
 );
-const BLOCK_ITEM = new RegExp(String.raw`^(\s*)-\s+["']?(` + PATH_CHARS + ")$");
+const BLOCK_ITEM = new RegExp(
+  String.raw`^(\s*)-\s+["']?(` + ENTRY_CHARS + ")$",
+);
 const IMPORT_KEY = /^\s*import\s*:\s*(#.*)?$/;
 
-/** Where the path being typed at `pos` starts, when `pos` is in an item of
+/** Where the entry being typed at `pos` starts, when `pos` is in an item of
  * an `import:` list: after `import: [` or a comma in a flow list, or after
  * the dash of a block item under `import:`. Null anywhere else. */
 export function importItemAt(
@@ -195,23 +254,127 @@ export function importItemAt(
   return null;
 }
 
-/** The project's files, offered while typing in an `import:` list, each
- * written relative to the open file. */
+/** Whether the open file may import `path` whole: the SDK refuses the open
+ * file itself (a cycle), the entry file, and a file declaring `agents:`. */
+function importable(ctx: ImportContext, path: string): boolean {
+  return (
+    path !== ctx.file &&
+    path !== ENTRY_FILE &&
+    (ctx.files.get(path)?.leaf ?? false)
+  );
+}
+
+/** Picking a folder writes it and opens its level at once. */
+function applyFolder(
+  view: EditorView,
+  completion: Completion,
+  from: number,
+  to: number,
+) {
+  view.dispatch({
+    changes: { from, to, insert: completion.label },
+    selection: { anchor: from + completion.label.length },
+  });
+  startCompletion(view);
+}
+
+/** The level of the tree under `dir` written as `written` (the entry typed
+ * so far, up to its last `/`): its folders holding something importable,
+ * `../` when there is a level above, and the importable files not already
+ * in the list. */
+function levelOptions(
+  ctx: ImportContext,
+  dir: string,
+  written: string,
+  taken: ReadonlySet<string>,
+): Completion[] {
+  const prefix = dir ? `${dir}/` : "";
+  const folders = new Set<string>();
+  const files: Completion[] = [];
+  for (const path of [...ctx.files.keys()].sort()) {
+    if (!path.startsWith(prefix) || !importable(ctx, path)) continue;
+    const rest = path.slice(prefix.length);
+    const slash = rest.indexOf("/");
+    if (slash >= 0) {
+      folders.add(rest.slice(0, slash));
+    } else if (!taken.has(path)) {
+      const exports = ctx.files.get(path)?.exports ?? [];
+      files.push({
+        label: written + rest,
+        type: "file",
+        detail: exports.length ? `#${exports.join(" #")}` : undefined,
+      });
+    }
+  }
+  // `../` only while climbing (nothing written yet, or more `../`): after a
+  // folder it would only walk back out of it.
+  const up =
+    /^(\.\.\/)*$/.test(written) &&
+    resolveImportPath(ctx.file, `${written}../_`) !== null
+      ? [{ label: `${written}../`, type: "folder", apply: applyFolder }]
+      : [];
+  return [
+    ...up,
+    ...[...folders].map((f) => ({
+      label: `${written}${f}/`,
+      type: "folder",
+      apply: applyFolder,
+    })),
+    ...files,
+  ];
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Completions while typing an entry of an `import:` list: one level of the
+ * tree at a time, written relative to the open file, or after `#`, the
+ * exports of the file before it. */
 export function importCompletions(
   cc: CompletionContext,
 ): CompletionResult | null {
   const ctx = cc.state.field(importContext, false);
   if (!ctx) return null;
-  const item = importItemAt(cc.state.doc.toString(), cc.pos);
+  const text = cc.state.doc.toString();
+  const item = importItemAt(text, cc.pos);
   if (!item) return null;
-  const options = [...ctx.known]
-    .filter((name) => name !== ctx.file)
-    .sort()
-    .map((name) => ({
-      label: relativeImportPath(ctx.file, name),
-      type: "file",
-    }));
-  return { from: item.from, options, validFor: /^[\w./-]*$/ };
+  const siblings = listSiblings(text, cc.pos);
+
+  const hash = item.typed.indexOf("#");
+  if (hash >= 0) {
+    const written = item.typed.slice(0, hash);
+    const path = resolveImportPath(ctx.file, written);
+    if (path === null || !importable(ctx, path)) return null;
+    const used = new Set(
+      siblings
+        .map(splitImportRef)
+        .filter((s) => resolveImportPath(ctx.file, s.path) === path)
+        .map((s) => s.name),
+    );
+    const options = (ctx.files.get(path)?.exports ?? [])
+      .filter((name) => !used.has(name))
+      .map((name) => ({ label: name, type: "property" }));
+    return { from: item.from + hash + 1, options, validFor: /^[\w-]*$/ };
+  }
+
+  const written = item.typed.slice(0, item.typed.lastIndexOf("/") + 1);
+  // The folder `written` names: resolve a child of it and keep its parent.
+  const probe = resolveImportPath(ctx.file, `${written}_`);
+  if (probe === null) return null;
+  const dir = probe.split("/").slice(0, -1).join("/");
+  const taken = new Set(
+    siblings
+      .map(splitImportRef)
+      .filter((s) => s.name === null)
+      .map((s) => resolveImportPath(ctx.file, s.path))
+      .filter((p): p is string => p !== null),
+  );
+  return {
+    from: item.from,
+    options: levelOptions(ctx, dir, written, taken),
+    validFor: new RegExp(`^${escapeRegExp(written)}[\\w.-]*$`),
+  };
 }
 
 /** The links and completions; inert until `setImportContext` gives them a
