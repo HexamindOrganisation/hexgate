@@ -114,3 +114,22 @@ export function resolveImportPath(
   }
   return parts.length ? parts.join("/") : null;
 }
+
+/** How `fromFile` names `target` in an `import:` list: the path relative to
+ * its own directory, the inverse of `resolveImportPath`. */
+export function relativeImportPath(fromFile: string, target: string): string {
+  const from = fromFile.split("/").slice(0, -1);
+  const to = target.split("/");
+  let common = 0;
+  while (
+    common < from.length &&
+    common < to.length - 1 &&
+    from[common] === to[common]
+  ) {
+    common++;
+  }
+  return [
+    ...Array<string>(from.length - common).fill(".."),
+    ...to.slice(common),
+  ].join("/");
+}

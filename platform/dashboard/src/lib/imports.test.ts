@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   composeAgentNames,
   referencesImport,
+  relativeImportPath,
   resolveImportPath,
   rewriteImportPath,
 } from "./imports";
@@ -105,5 +106,21 @@ describe("resolveImportPath", () => {
     expect(resolveImportPath("policy.yaml", "/etc/b.yaml")).toBeNull();
     expect(resolveImportPath("policy.yaml", "../b.yaml")).toBeNull();
     expect(resolveImportPath("caps/a.yaml", "../../b.yaml")).toBeNull();
+  });
+});
+
+describe("relativeImportPath", () => {
+  const cases: [string, string, string][] = [
+    ["policy.yaml", "caps/read.yaml", "caps/read.yaml"],
+    ["caps/refund.yaml", "caps/read.yaml", "read.yaml"],
+    ["caps/refund.yaml", "shared/base.yaml", "../shared/base.yaml"],
+    ["caps/deep/a.yaml", "caps/b.yaml", "../b.yaml"],
+    ["caps/a.yaml", "top.yaml", "../top.yaml"],
+  ];
+
+  it.each(cases)("from %s names %s as %s", (from, target, rel) => {
+    expect(relativeImportPath(from, target)).toBe(rel);
+    // What it writes resolves back to the target.
+    expect(resolveImportPath(from, rel)).toBe(target);
   });
 });

@@ -7,15 +7,91 @@ import {
   it,
   vi,
 } from "vitest";
+import { CompletionContext } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
 import {
+  importCompletions,
+  importItemAt,
   importLinks,
   importRefs,
   importTarget,
   setImportContext,
 } from "./importLinks";
+
+/** `text` with `|` marking the cursor: the text, and the cursor's offset. */
+function at(marked: string): [string, number] {
+  return [marked.replace("|", ""), marked.indexOf("|")];
+}
+
+describe("importItemAt", () => {
+  it("finds the path typed in a flow list", () => {
+    expect(importItemAt(...at("import: [|"))).toEqual({ from: 9, typed: "" });
+    expect(importItemAt(...at("import: [a.yaml, ca|"))).toEqual({
+      from: 17,
+      typed: "ca",
+    });
+    expect(importItemAt(...at('  import: ["ca|'))).toEqual({
+      from: 12,
+      typed: "ca",
+    });
+  });
+
+  it("finds the path typed in a block list under import", () => {
+    const [text, pos] = at(
+      "roles:\n  r:\n    import:\n      - a.yaml\n      - ca|",
+    );
+    expect(importItemAt(text, pos)).toEqual({ from: pos - 2, typed: "ca" });
+    expect(importItemAt(...at("import:\n- |"))).toEqual({
+      from: 10,
+      typed: "",
+    });
+  });
+
+  it("stays out of other lists and keys", () => {
+    expect(importItemAt(...at("tools: [ca|"))).toBeNull();
+    expect(importItemAt(...at("roles:\n  - ca|"))).toBeNull();
+    expect(importItemAt(...at("import:\n  deep:\n    - ca|"))).toBeNull();
+    expect(importItemAt(...at("description: ca|"))).toBeNull();
+  });
+});
+
+describe("importCompletions", () => {
+  function complete(marked: string, file: string) {
+    const [doc, pos] = at(marked);
+    const state = EditorState.create({ doc, extensions: importLinks });
+    const ready = state.update({
+      effects: setImportContext.of({
+        file,
+        known: new Set(["policy.yaml", "caps/read.yaml", "caps/refund.yaml"]),
+        open: () => {},
+      }),
+    }).state;
+    return importCompletions(new CompletionContext(ready, pos, false));
+  }
+
+  it("offers the other files, relative to the open file", () => {
+    const result = complete("import: [|", "caps/refund.yaml");
+    expect(result?.options.map((o) => o.label)).toEqual([
+      "read.yaml",
+      "../policy.yaml",
+    ]);
+  });
+
+  it("replaces what is typed so far", () => {
+    const result = complete("import: [ca|", "policy.yaml");
+    expect(result?.from).toBe(9);
+    expect(result?.options.map((o) => o.label)).toEqual([
+      "caps/read.yaml",
+      "caps/refund.yaml",
+    ]);
+  });
+
+  it("offers nothing outside an import list", () => {
+    expect(complete("tools: [|", "policy.yaml")).toBeNull();
+  });
+});
 
 const ENTRY = `version: 1
 import: [caps/a.yaml, "caps/b.yaml"]

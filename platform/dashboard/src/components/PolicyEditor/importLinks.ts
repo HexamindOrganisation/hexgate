@@ -2,13 +2,19 @@
  * Links on `import:` paths: each path in an `import:` list (flow or block)
  * is underlined, and a Ctrl/⌘ click on it opens the file it names. A path
  * naming no file of the project, or one the SDK would refuse, gets a wavy
- * underline instead, and no link.
+ * amber underline instead, and no link. Typing in an `import:` list offers
+ * the project's files, written relative to the open file.
  *
  * The open file, the project's file names and how to open one arrive
  * through `setImportContext`, like the assistant's lines: the extension
  * itself never changes, so the editor is not reconfigured as files come and
  * go.
  */
+import {
+  autocompletion,
+  type CompletionContext,
+  type CompletionResult,
+} from "@codemirror/autocomplete";
 import { parser } from "@lezer/yaml";
 import { StateEffect, StateField, type EditorState } from "@codemirror/state";
 import {
@@ -19,7 +25,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 
-import { resolveImportPath } from "@/lib/imports";
+import { relativeImportPath, resolveImportPath } from "@/lib/imports";
 import { MOD_KEY_LABEL } from "@/lib/hotkeys";
 
 export interface ImportContext {
@@ -148,10 +154,65 @@ const plugin = ViewPlugin.fromClass(
     },
   },
 );
-/** The links; inert until `setImportContext` gives them a context. */
+const PATH_CHARS = String.raw`[\w./-]*`;
+const FLOW_ITEM = new RegExp(
+  String.raw`\bimport\s*:\s*\[(?:[^\]]*,)?\s*["']?(` + PATH_CHARS + ")$",
+);
+const BLOCK_ITEM = new RegExp(String.raw`^(\s*)-\s+["']?(` + PATH_CHARS + ")$");
+const IMPORT_KEY = /^\s*import\s*:\s*(#.*)?$/;
+
+/** Where the path being typed at `pos` starts, when `pos` is in an item of
+ * an `import:` list: after `import: [` or a comma in a flow list, or after
+ * the dash of a block item under `import:`. Null anywhere else. */
+export function importItemAt(
+  text: string,
+  pos: number,
+): { from: number; typed: string } | null {
+  const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+  const before = text.slice(lineStart, pos);
+  const flow = FLOW_ITEM.exec(before);
+  if (flow) return { from: pos - flow[1].length, typed: flow[1] };
+  const block = BLOCK_ITEM.exec(before);
+  if (!block) return null;
+  // The item's parent is the first line above that is neither blank nor
+  // another item at the same indent; it must be `import:`, no deeper.
+  const indent = block[1].length;
+  for (const line of text.slice(0, lineStart).split("\n").reverse()) {
+    if (line.trim() === "") continue;
+    const lineIndent = line.length - line.trimStart().length;
+    if (lineIndent === indent && line.trimStart().startsWith("-")) continue;
+    return lineIndent <= indent && IMPORT_KEY.test(line)
+      ? { from: pos - block[2].length, typed: block[2] }
+      : null;
+  }
+  return null;
+}
+
+/** The project's files, offered while typing in an `import:` list, each
+ * written relative to the open file. */
+export function importCompletions(
+  cc: CompletionContext,
+): CompletionResult | null {
+  const ctx = cc.state.field(importContext, false);
+  if (!ctx) return null;
+  const item = importItemAt(cc.state.doc.toString(), cc.pos);
+  if (!item) return null;
+  const options = [...ctx.known]
+    .filter((name) => name !== ctx.file)
+    .sort()
+    .map((name) => ({
+      label: relativeImportPath(ctx.file, name),
+      type: "file",
+    }));
+  return { from: item.from, options, validFor: /^[\w./-]*$/ };
+}
+
+/** The links and completions; inert until `setImportContext` gives them a
+ * context. */
 export const importLinks = [
   importContext,
   plugin,
+  autocompletion({ override: [importCompletions] }),
   EditorView.baseTheme({
     ".cm-import-link": {
       textDecoration: "underline dotted",
@@ -159,7 +220,7 @@ export const importLinks = [
     },
     ".cm-import-link:hover": { textDecorationStyle: "solid" },
     ".cm-import-missing": {
-      textDecoration: "underline wavy var(--color-deny)",
+      textDecoration: "underline wavy var(--color-approval)",
       textUnderlineOffset: "3px",
     },
   }),
