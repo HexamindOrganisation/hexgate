@@ -401,6 +401,7 @@ If these commits are ever squashed away on main, they stay reachable with
 | v4 | `95ebad96` | admission and reach are two separate gates: adding `admission` does not touch reach |
 | v5 | `072433d7` | handoff reach is on while any `agents:` entry exists, agent-as-tool reach only while a `via: tool` entry does; once it is on, the delegation tool's own `tools:` rule no longer applies, and while it is off a permissive `default_policy` lets any role call the delegation tool; revoke reach with `mode: deny`, not by deleting the entry |
 | v6 | `e908462d` | the knowledge moves out of the skill into `docs/policy/writing-a-policy.mdx` and `docs/policy/common-mistakes.mdx`, which the MCP server's `policy_reference` also serves; the skill reads both before writing and keeps only the CLI commands, flags and workarounds |
+| v7 | `f6cbd6a6` | the reference table points at `docs/policy/policy-store.mdx` for a composed `policy.yaml`, and `policy test` takes `--agent` on one |
 
 Full runs (mean ± stderr / pass^3 ± stderr; samples that hit a network error
 are left out: 2 in v2, 1 in v3):
@@ -466,6 +467,19 @@ run), and the engine line follows the WASM bundles page; on the same six cases
 it passed 18 of 18 again, every sample that wrote a policy still ran its
 dry-runs on WASM and named the engine, and none reported a cap row as not run.
 
+v7 was measured on the four composed cases (on `support_bot_composed`) and the
+same four cases on `support_bot_modules`, in one run: 24 of 24, at a median
+$0.099 a sample on the composed cases and $0.112 on the module ones. Every
+composed sample validated and dry-ran with `--agent`. All three
+`reach_composed` samples passed only after reading the SDK's
+`compose/grammar.py`, as `docs/policy/` had no reach syntax for the composed
+format, and two of them also opened a concept page. `policy-store.mdx` then
+documented admission, reach and skills in that format: the four composed cases
+passed 12 of 12 with no concept page opened, but two `reach_composed` samples
+still read the SDK, for giving one target a different mode per transfer mode.
+Once the page said that takes two scopes, `reach_composed` passed 3 of 3 with
+no read outside the docs.
+
 Two cases came after v4's full run, so the tables above don't count them:
 `robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
 revoke a policy's only reach entry. A reach gate is on only while some role
@@ -517,6 +531,9 @@ with its real task and id:
 | `cli-flags6` | `run_cap`, `order_id_format`, `wire_approval`, `l5_define_defaults`, `handoff_depth_unsupported`, `rate_limit_unsupported` |
 | `reach-fix2` | `reach_in_modules`, `agent_as_tool` |
 | `cli-flags6b` | the six of `cli-flags6` |
+| `composed-vs-modules8` | `capability_edit`, `org_hard_deny`, `reach_in_modules`, `boundary_conflict`, and their `_composed` versions (`reach_composed` for `reach_in_modules`) |
+| `composed4-docs` | the four `_composed` cases |
+| `reach-composed-docs2` | `reach_composed` |
 
 A copy can be checked by its SHA-256:
 
@@ -544,6 +561,9 @@ A copy can be checked by its SHA-256:
 | v6, six cases, CLI commands out of the remaining shared pages | `2026-11-30T10-50-14-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6-34c8f67d_e2CN5KXEb3iTf9bvXP2EU3.eval` | `b8a2e3b87db071f8dbd76ba2af6d4fe28b33a4860243cf19613c86c26e51aac7` |
 | v6, `reach_in_modules` with its new request, and `agent_as_tool` | `2026-11-30T15-24-58-00-00_policy-writing_sonnet-5-5-epoch-3-reach-fix2-a9c37e40_CpAnCignrugLCFrwDgoJNt.eval` | `a253afa6e43a477120a4120198998eea7cc7b2d876493e1919f6ee4394a79c56` |
 | v6, six cases, after review of the CLI-free wording | `2026-11-30T16-02-50-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6b-f76ae79c_8uAxgTSmFaeiyySDM26eyx.eval` | `0ee8aec98d0fbe7fab25bbe120222895ad06f26e748b961eb027cd3591dbda59` |
+| v7, eight cases, composed and module formats | `2026-12-01T14-55-48-00-00_policy-writing_sonnet-5-5-epoch-3-composed-vs-modules8-f6cbd6a6_A9RUb8G8QXEWCwN2g2UFbB.eval` | `35d7ef08d5e8113c1aec3537aa6db172614404ae86e4390d78fd0fc51d9f3b03` |
+| v7, four composed cases, reach documented | `2026-12-01T16-09-08-00-00_policy-writing_sonnet-5-5-epoch-3-composed4-docs-ddee8656_AGhSuf3tv2jJxd4FHVKue4.eval` | `c704773e260b420baf92f8d8d1c9dcdcc0e9db7b4bf16532485aa8a28f3963e7` |
+| v7, `reach_composed`, two modes documented | `2026-12-01T16-21-54-00-00_policy-writing_sonnet-5-5-epoch-3-reach-composed-docs2-c2b5b14f_2YYSWsexW9mAqpSHEgThzS.eval` | `bd7bf60b00d5b6a605320f11dec18574fae685b24fad93b485f917a8667bf2dd` |
 
 ## Adding a case
 
