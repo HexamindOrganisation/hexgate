@@ -45,6 +45,7 @@ export function EditorPane({
   drafts,
   onPersist,
   assistantChange = null,
+  onOpenFile,
 }: {
   projectId: string;
   /** The open file's full name (its key). */
@@ -60,6 +61,8 @@ export function EditorPane({
   onPersist: (key: string, text: string, dirty: boolean) => void;
   /** The change whose lines to mark, while its bar shows over this file. */
   assistantChange?: string | null;
+  /** Opens a file in a tab: a Ctrl/⌘ click on an `import:` path calls it. */
+  onOpenFile?: (name: string) => void;
 }) {
   const upsert = useUpsertFile(projectId);
   const assistantLines = useChangedLines(projectId, assistantChange, name);
@@ -68,6 +71,12 @@ export function EditorPane({
   const saved = useMemo(
     () => files.find((f) => f.name === name)?.content ?? "",
     [files, name],
+  );
+
+  // Stored files and unsaved new ones: an import may name either.
+  const knownFiles = useMemo(
+    () => [...new Set([...files.map((f) => f.name), ...Object.keys(drafts)])],
+    [files, drafts],
   );
 
   const [draft, setDraft] = useState(() => drafts[name] ?? saved);
@@ -234,6 +243,9 @@ export function EditorPane({
         onChange={handleChange}
         diagnostics={diagnostics}
         assistantLines={assistantLines}
+        importFrom={name}
+        knownFiles={knownFiles}
+        onOpenImport={onOpenFile}
         readOnly={!canManage}
         className="flex-1 overflow-hidden"
       />

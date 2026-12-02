@@ -93,3 +93,24 @@ export function rewriteImportPath(
     (_m, pre: string) => `${pre}${newPath}`,
   );
 }
+
+/** The project path an `import:` entry of `fromFile` names, resolved as the
+ * SDK does (hexgate/security/compose/imports.py): relative to the importing
+ * file's directory, `.` and `..` folded. Null for a path the SDK refuses, an
+ * absolute one or one that climbs above the project root. */
+export function resolveImportPath(
+  fromFile: string,
+  ref: string,
+): string | null {
+  if (ref.startsWith("/")) return null;
+  const parts: string[] = [];
+  for (const part of [...fromFile.split("/").slice(0, -1), ...ref.split("/")]) {
+    if (part === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else if (part !== "." && part !== "") {
+      parts.push(part);
+    }
+  }
+  return parts.length ? parts.join("/") : null;
+}

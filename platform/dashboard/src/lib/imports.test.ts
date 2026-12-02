@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   composeAgentNames,
   referencesImport,
+  resolveImportPath,
   rewriteImportPath,
 } from "./imports";
 
@@ -80,5 +81,29 @@ describe("rewriteImportPath", () => {
 
   it("is a no-op when the path is not present", () => {
     expect(rewriteImportPath(ENTRY, "nope.yaml", "x.yaml")).toBe(ENTRY);
+  });
+});
+
+describe("resolveImportPath", () => {
+  it("resolves from the importing file's directory", () => {
+    expect(resolveImportPath("policy.yaml", "caps/read.yaml")).toBe(
+      "caps/read.yaml",
+    );
+    expect(resolveImportPath("caps/refund.yaml", "read.yaml")).toBe(
+      "caps/read.yaml",
+    );
+  });
+
+  it("folds . and ..", () => {
+    expect(resolveImportPath("caps/a.yaml", "./b.yaml")).toBe("caps/b.yaml");
+    expect(resolveImportPath("caps/a.yaml", "../shared/b.yaml")).toBe(
+      "shared/b.yaml",
+    );
+  });
+
+  it("refuses a path the SDK refuses", () => {
+    expect(resolveImportPath("policy.yaml", "/etc/b.yaml")).toBeNull();
+    expect(resolveImportPath("policy.yaml", "../b.yaml")).toBeNull();
+    expect(resolveImportPath("caps/a.yaml", "../../b.yaml")).toBeNull();
   });
 });

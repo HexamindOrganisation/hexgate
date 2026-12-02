@@ -9,6 +9,7 @@
  *     mapped to CodeMirror Diagnostics in `./diagnostics`, pushed
  *     imperatively via `setDiagnostics` so we control exactly when they
  *     show vs clear (the parent clears them on edit; we follow)
+ *   * `import:` paths as links: Ctrl/⌘ click opens the file (`./importLinks`)
  *
  * Validation stays server-side. CodeMirror's lint extension is only the
  * rendering surface for diagnostics — the source of truth is the
@@ -29,6 +30,7 @@ import {
   setAssistantLines,
 } from "./decorations";
 import { toCodemirrorDiagnostics } from "./diagnostics";
+import { importLinks, setImportContext } from "./importLinks";
 import { codeTheme } from "./theme";
 import { useIsDark } from "@/lib/theme";
 
@@ -47,6 +49,7 @@ const EXTENSIONS = [
   lintGutter(),
   policyModeDecorations,
   assistantLineMarks,
+  importLinks,
 ];
 
 const BASIC_SETUP = {
@@ -75,6 +78,13 @@ export interface PolicyEditorProps {
   /** The 1-based lines the assistant's latest change wrote, ascending,
    * painted green; null or empty paints none. */
   assistantLines?: readonly number[] | null;
+  /** The open file's project path, which its `import:` paths resolve
+   * from. Without it, or without `onOpenImport`, imports are plain text. */
+  importFrom?: string;
+  /** The files an import may open. */
+  knownFiles?: readonly string[];
+  /** Opens the file an `import:` path names (its project path). */
+  onOpenImport?: (path: string) => void;
   readOnly?: boolean;
   className?: string;
 }
@@ -84,6 +94,9 @@ export function PolicyEditor({
   onChange,
   diagnostics,
   assistantLines,
+  importFrom,
+  knownFiles,
+  onOpenImport,
   readOnly = false,
   className,
 }: PolicyEditorProps) {
@@ -111,6 +124,23 @@ export function PolicyEditor({
   useEffect(() => {
     view?.dispatch({ effects: setAssistantLines.of(assistantLines ?? []) });
   }, [view, assistantLines]);
+
+  // Compared as one string: a new array with the same names re-renders the
+  // page often and must not redraw the links each time.
+  const knownKey = (knownFiles ?? []).join("\n");
+  useEffect(() => {
+    view?.dispatch({
+      effects: setImportContext.of(
+        importFrom !== undefined && onOpenImport !== undefined
+          ? {
+              file: importFrom,
+              known: new Set(knownKey ? knownKey.split("\n") : []),
+              open: onOpenImport,
+            }
+          : null,
+      ),
+    });
+  }, [view, importFrom, knownKey, onOpenImport]);
 
   return (
     <CodeMirror

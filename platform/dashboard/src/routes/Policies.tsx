@@ -455,6 +455,7 @@ export function PoliciesPage() {
                         drafts={drafts}
                         onPersist={onPersist}
                         assistantChange={changeShown?.change.change_id ?? null}
+                        onOpenFile={openFile}
                       />
                     )}
                   </div>
