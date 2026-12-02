@@ -11,15 +11,22 @@
  * go.
  */
 import {
+  acceptCompletion,
   autocompletion,
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
 import { parser } from "@lezer/yaml";
-import { StateEffect, StateField, type EditorState } from "@codemirror/state";
+import {
+  Prec,
+  StateEffect,
+  StateField,
+  type EditorState,
+} from "@codemirror/state";
 import {
   Decoration,
   EditorView,
+  keymap,
   ViewPlugin,
   type DecorationSet,
   type ViewUpdate,
@@ -213,6 +220,39 @@ export const importLinks = [
   importContext,
   plugin,
   autocompletion({ override: [importCompletions] }),
+  // Tab takes the highlighted completion while the list is open; with no list
+  // `acceptCompletion` declines and Tab indents as before.
+  Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }])),
+  // The editor's base theme is a dark one, which would paint the list dark on
+  // the light dashboard: draw it from the dashboard's own tokens, which follow
+  // the mode.
+  EditorView.theme({
+    ".cm-tooltip.cm-tooltip-autocomplete": {
+      backgroundColor: "hsl(var(--popover))",
+      color: "hsl(var(--popover-foreground))",
+      border: "1px solid hsl(var(--border))",
+      borderRadius: "8px",
+      boxShadow: "0 8px 24px rgb(0 0 0 / 0.12)",
+      overflow: "hidden",
+    },
+    ".cm-tooltip-autocomplete > ul": {
+      fontFamily: "var(--font-mono)",
+      padding: "4px",
+    },
+    ".cm-tooltip-autocomplete > ul > li": {
+      padding: "3px 8px",
+      borderRadius: "5px",
+    },
+    ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+      backgroundColor: "hsl(var(--accent))",
+      color: "hsl(var(--accent-foreground))",
+    },
+    ".cm-completionMatchedText": {
+      textDecoration: "none",
+      fontWeight: "600",
+      color: "hsl(var(--primary))",
+    },
+  }),
   EditorView.baseTheme({
     ".cm-import-link": {
       textDecoration: "underline dotted",

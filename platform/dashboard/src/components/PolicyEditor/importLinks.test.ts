@@ -7,9 +7,13 @@ import {
   it,
   vi,
 } from "vitest";
-import { CompletionContext } from "@codemirror/autocomplete";
-import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import {
+  CompletionContext,
+  completionStatus,
+  startCompletion,
+} from "@codemirror/autocomplete";
+import { EditorState, type Extension } from "@codemirror/state";
+import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 
 import {
   importCompletions,
@@ -231,5 +235,64 @@ describe("importLinks", () => {
     clickAt(v, ENTRY.indexOf("caps/b.yaml") + 2, { ctrlKey: true });
     clickAt(v, ENTRY.indexOf("description") + 2, { ctrlKey: true });
     expect(open).not.toHaveBeenCalled();
+  });
+
+  describe("Tab", () => {
+    /** An editor holding `doc`, the cursor at its end, its imports known. */
+    function editorAt(doc: string, extra: Extension[] = []) {
+      view = new EditorView({
+        state: EditorState.create({
+          doc,
+          selection: { anchor: doc.length },
+          extensions: [importLinks, ...extra],
+        }),
+        parent: document.body,
+      });
+      view.dispatch({
+        effects: setImportContext.of({
+          file: "policy.yaml",
+          known: new Set(["caps/read.yaml"]),
+          open: () => {},
+        }),
+      });
+      return view;
+    }
+
+    /** Stands in for the page's Tab-to-indent binding, at the default
+     * precedence like @uiw/react-codemirror's. */
+    const indentWithTab = keymap.of([
+      {
+        key: "Tab",
+        run: (v) => {
+          v.dispatch(v.state.replaceSelection("  "));
+          return true;
+        },
+      },
+    ]);
+
+    const tab = (v: EditorView) =>
+      runScopeHandlers(
+        v,
+        new KeyboardEvent("keydown", { key: "Tab" }),
+        "editor",
+      );
+
+    it("takes the completion while the list is open", async () => {
+      // The page's editor also binds Tab to indent; the list must win.
+      const v = editorAt("import: [ca", [indentWithTab]);
+      startCompletion(v);
+      await vi.waitFor(() => expect(completionStatus(v.state)).toBe("active"));
+      // The list ignores keys for its first 75ms (interactionDelay), so a
+      // key pressed as it opens doesn't take an option nobody has seen.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(tab(v)).toBe(true);
+      expect(v.state.doc.toString()).toBe("import: [caps/read.yaml");
+    });
+
+    it("indents as before with no list open", () => {
+      const v = editorAt("a:\nb", [indentWithTab]);
+      expect(tab(v)).toBe(true);
+      expect(v.state.doc.toString()).toBe("a:\nb  ");
+    });
   });
 });
