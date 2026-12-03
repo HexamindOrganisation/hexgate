@@ -6,12 +6,12 @@
 # bumps.
 
 # The uv binary only, for the image below.
-FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
+FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
 
 # The official Python image, not uv's python image: it is rebuilt with each
 # Debian point release, where uv's lagged and shipped fixable openssl/gnutls
 # CVEs. Same base as platform/api/Dockerfile.
-FROM python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
 
 COPY --from=uv /uv /usr/local/bin/uv
 # uv runs on this interpreter and never downloads its own. pip and setuptools
