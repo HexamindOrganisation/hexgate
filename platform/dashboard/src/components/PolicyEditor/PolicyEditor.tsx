@@ -30,6 +30,7 @@ import {
   lintInfoTheme,
   toCodemirrorDiagnostics,
 } from "./diagnostics";
+import { keepCursorInView } from "./keepCursorInView";
 import { codeTheme } from "./theme";
 import { useIsDark } from "@/lib/theme";
 
@@ -54,6 +55,7 @@ const EXTENSIONS = [
   lintGutter(),
   diagnosticCopyTheme,
   lintInfoTheme,
+  keepCursorInView,
   policyModeDecorations,
   assistantLineMarks,
 ];
