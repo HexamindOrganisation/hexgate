@@ -124,6 +124,23 @@ export function messageWithCopy(text: string): HTMLElement {
   return wrap;
 }
 
+/** CodeMirror's info marker in the gutter is a blue square, outlined in this;
+ * its info underline and tooltip border are grey. One level, one colour: the
+ * marker's blue for all three. */
+export const LINT_INFO_COLOR = "#77e";
+
+// The wavy underline CodeMirror draws (its `underline()`), in another colour.
+const infoUnderline = `url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="6" height="3">${encodeURIComponent(
+  `<path d="m0 2.5 l2 -1.5 l1 0 l2 1.5 l1 0" stroke="${LINT_INFO_COLOR}" fill="none" stroke-width=".7"/>`,
+)}</svg>')`;
+
+/** The info underline and tooltip border in the info marker's blue. A
+ * theme, not a base theme, so it wins over the lint package's own. */
+export const lintInfoTheme = EditorView.theme({
+  ".cm-lintRange-info": { backgroundImage: infoUnderline },
+  ".cm-diagnostic-info": { borderLeft: `5px solid ${LINT_INFO_COLOR}` },
+});
+
 /** The copy button's look: quiet until hovered, in the dashboard's tokens. */
 export const diagnosticCopyTheme = EditorView.baseTheme({
   ".cm-diagnosticCopy": {

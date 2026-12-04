@@ -171,8 +171,15 @@ export function EditorPane({
     return out;
   }, [parse.error, saveError, fileLints, draft]);
 
-  const hasError =
-    !parse.ok || !!saveError || fileLints.some((l) => l.severity === "error");
+  // The banner takes the colour of the worst it lists: red for an error
+  // (a parse or save failure counts), amber for a warning, blue when it holds
+  // only info, the blue of CodeMirror's info marker in the gutter.
+  const bannerLevel: "error" | "warning" | "info" =
+    !parse.ok || !!saveError || fileLints.some((l) => l.severity === "error")
+      ? "error"
+      : fileLints.some((l) => l.severity === "warning")
+        ? "warning"
+        : "info";
 
   function handleSave() {
     upsert.mutate(
@@ -249,9 +256,11 @@ export function EditorPane({
         <div
           className={cn(
             "shrink-0 max-h-28 overflow-y-auto scrollbar-thin px-4 py-1.5 text-xs border-t font-mono space-y-0.5",
-            hasError
-              ? "bg-deny/5 border-deny/30 text-deny"
-              : "bg-approval/5 border-approval/30 text-approval",
+            {
+              error: "bg-deny/5 border-deny/30 text-deny",
+              warning: "bg-approval/5 border-approval/30 text-approval",
+              info: "bg-[#77e]/5 border-[#77e]/30 text-[#77e]",
+            }[bannerLevel],
           )}
         >
           {bannerItems.map((d, i) => (

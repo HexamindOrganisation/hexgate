@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import type { PolicyFileRead } from "@/lib/api";
+import type { PolicyFileRead, PolicyLint } from "@/lib/api";
 import { EditorPane } from "./EditorPane";
 import { renderWithProviders } from "@/test/render";
 
@@ -88,5 +88,50 @@ describe("EditorPane", () => {
     await waitFor(() =>
       expect(screen.getByText(/would break resolution/)).toBeInTheDocument(),
     );
+  });
+});
+
+describe("EditorPane's diagnostics bar", () => {
+  const lint = (severity: PolicyLint["severity"], message: string) =>
+    ({
+      code: "unknown-tool",
+      severity,
+      message,
+      source: "policy.yaml",
+      tier: null,
+      tool: null,
+      role: null,
+    }) as PolicyLint;
+
+  function barFor(lints: PolicyLint[]) {
+    renderWithProviders(
+      <EditorPane
+        projectId="p1"
+        name="policy.yaml"
+        files={FILES}
+        lints={lints}
+        canManage
+        onDraftChange={noop}
+        drafts={{}}
+        onPersist={noop}
+      />,
+    );
+    return screen.getByText(lints[0].message).closest("div.border-t")!;
+  }
+
+  it("takes the colour of the worst it lists", () => {
+    expect(
+      barFor([lint("info", "i1"), lint("error", "e1")]).className,
+    ).toContain("text-deny");
+  });
+
+  it("is amber with a warning and no error", () => {
+    expect(
+      barFor([lint("info", "i2"), lint("warning", "w2")]).className,
+    ).toContain("text-approval");
+  });
+
+  it("is the info marker's blue with only info", () => {
+    expect(barFor([lint("info", "i3")]).className).toContain("text-[#77e]");
   });
 });
