@@ -80,4 +80,84 @@ describe("lintToLine", () => {
   it("returns null for a lint with no tool", () => {
     expect(lintToLine(content, { tool: null } as PolicyLint)).toBeNull();
   });
+
+  it("takes the server's line when it gives one", () => {
+    const lint = { tool: "view", line: 1 } as PolicyLint;
+    expect(lintToLine(content, lint)).toBe(1);
+  });
+
+  describe("a lint naming an agent", () => {
+    const entry = [
+      "boundary:", //                                   1
+      "  tools:", //                                    2
+      "    refund_small: {}", //                        3
+      "agents:", //                                     4
+      "  support_bot:", //                              5
+      "    roles:", //                                  6
+      "      tier1:", //                                7
+      "        tools:", //                              8
+      "          refund_small: {}", //                  9
+      "      billing:", //                             10
+      "        import: [caps/refund.yaml#small]", //   11
+      "      flow: { import: [caps/a.yaml] }", //       12
+      "  admin_bot:", //                               13
+      "    tools: { whoami: {} }", //                  14
+    ].join("\n");
+    const lint = (fields: Partial<PolicyLint>) =>
+      ({
+        code: "unknown-tool",
+        tool: null,
+        role: null,
+        ...fields,
+      }) as PolicyLint;
+
+    it("points at the tool in its role, not the first line naming it", () => {
+      expect(
+        lintToLine(
+          entry,
+          lint({ agent: "support_bot", role: "tier1", tool: "refund_small" }),
+        ),
+      ).toBe(9);
+    });
+
+    it("points at the role's import when the tool came through one", () => {
+      expect(
+        lintToLine(
+          entry,
+          lint({ agent: "support_bot", role: "billing", tool: "refund_small" }),
+        ),
+      ).toBe(11);
+      // A one-line role: its key line holds the import.
+      expect(
+        lintToLine(
+          entry,
+          lint({ agent: "support_bot", role: "flow", tool: "x" }),
+        ),
+      ).toBe(12);
+    });
+
+    it("points into the agent's block when the role isn't written", () => {
+      expect(
+        lintToLine(
+          entry,
+          lint({ agent: "admin_bot", role: "default", tool: "x" }),
+        ),
+      ).toBe(13);
+    });
+
+    it("points an unknown agent at its key", () => {
+      expect(
+        lintToLine(
+          entry,
+          lint({ code: "unknown-agent", agent: "admin_bot", role: "r" }),
+        ),
+      ).toBe(13);
+    });
+
+    it("falls back to the tool's first line for an agent with no block", () => {
+      expect(
+        lintToLine(entry, lint({ agent: "ghost_bot", tool: "refund_small" })),
+      ).toBe(3);
+    });
+  });
 });

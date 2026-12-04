@@ -296,6 +296,8 @@ export interface PolicyValidationError {
   tool: string | null;
   line: number | null;
   message: string;
+  /** How bad it is; an error when left out (a parse or validation failure). */
+  severity?: "error" | "warning" | "info";
 }
 
 export interface ValidatePolicyResponse {
@@ -330,6 +332,11 @@ export interface PolicyLint {
   tier: string | null;
   tool: string | null;
   role: string | null;
+  /** The 1-based line the server places it at, when it can. */
+  line?: number | null;
+  /** The named agent it fired in; null for a project-wide lint and the
+   * generic `"*"` view. */
+  agent?: string | null;
 }
 
 /** The effective policy for one role: a tool map plus the catch-all default.

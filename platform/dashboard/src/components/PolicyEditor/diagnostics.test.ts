@@ -20,6 +20,30 @@ describe("toCodemirrorDiagnostics", () => {
     });
   });
 
+  it("keeps a lint's severity, an error by default", () => {
+    const state = stateFor("a: 1\nb: 2");
+    const [warning, error] = toCodemirrorDiagnostics(state, [
+      {
+        line: 1,
+        role: null,
+        tool: null,
+        message: "x",
+        severity: "warning",
+      },
+      { line: 2, role: null, tool: null, message: "y" },
+    ]);
+    expect(warning.severity).toBe("warning");
+    expect(error.severity).toBe("error");
+  });
+
+  it("starts the range at the code, not the indentation", () => {
+    const state = stateFor("tools:\n    refund: {}");
+    const [d] = toCodemirrorDiagnostics(state, [
+      { line: 2, role: null, tool: null, message: "x" },
+    ]);
+    expect(state.sliceDoc(d.from, d.to)).toBe("refund: {}");
+  });
+
   it("prefixes role-scoped errors with the role name", () => {
     const state = stateFor("roles:\n  support: {}\n");
     const [d] = toCodemirrorDiagnostics(state, [

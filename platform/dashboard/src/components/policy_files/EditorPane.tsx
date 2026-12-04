@@ -144,7 +144,13 @@ export function EditorPane({
     for (const l of fileLints) {
       const line = lintToLine(draft, l);
       if (line)
-        out.push({ role: l.role, tool: l.tool, line, message: l.message });
+        out.push({
+          role: l.role,
+          tool: l.tool,
+          line,
+          message: l.message,
+          severity: l.severity,
+        });
     }
     return out;
   }, [parse.error, fileLints, draft]);

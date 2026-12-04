@@ -105,20 +105,104 @@ export function buildFileTree(
   return roots;
 }
 
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+function isContent(line: string): boolean {
+  const t = line.trim();
+  return t !== "" && !t.startsWith("#");
+}
+
+function escapeKey(key: string): string {
+  return key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The row after the block `row` opens: the next content line no deeper. */
+function blockEnd(lines: string[], row: number): number {
+  const indent = indentOf(lines[row]);
+  for (let r = row + 1; r < lines.length; r++) {
+    if (isContent(lines[r]) && indentOf(lines[r]) <= indent) return r;
+  }
+  return lines.length;
+}
+
+/** The row of the block-mapping key at `path` (from the top), or null. */
+function keyRow(lines: string[], path: string[]): number | null {
+  let start = 0;
+  let end = lines.length;
+  let row: number | null = null;
+  for (const key of path) {
+    // The children of a block sit at the indent of its first content line.
+    const first = lines.slice(start, end).findIndex(isContent);
+    if (first < 0) return null;
+    const indent = indentOf(lines[start + first]);
+    const re = new RegExp(`^\\s*${escapeKey(key)}\\s*:(\\s|$)`);
+    row = null;
+    for (let r = start; r < end; r++) {
+      if (indentOf(lines[r]) === indent && re.test(lines[r])) {
+        row = r;
+        break;
+      }
+    }
+    if (row === null) return null;
+    start = row + 1;
+    end = blockEnd(lines, row);
+  }
+  return row;
+}
+
+/** The first row in [start, end) matching `re`, or null. */
+function findRow(
+  lines: string[],
+  start: number,
+  end: number,
+  re: RegExp,
+): number | null {
+  for (let r = start; r < end; r++) if (re.test(lines[r])) return r;
+  return null;
+}
+
 /**
- * 1-based line of a lint within the open file, or null. The loader doesn't
- * track exact positions yet, so anchor a tool-scoped lint to the line where
- * that tool key is declared (a `  <tool>:` entry under `tools:`). Whole-file
- * lints (no tool) stay unanchored and surface in the inspector's list instead.
+ * 1-based line of a lint within the open file, or null. The server's own
+ * line when it gives one; otherwise the lint is placed by what it names:
+ *
+ *   * A lint naming an agent points into that agent's block under the
+ *     top-level `agents:`, and into its role's block under `roles:` when it
+ *     names one: at the tool's key there, else at that block's `import:`
+ *     line (the tool came through an import), else at the block's own key.
+ *     `unknown-agent` is about the agent itself, so it points at its key.
+ *   * Otherwise a tool-scoped lint points at the first line declaring that
+ *     tool (a `  <tool>:` entry under `tools:`).
+ *
+ * Whole-file lints stay unanchored and surface in the banner and the
+ * inspector's list instead.
  */
 export function lintToLine(content: string, lint: PolicyLint): number | null {
-  if (!lint.tool) return null;
+  if (lint.line) return lint.line;
   const lines = content.split("\n");
-  const key = `${lint.tool}:`;
-  for (let i = 0; i < lines.length; i++) {
-    // Tool entries are always nested under `tools:`, so they're indented —
-    // require leading whitespace to avoid matching a same-named top-level key.
-    if (/^\s/.test(lines[i]) && lines[i].trim().startsWith(key)) return i + 1;
+  const toolRe = lint.tool
+    ? new RegExp(`^\\s+${escapeKey(lint.tool)}\\s*:(\\s|$)`)
+    : null;
+
+  const agentRow = lint.agent ? keyRow(lines, ["agents", lint.agent]) : null;
+  if (lint.agent && agentRow !== null) {
+    if (lint.code === "unknown-agent") return agentRow + 1;
+    const roleRow = lint.role
+      ? keyRow(lines, ["agents", lint.agent, "roles", lint.role])
+      : null;
+    const scope = roleRow ?? agentRow;
+    const end = blockEnd(lines, scope);
+    const at =
+      (toolRe && findRow(lines, scope + 1, end, toolRe)) ??
+      findRow(lines, scope + 1, end, /^\s*import\s*:/) ??
+      scope;
+    return at + 1;
   }
-  return null;
+
+  if (!toolRe) return null;
+  // Tool entries are always nested under `tools:`, so they're indented: a
+  // same-named top-level key doesn't count.
+  const row = findRow(lines, 0, lines.length, toolRe);
+  return row === null ? null : row + 1;
 }

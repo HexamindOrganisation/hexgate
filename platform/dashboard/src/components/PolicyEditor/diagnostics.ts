@@ -28,10 +28,14 @@ export function toCodemirrorDiagnostics(
       // longer exists if the user typed since) to the last line.
       const lineNo = Math.min(err.line, total);
       const line = state.doc.line(lineNo);
+      // From the first character, so the underline sits on the code and not
+      // on the indentation before it.
+      const indent = line.text.length - line.text.trimStart().length;
       return {
-        from: line.from,
+        from: Math.min(line.from + indent, line.to),
         to: line.to,
-        severity: "error",
+        // A lint keeps its own severity: a warning reads as one, not red.
+        severity: err.severity ?? "error",
         message: err.role ? `${err.role}: ${err.message}` : err.message,
       } satisfies Diagnostic;
     });
