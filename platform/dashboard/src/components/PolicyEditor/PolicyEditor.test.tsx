@@ -25,6 +25,20 @@ describe("PolicyEditor", () => {
     expect(container.textContent).toContain("roles: {}");
   });
 
+  it("shows diagnostics known from its first render", () => {
+    // Opening the page again: the lints come from the cache, already there
+    // when the editor mounts, before its view exists.
+    const { container } = render(
+      <PolicyEditor
+        value={"a: 1\n"}
+        onChange={() => {}}
+        diagnostics={[{ line: 1, role: null, tool: null, message: "bad" }]}
+      />,
+    );
+    expect(container.querySelector(".cm-lintRange")).not.toBeNull();
+    expect(container.querySelector(".cm-lint-marker")).not.toBeNull();
+  });
+
   it("keeps the diagnostics' underline when the wrapper reconfigures", () => {
     // @uiw/react-codemirror reconfigures the editor whenever a prop such as
     // `onChange` changes identity, which the page's does on every render. A

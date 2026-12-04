@@ -14,11 +14,8 @@
  * rendering surface for diagnostics — the source of truth is the
  * platform's `/policies/validate` endpoint.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import CodeMirror, {
-  type EditorView,
-  type ReactCodeMirrorRef,
-} from "@uiw/react-codemirror";
+import { useEffect, useMemo, useState } from "react";
+import CodeMirror, { type EditorView } from "@uiw/react-codemirror";
 import { yaml } from "@codemirror/lang-yaml";
 import { lintGutter, linter, setDiagnostics } from "@codemirror/lint";
 
@@ -99,34 +96,31 @@ export function PolicyEditor({
   readOnly = false,
   className,
 }: PolicyEditorProps) {
-  const ref = useRef<ReactCodeMirrorRef>(null);
   const dark = useIsDark();
   const theme = useMemo(() => codeTheme(dark), [dark]);
 
+  // The view as state, not through a ref: on mount there is no view yet when
+  // the effects run, so what is known from the first render (the assistant's
+  // lines, lints already cached when the page is opened again) waits for it
+  // instead of being lost.
+  const [view, setView] = useState<EditorView | null>(null);
+
   // Push the latest validation results into the lint state. Empty list
-  // when `diagnostics` is null/empty clears the gutter markers. The view
-  // is created in a child effect that runs before ours (child-before-parent
-  // effect ordering), so `ref.current.view` is populated by this point on
-  // initial mount; the `if (!view) return` is a defensive backstop.
+  // when `diagnostics` is null/empty clears the gutter markers.
   useEffect(() => {
-    const view = ref.current?.view;
     if (!view) return;
     const next = diagnostics
       ? toCodemirrorDiagnostics(view.state, diagnostics)
       : [];
     view.dispatch(setDiagnostics(view.state, next));
-  }, [diagnostics]);
+  }, [view, diagnostics]);
 
-  // The view as state, not through the ref: on mount the ref has no view yet
-  // when the effects run, and lines known from the first render would be lost.
-  const [view, setView] = useState<EditorView | null>(null);
   useEffect(() => {
     view?.dispatch({ effects: setAssistantLines.of(assistantLines ?? []) });
   }, [view, assistantLines]);
 
   return (
     <CodeMirror
-      ref={ref}
       value={value}
       onChange={onChange}
       onCreateEditor={setView}
