@@ -20,7 +20,7 @@ import CodeMirror, {
   type ReactCodeMirrorRef,
 } from "@uiw/react-codemirror";
 import { yaml } from "@codemirror/lang-yaml";
-import { lintGutter, setDiagnostics } from "@codemirror/lint";
+import { lintGutter, linter, setDiagnostics } from "@codemirror/lint";
 
 import type { PolicyValidationError } from "@/lib/api";
 import {
@@ -39,11 +39,17 @@ import { useIsDark } from "@/lib/theme";
 // the parent of <PolicyEditor> re-renders on every keystroke as `value`
 // updates.
 //
-// `setDiagnostics` (used in the effect below) writes into the lint state
-// field that `lintGutter()` installs, so we don't need a `linter()` source
-// callback — the imperative push is the only signal the gutter needs.
+// `setDiagnostics` (used in the effect below) writes into the lint state,
+// which `lintGutter()` does not install: without it in the config,
+// `setDiagnostics` appends it on the fly, and the wrapper's next reconfigure
+// (the parent's `onChange` is a new function on every render) drops it, so
+// the underline vanished a moment after it showed while the gutter dots,
+// which are in the config, stayed. `linter(null)` puts the lint state in the
+// config with no source of its own: the imperative push stays the only
+// signal.
 const EXTENSIONS = [
   yaml(),
+  linter(null),
   lintGutter(),
   policyModeDecorations,
   assistantLineMarks,

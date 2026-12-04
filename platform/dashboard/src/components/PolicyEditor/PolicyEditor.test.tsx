@@ -25,6 +25,35 @@ describe("PolicyEditor", () => {
     expect(container.textContent).toContain("roles: {}");
   });
 
+  it("keeps the diagnostics' underline when the wrapper reconfigures", () => {
+    // @uiw/react-codemirror reconfigures the editor whenever a prop such as
+    // `onChange` changes identity, which the page's does on every render. A
+    // lint state added on the fly by `setDiagnostics` was dropped by that,
+    // so the underline vanished a moment after it showed.
+    const diagnostics = [{ line: 1, role: null, tool: null, message: "bad" }];
+    // Mounted first, the lints arriving after, as from the server.
+    const { container, rerender } = render(
+      <PolicyEditor value={"a: 1\n"} onChange={() => {}} />,
+    );
+    rerender(
+      <PolicyEditor
+        value={"a: 1\n"}
+        onChange={() => {}}
+        diagnostics={diagnostics}
+      />,
+    );
+    expect(container.querySelector(".cm-lintRange")).not.toBeNull();
+    // The page renders again: a new `onChange`, the same lints.
+    rerender(
+      <PolicyEditor
+        value={"a: 1\n"}
+        onChange={() => {}}
+        diagnostics={diagnostics}
+      />,
+    );
+    expect(container.querySelector(".cm-lintRange")).not.toBeNull();
+  });
+
   it("renders the lint gutter so diagnostics have somewhere to anchor", () => {
     const { container } = render(
       <PolicyEditor
