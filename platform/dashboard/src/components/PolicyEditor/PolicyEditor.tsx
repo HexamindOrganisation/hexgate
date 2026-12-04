@@ -28,7 +28,7 @@ import {
   policyModeDecorations,
   setAssistantLines,
 } from "./decorations";
-import { toCodemirrorDiagnostics } from "./diagnostics";
+import { diagnosticCopyTheme, toCodemirrorDiagnostics } from "./diagnostics";
 import { codeTheme } from "./theme";
 import { useIsDark } from "@/lib/theme";
 
@@ -51,6 +51,7 @@ const EXTENSIONS = [
   yaml(),
   linter(null),
   lintGutter(),
+  diagnosticCopyTheme,
   policyModeDecorations,
   assistantLineMarks,
 ];
