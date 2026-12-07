@@ -24,7 +24,6 @@ import {
   importRefs,
   importTarget,
   listAt,
-  listSiblings,
   setImportContext,
 } from "./importLinks";
 
@@ -158,20 +157,25 @@ agents:
   });
 });
 
-describe("listSiblings", () => {
+describe("listAt", () => {
+  const siblings = (marked: string) => listAt(...at(marked)).siblings;
+
   it("lists the other entries of the list the cursor is in", () => {
-    const [text, pos] = at("import: [a.yaml, b.yaml, |]\nother: [c.yaml]");
-    expect(listSiblings(text, pos)).toEqual(["a.yaml", "b.yaml"]);
+    expect(siblings("import: [a.yaml, b.yaml, |]\nother: [c.yaml]")).toEqual([
+      "a.yaml",
+      "b.yaml",
+    ]);
   });
 
   it("leaves out the entry being typed", () => {
-    const [text, pos] = at("import:\n  - a.yaml\n  - b.ya|");
-    expect(listSiblings(text, pos)).toEqual(["a.yaml"]);
+    expect(siblings("import:\n  - a.yaml\n  - b.ya|")).toEqual(["a.yaml"]);
   });
 
   it("finds none outside a list", () => {
-    expect(listSiblings(...at("version: 1|\n"))).toEqual([]);
-    expect(listAt(...at("version: 1|\n")).scope).toBeNull();
+    expect(listAt(...at("version: 1|\n"))).toEqual({
+      siblings: [],
+      scope: null,
+    });
   });
 
   it("finds the siblings of a list that is the document itself", () => {

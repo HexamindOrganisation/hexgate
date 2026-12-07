@@ -204,11 +204,6 @@ export function listAt(
   return { siblings: [], scope: null };
 }
 
-/** The other entries of the list `pos` is in, as written. */
-export function listSiblings(text: string, pos: number): string[] {
-  return listAt(text, pos).siblings;
-}
-
 type FilesContext = Pick<ImportContext, "file" | "files">;
 
 /** Whether importing `path` (`name` its export, or null for the whole file)
