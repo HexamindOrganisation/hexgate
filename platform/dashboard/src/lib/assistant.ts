@@ -514,6 +514,30 @@ export function lastChangeTo(
   return null;
 }
 
+/** The change whose bar shows over the open file, with the bar's key
+ * ("change_id:file"); null when none shows. A bar shows while the stored text
+ * is still the change's (its hash), the buffer has no unsaved edits, and the
+ * user has not closed it. */
+export function shownChange({
+  last,
+  file,
+  storedHash,
+  dirty,
+  closed,
+}: {
+  last: { change: AssistantChange; afterHash: string } | null;
+  file: string;
+  /** The open file's stored `text_hash`; undefined while it is unsaved. */
+  storedHash: string | undefined;
+  dirty: boolean;
+  /** The bars the user closed, as "change_id:file". */
+  closed: ReadonlySet<string>;
+}): { change: AssistantChange; key: string } | null {
+  if (!last || dirty || storedHash !== last.afterHash) return null;
+  const key = `${last.change.change_id}:${file}`;
+  return closed.has(key) ? null : { change: last.change, key };
+}
+
 /** The changes the chat has saved on `projectId`, oldest first. None while
  * the store holds no chat, or another project's. Compared item by item, so a
  * streamed token does not re-render the caller. */

@@ -11,6 +11,7 @@ import {
   errorMessage,
   lastChangeTo,
   resetAssistant,
+  shownChange,
   SseParser,
   useAssistant,
   useAssistantChanges,
@@ -552,6 +553,47 @@ describe("changesOf and lastChangeTo", () => {
       afterHash: "h2",
     });
     expect(lastChangeTo(changes, "c.yaml")).toBeNull();
+  });
+});
+
+describe("shownChange", () => {
+  const last = { change: change("chg_1", [["a.yaml", "h1"]]), afterHash: "h1" };
+  const shown = {
+    last,
+    file: "a.yaml",
+    storedHash: "h1",
+    dirty: false,
+    closed: new Set<string>(),
+  };
+
+  it("shows the change while the file still holds its text", () => {
+    expect(shownChange(shown)).toEqual({
+      change: last.change,
+      key: "chg_1:a.yaml",
+    });
+  });
+
+  it("shows nothing when no change wrote the file", () => {
+    expect(shownChange({ ...shown, last: null })).toBeNull();
+  });
+
+  it("shows nothing over unsaved edits", () => {
+    expect(shownChange({ ...shown, dirty: true })).toBeNull();
+  });
+
+  it("shows nothing once the file was saved again since", () => {
+    expect(shownChange({ ...shown, storedHash: "h2" })).toBeNull();
+    expect(shownChange({ ...shown, storedHash: undefined })).toBeNull();
+  });
+
+  it("shows nothing once the user closed it", () => {
+    expect(
+      shownChange({ ...shown, closed: new Set(["chg_1:a.yaml"]) }),
+    ).toBeNull();
+    // Another file's closed bar is not this one.
+    expect(
+      shownChange({ ...shown, closed: new Set(["chg_1:b.yaml"]) }),
+    ).not.toBeNull();
   });
 });
 
