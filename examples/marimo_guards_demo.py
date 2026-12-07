@@ -42,7 +42,7 @@ def _(mo):
                     │
           3. run the tool
                     │
-          4. after-guards    look at the result; refuse to pass it back
+          4. after-guards    look at the result; tweak it, or refuse to pass it back
         ```
 
         This notebook: **write a guard**, use the **official secret plugins**, then
