@@ -27,6 +27,7 @@ import { composeAgentNames, referencesImport } from "@/lib/imports";
 import { baseName, ENTRY_FILE, isModular } from "@/lib/file_tree";
 import { useFocusShortcuts } from "@/lib/focus_mode";
 import { cn } from "@/lib/utils";
+import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { NoProjectEmptyState } from "@/components/NoProjectEmptyState";
 import { DocsLink } from "@/components/DocsLink";
 import { DOC_PATHS } from "@/lib/docs";
@@ -341,7 +342,7 @@ export function PoliciesPage() {
     // Recessed page ground with a floating, softly-rounded editor card. Panes
     // are separated by background shade, not hard border lines (the VSCode
     // "shades, not rules" feel).
-    <div className="-mx-8 -my-6 h-screen overflow-hidden bg-muted/20 p-3">
+    <div className={cn(FULL_BLEED_PAGE, "overflow-hidden bg-muted/20 p-3")}>
       <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm">
         {/* Classic projects need the CTA up top; compose-active ones get a
             quiet status strip at the bottom instead (see below). */}
