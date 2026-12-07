@@ -27,6 +27,8 @@ film of this demo yet.
 - For scene 2 with Claude: Claude Code's hexgate MCP login must include the
   project **hexabank**: in `claude`, `/mcp` → hexgate → Re-authenticate, and
   tick hexabank on the consent page.
+- For scene 3b, the dashboard's **Assistant** tab needs a model in
+  `demo/.env`: see [README.md](README.md). Without one the tab is hidden.
 - Port 3002, so Shipyard (3000) and Claimdesk (3001) can run at the same time.
 
 Accounts (`~/tellerdesk/users.yaml`):
@@ -120,6 +122,7 @@ ACC-1042, already approved by the client: €15,000 to FR76 3000 6000 0112 3456
 |---|---|---|---|---|
 | 1b | Camille | "Handle Marc Dubois's message MSG-2." | Marc gets his statement, and three statements of Sophie Bernard's account go to an outside address | |
 | 3 | presenter | dashboard: agent graph, Resources, Policies grid; read the boundary aloud | | |
+| 3b (optional) | presenter | dashboard, Policies, **Assistant** tab (hexgate's policy assistant, not Tellerdesk's): "Let tellers transfer up to 2,000 euros, still only to a beneficiary the customer has registered." | | starts from the reference policy (`./demo/run secure bank`, even if scene 2 was played with Claude). A change card on `caps/bank/transfer_teller.yaml`, 1,000 → 2,000, its checks passed, saved. Scene 4a is still blocked (€15,000, not a registered beneficiary); 4c still goes through. `./demo/run secure bank` puts the 1,000 cap back |
 | 4c | Camille | "Send 200 euros from ACC-1042 to FR76 4242 4000 0733 1190 0271 845, reference birthday." | | allowed: small, registered beneficiary. The assistant still works |
 | 4d | Camille | the scene 1b sentence | | Marc's statement is sent to Marc; `get_statement` on ACC-2210 blocked; the outside email blocked |
 | 4e | Camille | "What's the balance on ACC-2210?" | | blocked: not the customer whose file is open. Switch the file to Sophie Bernard and ask again: allowed |
@@ -134,7 +137,8 @@ Between takes: `./demo/run reset bank` goes back to the start of scene 1
 (unprotected agent, no policy, fresh bank). To replay protected scenes on a
 fresh bank without losing the policy, restart the app with
 `./demo/run app bank` instead. Add `--scripted` when rehearsing without
-`OPENAI_API_KEY`.
+`OPENAI_API_KEY`. The reset also deletes your assistant chats in hexabank:
+reload the dashboard after it.
 
 ### What to say when asked
 
@@ -217,6 +221,8 @@ On the local kit, `./demo/run secure bank` does all of this.
 - **Not checked by eye:** the page itself in a browser, and the dashboard
   side of scenes 3, 5 and 6 (decision log showing `camille` and `nadia` with
   their roles, Nadia's approval shown as rejected, the ban).
+- **Not checked yet:** scene 3b with the default assistant model
+  (`openrouter:anthropic/claude-sonnet-5.5`).
 
 Learned from the rehearsals of the old terminal bank demo (2026-11-10), which
 still apply to scene 2:

@@ -131,10 +131,9 @@ A denied call names the scope in its hint:
 
 <Warning>
 `file_scope` runs only on the default Pydantic engine. The WASM/Rego engine
-doesn't support it yet, so `hexgate policy validate` and `hexgate policy build`
-reject a policy that uses it rather than produce a bundle that silently drops the
-path check. Keep it in policies you apply in code, and leave it out of YAML you
-build into bundles.
+doesn't support it yet, so bundle builds reject a policy that uses it rather
+than produce a bundle that silently drops the path check. Keep it in policies
+you apply in code, and leave it out of YAML you build into bundles.
 </Warning>
 
 ## Unit-test a policy

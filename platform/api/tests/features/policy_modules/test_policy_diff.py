@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from hexgate_api.features.policy_modules.diff import _resolve, diff_files
-from tests.features.policy_modules.test_policy_modules import _project, _put_file
+from hexgate_api.features.policy_modules.diff import _resolve, diff_files, diff_project
+from hexgate_api.schemas import PolicyFileDraft
+from tests.features.policy_modules.test_policy_modules import (
+    _fresh_project_with_agent,
+    _project,
+    _put_file,
+)
 
 # Two agents share the entry's top-level boundary and one imported grants file.
 _SHARED = {
@@ -240,10 +245,12 @@ def test_api_diff_policy_happy_path(client) -> None:
 @pytest.mark.parametrize(
     ("body", "detail"),
     [
-        # No saved policy.yaml: nothing to compare, even with a first one drafted.
+        # Neither saved nor drafted: the drafts would apply to nothing.
         (
-            {"drafts": [{"name": "policy.yaml", "content": "tools: {}\n"}]},
-            "nothing to diff",
+            {"drafts": [{"name": "grants.yaml", "content": "tools: {}\n"}]},
+            "include one. A first 'policy.yaml' replaces what every agent "
+            "enforces today (each agent's own policy, or the module store and "
+            "role bindings)",
         ),
         ({"drafts": []}, "at least 1 item"),
         (
@@ -257,6 +264,42 @@ def test_when_body_cannot_be_diffed_then_422(client, body, detail) -> None:
     r = client.post(f"/v1/projects/{pid}/policy/diff", json=body)
     assert r.status_code == 422
     assert detail in str(r.json()["detail"])
+
+
+_FIRST = {"policy.yaml": _SHARED["policy.yaml"], "grants.yaml": _SHARED["grants.yaml"]}
+_NOTHING_LISTED = {
+    "changes": [],
+    "agent_changes": [],
+    "gate_changes": [],
+    "agents_affected": [],
+    "composes": {"before": None, "after": True},
+}
+
+
+def test_when_no_policy_yaml_is_stored_then_a_first_one_lists_nothing(client) -> None:
+    """It replaces each agent's own policy, which no file describes."""
+    pid = _project(client)
+    drafts = [{"name": n, "content": c} for n, c in _FIRST.items()]
+
+    r = client.post(f"/v1/projects/{pid}/policy/diff", json={"drafts": drafts})
+
+    assert r.status_code == 200, r.text
+    assert r.json() == _NOTHING_LISTED
+    assert client.get(f"/v1/projects/{pid}/policy-files").json() == []
+
+
+async def test_when_a_classic_project_has_an_agent_then_a_first_policy_yaml_lists_nothing(
+    session_factory,
+) -> None:
+    async with session_factory() as session:
+        project, _ = await _fresh_project_with_agent(
+            session, policy_yaml="version: 1\ntools: { refund: { mode: allow } }\n"
+        )
+        drafts = [PolicyFileDraft(name=n, content=c) for n, c in _FIRST.items()]
+
+        out = await diff_project(session, project.id, drafts)
+
+    assert out == _NOTHING_LISTED
 
 
 _ROLES = "tools: {{ a: {{ mode: allow }} }}\nagents:\n  bot:\n    roles:\n{roles}"

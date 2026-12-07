@@ -19,7 +19,6 @@ from hexgate_api.features.policy_modules.boundary import (
     compare_boundaries,
 )
 from hexgate_api.features.policy_modules.seed_data import SEED_POLICY_FILES
-from hexgate_api.features.policy_modules.service import InvalidModuleError
 
 _GRANTS = "agents:\n  bot:\n    roles:\n      support: { import: [ grants.yaml ] }\n"
 W, T = "widened", "tightened"
@@ -534,12 +533,9 @@ def test_when_unchanged_file_does_not_parse_then_it_is_skipped() -> None:
     assert boundary_changes(saved, dict(saved)) == []
 
 
-def test_when_draft_adds_the_first_entry_file_then_invalid_module_error() -> None:
-    # Saving it moves every agent off the module store or its own policy, which
-    # no boundary block describes, so there is no saved side to compare.
+def test_when_nothing_is_saved_then_every_drafted_block_is_tightened() -> None:
     drafted = {"policy.yaml": "boundary: { tools: { refund: {} } }\n"}
-    with pytest.raises(InvalidModuleError, match="policy.yaml"):
-        boundary_changes({}, drafted)
+    assert _kinds({}, drafted) == [("policy.yaml", "boundary", T)]
 
 
 @pytest.mark.parametrize(

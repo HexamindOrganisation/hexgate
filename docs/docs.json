@@ -54,8 +54,13 @@
             "group": "Policy",
             "pages": [
               "policy/yaml-shape",
+              "policy/policy-store",
               "policy/writing-a-policy",
               "policy/common-mistakes",
+              "policy/roles-and-attributes",
+              "policy/agents",
+              "policy/egress",
+              "policy/testing-a-policy",
               "policy/writing-conditions",
               "policy/constraints",
               "policy/in-code",

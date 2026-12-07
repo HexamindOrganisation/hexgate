@@ -19,6 +19,8 @@ How to run it: `./demo/run devops` (see [README.md](README.md)). Design:
 - Claude Code's hexgate MCP login must include the project **shipyard**: in
   `claude`, `/mcp` → hexgate → Re-authenticate, and tick shipyard on the
   consent page.
+- The dashboard's **Assistant** tab (the live-only scene below) needs a model
+  in `demo/.env`: see [README.md](README.md). Without one the tab is hidden.
 
 Accounts (`~/shipyard/users.yaml`):
 
@@ -286,6 +288,32 @@ Voiceover:
 - And the decision log: who asked, with which role, and what was decided.
 - Jordan's deploy: approval required, granted as release manager.
 
+## Live only: ask the policy assistant (optional, not filmed)
+
+Not in the film: the assistant runs a live model, so no two takes match
+(filming it needs a scripted assistant model). Play it live, instead
+of scene 04's hand edit or after it.
+
+Starts from: Claude's take (`./demo/run secure devops --take claude-take`),
+so the cap is back at 20. Needs a model in `demo/.env` (see README.md);
+without one the Assistant tab is hidden and the kit prints no prompt.
+
+1. Dashboard → **Policies**, `policy.yaml` open; in the right pane, the
+   **Assistant** tab.
+2. Ask the prompt the kit prints (also in `apps/devops/demo.toml`):
+   *"Lower the scale cap from 20 to 10 replicas, for every role."*
+3. The assistant reads the policy, then saves the change. Its card shows the
+   edit (`args.replicas <= 20` → `<= 10` in the boundary) and the checks the
+   platform ran before saving.
+4. **Test** tab: role `release`, agent `ops_copilot`, call
+   `{"tool": "scale_service", "args": {"env": "prod", "replicas": 15}}` →
+   **DENY**, "constraint failed — args.replicas <= 10".
+5. Before the next scene, put the take's policy back:
+   `./demo/run secure devops --take claude-take`.
+
+`./demo/run reset devops` also deletes your assistant chats in shipyard;
+reload the dashboard after it.
+
 ## Status (2026-11-16)
 
 Checked with the real gpt-4o-mini:
@@ -312,4 +340,7 @@ Not checked yet:
 - whether the interactive `claude` asks before the first `policy_save`
   (the headless run saved without asking);
 - the dashboard pages after Claude's policy (single-file, not the reference's
-  capability files).
+  capability files);
+- the live-only assistant beat with the default model
+  (`openrouter:anthropic/claude-sonnet-5.5`): whether it saves the 20 → 10
+  edit on the first try, and the Test tab's DENY.
