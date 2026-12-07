@@ -46,8 +46,10 @@ export function AssistantPane({
   // Where the user left the transcript: hiding it (display: none) resets
   // its scroll position, so it is put back when the tab shows again.
   const scrollTopRef = useRef(0);
-  // The distance to the bottom at the last scroll: a scroll down shrinks it,
-  // scroll anchoring leaves it as it was.
+  // The distance to the bottom a scroll down is measured from: where the user
+  // last moved up, or more if content landed below since. Kept across a scroll
+  // down, so steps of a pixel or two add up; scroll anchoring leaves the gap
+  // as it was.
   const gapRef = useRef(0);
 
   // Follow the answer as it streams, unless the user has scrolled up to read;
@@ -96,7 +98,8 @@ export function AssistantPane({
           const last = { top: scrollTopRef.current, gap: gapRef.current };
           atBottomRef.current = follows(atBottomRef.current, last, now);
           scrollTopRef.current = now.top;
-          gapRef.current = now.gap;
+          gapRef.current =
+            now.top < last.top ? now.gap : Math.max(last.gap, now.gap);
         }}
         className="flex-1 overflow-y-auto scrollbar-thin px-3 py-3"
       >
@@ -159,7 +162,8 @@ interface ScrollPos {
  *   nears the view) cannot pull them back down;
  * - being at the bottom follows, also when the browser clamps the view
  *   there after content below shrinks;
- * - moving down follows within FOLLOW_PX of the bottom.
+ * - moving down, by more than BOTTOM_PX since `last.gap` (the gap the scroll
+ *   down started from), follows within FOLLOW_PX of the bottom.
  * Anything else changes nothing: content growing below before the follow's
  * own scroll event arrives (scrollTop unchanged), and the browser's scroll
  * anchoring when content above grows (scrollTop and the height move

@@ -338,6 +338,38 @@ describe("AssistantPane", () => {
       expect(transcript.scrollTop).toBe(500);
     });
 
+    it("then a user who scrolls down a pixel at a time is followed again within the zone", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 500);
+      // A slow scrollbar drag: 1 px per event, down to 110 px from the bottom.
+      for (let top = 501; top <= 790; top++) scrollTo(transcript, top);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(1400);
+    });
+
+    it("then scroll anchoring after a scroll down and back up does not follow again", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 500);
+      scrollTo(transcript, 850);
+      scrollTo(transcript, 820);
+      // Content above grows by 40 px; the browser moves the view with it.
+      grow(1040, false);
+      scrollTo(transcript, 860);
+      grow(1050);
+      expect(transcript.scrollTop).toBe(860);
+    });
+
+    it("then a user who scrolls down after content landed below is followed again within the zone", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 800);
+      // 50 px land below, reported with scrollTop unchanged.
+      grow(1050, false);
+      fireEvent.scroll(transcript);
+      for (let top = 801; top <= 850; top++) scrollTo(transcript, top);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(1400);
+    });
+
     it("then a user who scrolls back down near the bottom is followed again", async () => {
       const { transcript, grow } = await atBottomAfterTurn();
       scrollTo(transcript, 500);
