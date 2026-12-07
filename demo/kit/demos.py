@@ -44,6 +44,7 @@ class Demo:
     # prepare/reset register it and save its policy. For a demo that continues
     # another one (guards continues devops, secured).
     start: str = ""
+    home: Path | None = None  # apps/<demo>, where its demo.toml is (src is another demo's with `app`)
 
     @property
     def dir(self) -> Path:
@@ -73,7 +74,7 @@ def all_demos() -> list[Demo]:
         d = tomllib.loads(toml.read_text())
         # `app = "devops"`: this demo runs another demo's app (its folder in apps/).
         src = APPS / d.pop("app") if "app" in d else toml.parent
-        demo = Demo(src=src, prompts=d.pop("prompts", {}), **d)
+        demo = Demo(src=src, home=toml.parent, prompts=d.pop("prompts", {}), **d)
         if demo.start and not demo.workspace:
             raise SystemExit(f"{toml}: `start` needs `workspace` (the take's agent.py is committed there)")
         out.append(demo)
@@ -204,6 +205,12 @@ def sync_workspace(demo: Demo) -> None:
                                                   "node_modules", *([demo.ui] if demo.ui else [])))
     if demo.start:
         shutil.copyfile(REFERENCE / demo.start / "agent.py", d / demo.agent_file)
+    if demo.home != demo.src:
+        # Another demo's app: its CLAUDE.md names that demo's URL, not this one's.
+        owner = next(o for o in all_demos() if o.home == demo.src)
+        notes = d / "CLAUDE.md"
+        if notes.exists():
+            notes.write_text(notes.read_text().replace(owner.app_url, demo.app_url))
     py = d / "pyproject.toml"
     py.write_text(py.read_text().replace('path = "../../.."', f'path = "{REPO}"'))
     (d / ".gitignore").write_text(_GITIGNORE)
@@ -387,6 +394,7 @@ def reset(demo: Demo) -> None:
     if app_post(demo, "/api/admin/reset"):
         ui.ok("app state reset (services, chats)")
     if demo.start:
+        ensure_key(demo, api)  # a folder reset creates has no key in .env yet
         _register_and_put_policy(demo, REFERENCE / demo.start / "policy")
     if not demo.workspace:
         extra = sorted(p.name for p in demo.dir.iterdir()
