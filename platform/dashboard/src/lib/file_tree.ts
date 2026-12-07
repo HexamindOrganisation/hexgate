@@ -184,6 +184,11 @@ export function lintToLine(content: string, lint: PolicyLint): number | null {
   const toolRe = lint.tool
     ? new RegExp(`^\\s+${escapeKey(lint.tool)}\\s*:(\\s|$)`)
     : null;
+  // Inside an agent's or role's block the tool may sit in a one-line map
+  // (`tools: { refund: {} }`) too: a key after `{` or `,` counts there.
+  const toolInBlockRe = lint.tool
+    ? new RegExp(`(^\\s+|[{,]\\s*)${escapeKey(lint.tool)}\\s*:(\\s|$)`)
+    : null;
 
   const agentRow = lint.agent ? keyRow(lines, ["agents", lint.agent]) : null;
   if (lint.agent && agentRow !== null) {
@@ -194,7 +199,7 @@ export function lintToLine(content: string, lint: PolicyLint): number | null {
     const scope = roleRow ?? agentRow;
     const end = blockEnd(lines, scope);
     const at =
-      (toolRe && findRow(lines, scope + 1, end, toolRe)) ??
+      (toolInBlockRe && findRow(lines, scope + 1, end, toolInBlockRe)) ??
       findRow(lines, scope + 1, end, /^\s*import\s*:/) ??
       scope;
     return at + 1;

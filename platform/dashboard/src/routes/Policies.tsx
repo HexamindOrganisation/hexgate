@@ -300,9 +300,7 @@ export function PoliciesPage() {
   const activeDirty = active !== null && dirtyKeys.has(active);
   const lints = useMemo(() => {
     if (activeDirty && !draftParses) return [];
-    return usePreviewData
-      ? (preview.data?.lints ?? [])
-      : (check.data?.lints ?? []);
+    return (usePreviewData ? preview.data : check.data)?.lints ?? [];
   }, [activeDirty, draftParses, usePreviewData, preview.data, check.data]);
   // Only a link error means the policy doesn't compose. Other error-severity
   // findings (a guard typo) still leave a composed policy to inspect and test.

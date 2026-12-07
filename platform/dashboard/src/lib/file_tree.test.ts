@@ -159,5 +159,24 @@ describe("lintToLine", () => {
         lintToLine(entry, lint({ agent: "ghost_bot", tool: "refund_small" })),
       ).toBe(3);
     });
+
+    it("points into the agent's block for a lint naming no role", () => {
+      expect(
+        lintToLine(entry, lint({ agent: "admin_bot", tool: "whoami" })),
+      ).toBe(14);
+    });
+
+    it("finds no agent under an empty agents block", () => {
+      expect(
+        lintToLine(
+          "agents:\n",
+          lint({ code: "unknown-agent", agent: "admin_bot" }),
+        ),
+      ).toBeNull();
+    });
+
+    it("is unanchored when the tool is nowhere", () => {
+      expect(lintToLine(entry, lint({ tool: "nowhere" }))).toBeNull();
+    });
   });
 });

@@ -119,6 +119,24 @@ describe("EditorPane's diagnostics bar", () => {
     return screen.getByText(lints[0].message).closest("div.border-t")!;
   }
 
+  it("marks a lint on its line in the editor, at its severity", () => {
+    const { container } = renderWithProviders(
+      <EditorPane
+        projectId="p1"
+        name="policy.yaml"
+        files={[file("policy.yaml", "tools:\n  refund: {}\n")]}
+        lints={[{ ...lint("warning", "w0"), tool: "refund" }]}
+        canManage
+        onDraftChange={noop}
+        drafts={{}}
+        onPersist={noop}
+      />,
+    );
+    const range = container.querySelector(".cm-lintRange");
+    expect(range?.className).toContain("cm-lintRange-warning");
+    expect(range?.closest(".cm-line")?.textContent).toBe("  refund: {}");
+  });
+
   it("takes the colour of the worst it lists", () => {
     expect(
       barFor([lint("info", "i1"), lint("error", "e1")]).className,
