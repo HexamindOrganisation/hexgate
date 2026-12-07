@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 
 import type { PolicyFileRead } from "@/lib/api";
+import { useUi } from "@/lib/ui";
 import { FileTree } from "./FileTree";
 import { renderWithProviders } from "@/test/render";
 
@@ -51,7 +52,10 @@ function renderTree(props: Partial<Parameters<typeof FileTree>[0]> = {}) {
   return { onSelect, onNewFile, onAddFolder, onRemoveFolder, onRename };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  useUi.setState({ treeCollapsed: false });
+});
 
 describe("FileTree", () => {
   it("nests folders and pins the entry file, showing a dirty dot", () => {
@@ -61,6 +65,14 @@ describe("FileTree", () => {
     expect(screen.getByText("refunds.yaml")).toBeInTheDocument();
     // The dirty file carries an "Unsaved changes" marker.
     expect(screen.getByTitle("Unsaved changes")).toBeInTheDocument();
+  });
+
+  it("folds the tree from its header, for a viewer too", async () => {
+    renderTree({ canManage: false });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Hide the files" }),
+    );
+    expect(useUi.getState().treeCollapsed).toBe(true);
   });
 
   it("selects a file on click", async () => {
