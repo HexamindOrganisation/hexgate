@@ -10,7 +10,7 @@ import {
   type PolicyLint,
   type PolicyValidationError,
 } from "@/lib/api";
-import { useUpsertFile } from "@/lib/policy_files";
+import { useChangedLines, useUpsertFile } from "@/lib/policy_files";
 import { lintToLine } from "@/lib/file_tree";
 import { PolicyEditor } from "@/components/PolicyEditor";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,7 @@ export function EditorPane({
   onDraftChange,
   drafts,
   onPersist,
+  assistantChange = null,
 }: {
   projectId: string;
   /** The open file's full name (its key). */
@@ -57,8 +58,11 @@ export function EditorPane({
   // changes; `dirty` is whether it differs from the saved text.
   drafts: Record<string, string>;
   onPersist: (key: string, text: string, dirty: boolean) => void;
+  /** The change whose lines to mark, while its bar shows over this file. */
+  assistantChange?: string | null;
 }) {
   const upsert = useUpsertFile(projectId);
+  const assistantLines = useChangedLines(projectId, assistantChange, name);
 
   // Authoritative stored text for the open file ("" for a not-yet-saved one).
   const saved = useMemo(
@@ -229,6 +233,7 @@ export function EditorPane({
         value={draft}
         onChange={handleChange}
         diagnostics={diagnostics}
+        assistantLines={assistantLines}
         readOnly={!canManage}
         className="flex-1 overflow-hidden"
       />

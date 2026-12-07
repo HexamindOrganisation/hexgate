@@ -18,6 +18,7 @@ import {
 } from "@/lib/policy_files";
 import {
   lastChangeTo,
+  shownChange,
   useAssistantChanges,
   useClosedChangeBars,
 } from "@/lib/assistant";
@@ -26,6 +27,7 @@ import { composeAgentNames, referencesImport } from "@/lib/imports";
 import { baseName, ENTRY_FILE, isModular } from "@/lib/file_tree";
 import { useFocusShortcuts } from "@/lib/focus_mode";
 import { cn } from "@/lib/utils";
+import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { NoProjectEmptyState } from "@/components/NoProjectEmptyState";
 import { DocsLink } from "@/components/DocsLink";
 import { DOC_PATHS } from "@/lib/docs";
@@ -249,6 +251,17 @@ export function PoliciesPage() {
   const assistantChanges = useAssistantChanges(projectId);
   useRefetchOnChange(projectId, assistantChanges.at(-1)?.change_id ?? null);
   const closedBars = useClosedChangeBars(projectId);
+  // The bar over the open file, and the lines its change wrote, show together.
+  const changeShown =
+    active === null
+      ? null
+      : shownChange({
+          last: lastChangeTo(assistantChanges, active),
+          file: active,
+          storedHash: files.find((f) => f.name === active)?.text_hash,
+          dirty: dirtyKeys.has(active),
+          closed: closedBars.closed,
+        });
 
   const debouncedDraft = useDebouncedValue(draft, 600);
   const draftActive = draft !== null;
@@ -329,7 +342,7 @@ export function PoliciesPage() {
     // Recessed page ground with a floating, softly-rounded editor card. Panes
     // are separated by background shade, not hard border lines (the VSCode
     // "shades, not rules" feel).
-    <div className="-mx-8 -my-6 h-screen overflow-hidden bg-muted/20 p-3">
+    <div className={cn(FULL_BLEED_PAGE, "overflow-hidden bg-muted/20 p-3")}>
       <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm">
         {/* Classic projects need the CTA up top; compose-active ones get a
             quiet status strip at the bottom instead (see below). */}
@@ -414,18 +427,10 @@ export function PoliciesPage() {
                       );
                     })}
                   </div>
-                  {active !== null && (
-                    <AssistantChangeBar
-                      last={lastChangeTo(assistantChanges, active)}
-                      file={active}
-                      storedHash={
-                        files.find((f) => f.name === active)?.text_hash
-                      }
-                      dirty={dirtyKeys.has(active)}
-                      closed={closedBars.closed}
-                      onDismiss={closedBars.close}
-                    />
-                  )}
+                  <AssistantChangeBar
+                    shown={changeShown}
+                    onDismiss={closedBars.close}
+                  />
                   <div className="flex-1 overflow-hidden">
                     {active === null ? (
                       <div className="h-full grid place-items-center px-6 text-center">
@@ -450,6 +455,7 @@ export function PoliciesPage() {
                         onDraftChange={onDraftChange}
                         drafts={drafts}
                         onPersist={onPersist}
+                        assistantChange={changeShown?.change.change_id ?? null}
                       />
                     )}
                   </div>

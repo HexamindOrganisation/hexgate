@@ -3,21 +3,23 @@ bundles, in one commit or not at all.
 
 :func:`apply_change` runs, under the project's lock:
 
-1. ``layout``: the project has a stored ``policy.yaml``, else
-   :class:`~service.NoEntryFileError`.
-2. base hashes: each file's ``base_hash`` is its stored ``text_hash`` (null for a
+1. base hashes: each file's ``base_hash`` is its stored ``text_hash`` (null for a
    file that must not exist yet), else :class:`~service.StaleBaseError`.
-3. the checks of :func:`~apply_checks.run_checks`.
-4. the effect: the per-role diff of the saved project against the drafted one,
+2. the checks of :func:`~apply_checks.run_checks`.
+3. the effect: the per-role diff of the saved project against the drafted one,
    taken before anything is written, since afterwards both sides are the same.
-5. the file rows and the change row, flushed, not committed.
-6. the bundles, rebuilt from those rows without a commit. A project whose
+4. the file rows and the change row, flushed, not committed.
+5. the bundles, rebuilt from those rows without a commit. A project whose
    bundles cannot be built rolls everything back: the check ``bundle`` fails,
    and agents keep enforcing what is still stored.
-7. one commit.
+6. one commit.
+
+Any project takes a change, whatever it stores: a change that adds the first
+``policy.yaml`` switches the project onto the file store, so every agent then
+enforces the composed files instead of its own policy or the module store.
 
 A failed check is an answer, ``applied: false``, with nothing written; a stale
-base or a missing entry file is raised, for the caller to answer.
+base is raised, for the caller to answer.
 """
 
 from __future__ import annotations
@@ -61,20 +63,12 @@ async def apply_change(
     what the caller needs (the user's id) before calling."""
     async with project_lock(project_id):
         rows = {row.name: row for row in await service.list_files(session, project_id)}
-        _check_layout(rows)
         _check_bases(rows, request)
         result = await run_checks(session, project_id, request.files, request.samples)
         if not result.passed:
             failed = _first_fail(result.checks)
             return _refused(result, _skipped("bundle", failed))
         return await _save(session, project_id, request, rows, result, actor, client_id)
-
-
-def _check_layout(rows: dict[str, PolicyFile]) -> None:
-    if service.ENTRY_FILE not in rows:
-        raise service.NoEntryFileError(
-            f"this project has no stored {service.ENTRY_FILE!r}"
-        )
 
 
 def _check_bases(rows: dict[str, PolicyFile], request: PolicyApplyRequest) -> None:
@@ -99,7 +93,7 @@ async def _save(
     actor: str,
     client_id: str | None,
 ) -> PolicyApplyResponse:
-    """Steps 4 to 7. Any failure on the way rolls the session back, so a row
+    """Steps 3 to 6. Any failure on the way rolls the session back, so a row
     written here never outlives a bundle that was not built."""
     saved = {name: row.content for name, row in rows.items()}
     effect = await diff_rows(saved, request.files)

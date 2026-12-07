@@ -94,8 +94,9 @@ def register(mcp: FastMCP, api: ApiClient) -> None:
         capability in the library (or nothing), check the module store's lints
         and the test route that same `default` role. Drafts apply over the
         stored files, so they take effect beside a stored entry file or with
-        an entry-file draft, and a draft may add a file not stored yet; on the
-        module store they would change nothing."""
+        an entry-file draft, and a draft may add a file not stored yet; without
+        one they would change nothing, so they are refused with that way
+        forward."""
         if _drafts_entry(drafts):
             return
         files = await read(project_id, "/policy-files")
@@ -111,23 +112,23 @@ def register(mcp: FastMCP, api: ApiClient) -> None:
                     f"file that imports it (such as {ENTRY_FILE!r})"
                 )
             return
-        # Bindings first: without them a retry without the drafts is refused
-        # too, so the draft refusal would send the model round once for nothing.
+        if drafts:
+            # None is the entry file (checked above). The API refuses these too
+            # (files_with_drafts), but the preview answers with a lint the
+            # model would read as a policy error, and the test route with a 422.
+            # The way forward is a draft policy.yaml: any project may take a
+            # first one, which replaces what its agents enforce today.
+            raise ToolError(
+                f"this project has no {ENTRY_FILE!r}, so drafts apply only "
+                f"together with a draft {ENTRY_FILE!r} that imports them; include "
+                f"one. A first {ENTRY_FILE!r} replaces what every agent enforces "
+                "today (each agent's own policy, or the module store and role "
+                "bindings): tell the user before saving it"
+            )
         if not (await read(project_id, "/policy-roles"))["roles"]:
             raise ToolError(
                 f"this project has no {ENTRY_FILE!r} and no role bindings, so "
                 "each agent enforces its own policy, which this tool does not read"
-            )
-        if drafts:
-            # The API refuses these too (files_with_drafts), but the preview
-            # answers with a lint the model would read as a policy error, and
-            # the test route with a 422 that names no way forward.
-            # Not "draft policy.yaml instead": saving a first one moves the
-            # whole project's enforcement onto the file store.
-            raise ToolError(
-                f"this project has no {ENTRY_FILE!r}, so a draft file cannot "
-                "apply to it; call again without drafts. Saving a first "
-                f"{ENTRY_FILE!r} would switch every agent onto the file store"
             )
 
     async def refuse_unknown_agent(project_id: str, agent: str | None) -> None:
@@ -381,11 +382,12 @@ def register(mcp: FastMCP, api: ApiClient) -> None:
         entry), so the first one closes that kind for every other role (as-tool
         and skill rows appear only while their check is on on both sides).
         `composes` false on a side means nothing could be compared: run
-        policy_check for why. Refused for a project with no saved `policy.yaml`,
-        including a draft of the first one: there is no saved policy file to
-        compare against."""
-        # The API refuses an empty list and a project with no saved policy.yaml
-        # (422), and its detail reaches the model as the tool error.
+        policy_check for why. On a project with no `policy.yaml` the diff
+        lists nothing, because a first `policy.yaml` replaces each agent's own
+        policy, which it cannot compare against: tell the user that before
+        saving it. Drafts on such a project must include `policy.yaml`."""
+        # The API refuses an empty list and drafts with no policy.yaml on a
+        # project without one (422); its detail reaches the model as the error.
         body = {"drafts": _dump(drafts)}
         return result_text(await post(project_id, "/policy/diff", body))
 

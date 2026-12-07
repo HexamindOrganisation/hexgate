@@ -14,7 +14,7 @@ A project's `policy.yaml` is the composed format, not the single-file format of 
 
 Leave admission, reach and skill entries as they are unless the user asks to change them; if asked, read policy_reference first and tell the user the dry run may not match the runtime for them.
 
-Follow the project's existing structure. If its roles import capability files, add a new capability as a new file, drafted and saved together with the file that imports it; if grants sit inline, edit them in place. Don't restructure unless the user asks. Never create a `policy.yaml` in a project whose Layout is `modules`: it would replace the stored policy.
+Follow the project's existing structure. If its roles import capability files, add a new capability as a new file, drafted and saved together with the file that imports it; if grants sit inline, edit them in place. Don't restructure unless the user asks. A first `policy.yaml` replaces each agent's own policy: tell the user before saving it.
 
 `drafts` (`policy_check`, `policy_dry_run`, `policy_diff`) holds one object per changed file, each `{"name": "<file name>", "content": "<the whole file>"}`, never a bare file name; a new file goes in together with the file that imports it, such as `policy.yaml`.
 

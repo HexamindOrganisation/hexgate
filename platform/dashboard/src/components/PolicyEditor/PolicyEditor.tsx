@@ -14,13 +14,20 @@
  * rendering surface for diagnostics — the source of truth is the
  * platform's `/policies/validate` endpoint.
  */
-import { useEffect, useMemo, useRef } from "react";
-import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
+import { useEffect, useMemo, useRef, useState } from "react";
+import CodeMirror, {
+  type EditorView,
+  type ReactCodeMirrorRef,
+} from "@uiw/react-codemirror";
 import { yaml } from "@codemirror/lang-yaml";
 import { lintGutter, setDiagnostics } from "@codemirror/lint";
 
 import type { PolicyValidationError } from "@/lib/api";
-import { policyModeDecorations } from "./decorations";
+import {
+  assistantLineMarks,
+  policyModeDecorations,
+  setAssistantLines,
+} from "./decorations";
 import { toCodemirrorDiagnostics } from "./diagnostics";
 import { codeTheme } from "./theme";
 import { useIsDark } from "@/lib/theme";
@@ -35,7 +42,12 @@ import { useIsDark } from "@/lib/theme";
 // `setDiagnostics` (used in the effect below) writes into the lint state
 // field that `lintGutter()` installs, so we don't need a `linter()` source
 // callback — the imperative push is the only signal the gutter needs.
-const EXTENSIONS = [yaml(), lintGutter(), policyModeDecorations];
+const EXTENSIONS = [
+  yaml(),
+  lintGutter(),
+  policyModeDecorations,
+  assistantLineMarks,
+];
 
 const BASIC_SETUP = {
   lineNumbers: true,
@@ -60,6 +72,9 @@ export interface PolicyEditorProps {
    * error list surfaces them above the editor instead.
    */
   diagnostics?: PolicyValidationError[] | null;
+  /** The 1-based lines the assistant's latest change wrote, ascending,
+   * painted green; null or empty paints none. */
+  assistantLines?: readonly number[] | null;
   readOnly?: boolean;
   className?: string;
 }
@@ -68,6 +83,7 @@ export function PolicyEditor({
   value,
   onChange,
   diagnostics,
+  assistantLines,
   readOnly = false,
   className,
 }: PolicyEditorProps) {
@@ -89,11 +105,19 @@ export function PolicyEditor({
     view.dispatch(setDiagnostics(view.state, next));
   }, [diagnostics]);
 
+  // The view as state, not through the ref: on mount the ref has no view yet
+  // when the effects run, and lines known from the first render would be lost.
+  const [view, setView] = useState<EditorView | null>(null);
+  useEffect(() => {
+    view?.dispatch({ effects: setAssistantLines.of(assistantLines ?? []) });
+  }, [view, assistantLines]);
+
   return (
     <CodeMirror
       ref={ref}
       value={value}
       onChange={onChange}
+      onCreateEditor={setView}
       extensions={EXTENSIONS}
       readOnly={readOnly}
       theme={theme}
