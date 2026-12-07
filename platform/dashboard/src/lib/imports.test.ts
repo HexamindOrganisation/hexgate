@@ -143,6 +143,8 @@ describe("resolveImportPath", () => {
     expect(resolveImportPath("policy.yaml", "/etc/b.yaml")).toBeNull();
     expect(resolveImportPath("policy.yaml", "../b.yaml")).toBeNull();
     expect(resolveImportPath("caps/a.yaml", "../../b.yaml")).toBeNull();
+    // Nothing left once folded: the project root itself, no file.
+    expect(resolveImportPath("policy.yaml", ".")).toBeNull();
   });
 });
 

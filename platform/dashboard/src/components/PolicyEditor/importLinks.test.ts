@@ -78,6 +78,10 @@ describe("importItemAt", () => {
     expect(importItemAt(...at("import:\n  deep:\n    - ca|"))).toBeNull();
     expect(importItemAt(...at("description: ca|"))).toBeNull();
   });
+
+  it("is no entry for an item with nothing above it", () => {
+    expect(importItemAt(...at("  - ca|"))).toBeNull();
+  });
 });
 
 describe("importRefs", () => {
@@ -121,6 +125,10 @@ describe("listSiblings", () => {
   it("leaves out the entry being typed", () => {
     const [text, pos] = at("import:\n  - a.yaml\n  - b.ya|");
     expect(listSiblings(text, pos)).toEqual(["a.yaml"]);
+  });
+
+  it("finds none outside a list", () => {
+    expect(listSiblings(...at("version: 1|\n"))).toEqual([]);
   });
 });
 
@@ -234,6 +242,57 @@ describe("importCompletions", () => {
     expect(complete("tools: [|")).toBeNull();
     expect(complete("import: [../|")).toBeNull();
   });
+
+  it("offers no export of a file it can't import", () => {
+    // The entry file, a file declaring agents, a path above the project.
+    expect(complete("import: [policy.yaml#|", "caps/read.yaml")).toBeNull();
+    expect(complete("import: [teams/ops.yaml#|")).toBeNull();
+    expect(complete("import: [../x.yaml#|")).toBeNull();
+    // The open file itself: importing it would be a cycle.
+    expect(complete("import: [read.yaml#|", "caps/read.yaml")).toBeNull();
+  });
+
+  it("offers nothing before it knows the open file", () => {
+    const [doc, pos] = at("import: [|");
+    const state = EditorState.create({ doc, extensions: importLinks });
+    expect(
+      importCompletions(new CompletionContext(state, pos, false)),
+    ).toBeNull();
+  });
+
+  it("offers no export, and shows none, for a file that doesn't parse", () => {
+    // Its exports are unknown (null): nothing after #, nothing beside it.
+    const files = new Map(FILES).set("caps/broken.yaml", {
+      leaf: true,
+      exports: null,
+    });
+    const [doc, pos] = at("import: [caps/broken.yaml#|");
+    const ready = EditorState.create({ doc, extensions: importLinks }).update({
+      effects: setImportContext.of({
+        file: "policy.yaml",
+        files,
+        open: () => {},
+      }),
+    }).state;
+    expect(
+      importCompletions(new CompletionContext(ready, pos, false))?.options,
+    ).toEqual([]);
+    const [doc2, pos2] = at("import: [caps/|");
+    const level = EditorState.create({
+      doc: doc2,
+      extensions: importLinks,
+    }).update({
+      effects: setImportContext.of({
+        file: "policy.yaml",
+        files,
+        open: () => {},
+      }),
+    }).state;
+    const broken = importCompletions(
+      new CompletionContext(level, pos2, false),
+    )?.options.find((o) => o.label === "caps/broken.yaml");
+    expect(broken?.detail).toBeUndefined();
+  });
 });
 
 describe("importLinks", () => {
@@ -333,6 +392,23 @@ description: caps/read.yaml
     expect(open).not.toHaveBeenCalled();
   });
 
+  it("leaves a Ctrl click off the text, or before it knows the file, alone", () => {
+    const open = vi.fn();
+    const v = mount(DOC, open);
+    // A click past the end of the text lands on no position.
+    vi.spyOn(v, "posAtCoords").mockReturnValue(null);
+    v.contentDOM.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0, ctrlKey: true }),
+    );
+    v.destroy();
+    view = new EditorView({
+      state: EditorState.create({ doc: DOC, extensions: importLinks }),
+      parent: document.body,
+    });
+    clickAt(view, DOC.indexOf("caps/read.yaml") + 2, { ctrlKey: true });
+    expect(open).not.toHaveBeenCalled();
+  });
+
   describe("pointing hand", () => {
     const held = (v: EditorView) => v.dom.classList.contains("cm-import-mod");
 
@@ -363,9 +439,19 @@ description: caps/read.yaml
 
     it("picks up a key pressed outside the window on the next move", () => {
       const v = mount();
-      v.contentDOM.dispatchEvent(
-        new MouseEvent("mousemove", { bubbles: true, ctrlKey: true }),
-      );
+      const move = (init: MouseEventInit) =>
+        v.contentDOM.dispatchEvent(
+          new MouseEvent("mousemove", { bubbles: true, ...init }),
+        );
+      const dispatch = vi.spyOn(v, "dispatch");
+      // A move with no key, the hand already off: nothing to change.
+      move({});
+      expect(dispatch).not.toHaveBeenCalled();
+      move({ metaKey: true });
+      expect(held(v)).toBe(true);
+      move({});
+      expect(held(v)).toBe(false);
+      move({ ctrlKey: true });
       expect(held(v)).toBe(true);
       // The key released in another window: leaving it drops the hand.
       window.dispatchEvent(new Event("blur"));

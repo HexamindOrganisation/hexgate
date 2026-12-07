@@ -66,4 +66,45 @@ describe("PolicyEditor", () => {
     );
     expect(lines(container)).toEqual([false, false, false]);
   });
+
+  describe("import links", () => {
+    const doc = "import: [caps/a.yaml]\n";
+
+    it("are plain text without a file to resolve from and an opener", () => {
+      const { container } = render(
+        <PolicyEditor value={doc} onChange={() => {}} />,
+      );
+      expect(container.querySelector(".cm-import-link")).toBeNull();
+      expect(container.querySelector(".cm-import-missing")).toBeNull();
+    });
+
+    it("link an import to a file it is told about", () => {
+      const { container } = render(
+        <PolicyEditor
+          value={doc}
+          onChange={() => {}}
+          importFrom="policy.yaml"
+          importFiles={new Map([["caps/a.yaml", { leaf: true, exports: [] }]])}
+          onOpenImport={() => {}}
+        />,
+      );
+      expect(container.querySelector(".cm-import-link")?.textContent).toBe(
+        "caps/a.yaml",
+      );
+    });
+
+    it("know of no file when told of none", () => {
+      const { container } = render(
+        <PolicyEditor
+          value={doc}
+          onChange={() => {}}
+          importFrom="policy.yaml"
+          onOpenImport={() => {}}
+        />,
+      );
+      expect(
+        container.querySelector(".cm-import-missing")?.getAttribute("title"),
+      ).toBe("No file at caps/a.yaml");
+    });
+  });
 });
