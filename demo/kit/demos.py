@@ -85,6 +85,8 @@ def all_demos() -> list[Demo]:
         seen: dict = {}
         for demo in out:
             v = getattr(demo, attr)
+            if attr == "workspace" and v:
+                v = str(Path(v).expanduser().resolve())
             if v and v in seen:
                 raise SystemExit(f"demos {seen[v]} and {demo.key} share {attr} = {v!r}; give each its own")
             seen[v] = demo.key
@@ -394,7 +396,13 @@ def reset(demo: Demo) -> None:
     if app_post(demo, "/api/admin/reset"):
         ui.ok("app state reset (services, chats)")
     if demo.start:
-        ensure_key(demo, api)  # a folder reset creates has no key in .env yet
+        # A folder reset creates has no key in .env yet; a running app reads
+        # .env only when it starts, so restart it if the key changed.
+        keys = ("HEXGATE_API_KEY", "HEXGATE_PROJECT_ID")
+        before = {k: read_env(demo.dir / ".env").get(k) for k in keys}
+        ensure_key(demo, api)
+        if procs.running(demo.proc) and before != {k: read_env(demo.dir / ".env").get(k) for k in keys}:
+            start_app(demo, scripted=not openai_key_set())
         _register_and_put_policy(demo, REFERENCE / demo.start / "policy")
     if not demo.workspace:
         extra = sorted(p.name for p in demo.dir.iterdir()

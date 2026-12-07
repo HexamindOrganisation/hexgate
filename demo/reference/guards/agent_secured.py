@@ -102,7 +102,9 @@ attach_guards(copilot, GUARDS)
 def _show_guard_action(event: GuardEvent) -> None:
     """Put what a guard rewrote in Shipyard's activity feed. A refusal is already
     there (the app logs every blocked call) and on the platform; a rewrite like a
-    redaction reaches only this observer."""
+    redaction reaches only this observer. A blocked event's rewrite never ran."""
+    if event.blocked:
+        return
     for mod in event.modifications:
         infra.log_event("info", f"{mod.plugin} on {event.call.tool_name}: {mod.summary}")
 
