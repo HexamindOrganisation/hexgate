@@ -88,28 +88,13 @@ A boundary's `default_policy` sets its posture:
   is a ceiling.
 - **Floor** (any other `default_policy`, usually `allow`, which must be written
   explicitly) — only subtracts what it names; unlisted tools pass through to the
-  capabilities. A floor's `default_policy` mode is not applied to those tools:
-  `default_policy: { mode: approval_required }` on a boundary does **not** gate
-  unlisted tools on approval — list them explicitly instead.
+  capabilities, and its `default_policy` mode is not applied to them (see
+  [Common mistakes](../policy/common-mistakes.mdx#modules)).
 
 Both use the same machinery; only step 3 above differs.
 
 A boundary meant to forbid one tool and nothing else must therefore opt into the
-floor:
-
-```yaml
-# policies/boundaries/no_delete.yaml
-version: 1
-default_policy: { mode: allow }   # floor: unlisted tools stay eligible
-tools:
-  delete_customer: { mode: deny }
-```
-
-Without the `default_policy` line the same file is a ceiling that names no grant,
-so every other tool becomes ineligible for every role. Each tool a capability
-grants is then listed as shadowed by `hexgate policy resolve --dir <root>` and
-flagged `dead-grant` by `hexgate policy check`; tools no module names are denied
-too, but do not appear in that list.
+floor; the rule for authors is in [Writing a policy](../policy/writing-a-policy.mdx#4-write-the-policy).
 
 ### Constraint algebra
 
