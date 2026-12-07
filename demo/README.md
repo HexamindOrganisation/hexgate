@@ -59,7 +59,7 @@ hidden.
 
    The dashboard and collector are rebuilt only when their sources change.
 3. **Prepares the demo** (`kit/demos.py`, driven by `apps/<demo>/demo.toml`):
-   - its own hexgate project ("shipyard", "claimdesk", "hexabank");
+   - its own hexgate project ("shipyard", "shipyard-guards", "claimdesk", "hexabank");
    - an API key, written to `apps/<demo>/.env`;
    - the app, then two browser tabs, then the prompts for each scene,
      including the demo's assistant scene when the assistant is running.
@@ -93,7 +93,7 @@ hidden.
   on every interface, as in a deploy, but answers only with a token from the
   API. Keep the demo to your own machine.
 - The dashboard remembers the active project per browser. Pick "shipyard"
-  (or "claimdesk", "hexabank") once in the top-left switcher.
+  (or "shipyard-guards", "claimdesk", "hexabank") once in the top-left switcher.
 - `./demo/run down` stops Docker's containers too (they use a lot of RAM). Their data is kept.
 - The policy assistant listens on loopback only, and its model key goes only
   to the assistant's process: not to the API, the logs or `status`. The kit

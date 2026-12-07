@@ -78,7 +78,7 @@ async def _ask_human(decision) -> bool:
     return bool(await approve(decision))
 
 
-# Checks every tool call against the "shipyard" project's policy on hexgate
+# Checks every tool call against its project's policy on hexgate
 # (HEXGATE_API_KEY / HEXGATE_API_URL from .env).
 runner = HexgateRunner(approval_handler=_ask_human)
 

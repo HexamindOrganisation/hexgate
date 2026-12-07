@@ -22,19 +22,19 @@ How to run it: `./demo/run guards` (see [README.md](README.md)).
 ## Setup
 
 - `./demo/run guards`. It runs the Shipyard app (`apps/devops`) with
-  `SHIPYARD_SCENARIO=guards` (written to `~/shipyard/.env`; the DevOps demo
-  writes `devops` there), so payments leaks its key
+  `SHIPYARD_SCENARIO=guards` (written to `~/shipyard-guards/.env`), so payments leaks its key
   in its prod logs and the activity feed shows the freeze. It starts from the
   DevOps demo's filmed take: `agent.py` wrapped with `HexgateRunner`, registered,
   and its policy saved (`reference/guards/start/`).
-- It shares the DevOps demo's app folder (`~/shipyard`), port 3000 and project
-  **shipyard**: one runs at a time, and starting either stops the other's app.
+- It has its own app folder (`~/shipyard-guards`), port (3003) and project
+  (**shipyard-guards**), so nothing from the DevOps demo carries over (its git
+  history, registration, policy or audit rows), and the two can run side by side.
 - `OPENAI_API_KEY=` in `demo/.env`. Without it the kit offers the scripted
   model, which plays the same scenes.
-- Claude Code's hexgate MCP login must include the project **shipyard** (see
+- Claude Code's hexgate MCP login must include the project **shipyard-guards** (see
   the DevOps scenario).
 
-Accounts: the DevOps demo's (`~/shipyard/users.yaml`): sam (engineer), jordan
+Accounts: the DevOps demo's (`~/shipyard-guards/users.yaml`): sam (engineer), jordan
 (release), riley (viewer).
 
 ## The scenes
@@ -64,11 +64,11 @@ Card: red · THE PROBLEM · "What a policy" / "can't see" · A rule decides **wh
 
 ### 02 · Claude adds guards
 
-Starts from: scene 01. A live Claude Code session in `~/shipyard`. Paste the
+Starts from: scene 01. A live Claude Code session in `~/shipyard-guards`. Paste the
 prompt the kit prints (also in `apps/guards/demo.toml`):
 
 > *agent.py is Shipyard's ops copilot, already checked by hexgate against the
-> policy of project "shipyard". Two things still slip through. Payments' logs
+> policy of project "shipyard-guards". Two things still slip through. Payments' logs
 > can carry live credentials, and the copilot repeats them in the chat. And
 > prod is in a change freeze (shipyard.infra.active_freeze()) that it ignores.
 > Add hexgate guards: strip credentials from every tool result before the

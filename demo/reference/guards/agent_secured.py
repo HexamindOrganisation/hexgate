@@ -80,7 +80,7 @@ def change_freeze(call: ToolCall) -> Halt | None:
     freeze = infra.active_freeze()
     if freeze is None or infra.norm_env(call.args.get("env", "")) != "prod":
         return None
-    if str(call.args.get("version", "")).endswith("-hotfix"):
+    if str(call.args.get("version", "")).strip().lower().endswith("-hotfix"):
         return None
     return Halt(
         reason=(

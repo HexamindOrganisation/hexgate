@@ -77,6 +77,16 @@ def all_demos() -> list[Demo]:
         if demo.start and not demo.workspace:
             raise SystemExit(f"{toml}: `start` needs `workspace` (the take's agent.py is committed there)")
         out.append(demo)
+    # Each demo owns its folder, project and port: a demo running another's app
+    # (guards runs devops') must not share them, or each would see what the
+    # other left behind (agent.py's git history, the registration, the policy).
+    for attr in ("workspace", "project", "app_port"):
+        seen: dict = {}
+        for demo in out:
+            v = getattr(demo, attr)
+            if v and v in seen:
+                raise SystemExit(f"demos {seen[v]} and {demo.key} share {attr} = {v!r}; give each its own")
+            seen[v] = demo.key
     return out
 
 
@@ -154,22 +164,6 @@ def _git(demo: Demo, *args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, check=True)
 
 
-def _siblings(demo: Demo) -> list[Demo]:
-    """Other demos that run on this demo's port or in its folder (guards runs
-    devops' app in ~/shipyard): only one of them can run at a time."""
-    return [d for d in all_demos() if d.key != demo.key
-            and (d.app_port == demo.app_port or (demo.workspace and d.workspace == demo.workspace))]
-
-
-def stop_siblings(demo: Demo) -> None:
-    """Stop a sibling's app before touching the shared folder or port, so it
-    neither hot-reloads this demo's agent.py nor holds the port."""
-    for d in _siblings(demo):
-        if procs.running(d.proc):
-            procs.stop(d.proc)
-            ui.ok(f"stopped the {d.key} app (it shares {demo.shown_dir if demo.workspace else 'the port'})")
-
-
 def _set_env_lines(path: Path, values: dict[str, str]) -> None:
     """Set `values` in a .env file, keeping its other lines."""
     if not values:
@@ -189,7 +183,6 @@ def sync_workspace(demo: Demo) -> None:
         platform.build_ui(demo.src / demo.ui, demo.src / demo.ui_build, demo.key)
     if not demo.workspace:
         return
-    stop_siblings(demo)
     d = demo.dir
     fresh = not (d / ".git").exists()
     if fresh and d.exists() and any(d.iterdir()):
@@ -235,7 +228,6 @@ def app_env(demo: Demo, scripted: bool) -> dict[str, str]:
 
 def start_app(demo: Demo, scripted: bool) -> None:
     procs.stop(demo.proc)
-    stop_siblings(demo)
     if procs.port_busy(demo.app_port):
         owner = procs.port_owner(demo.app_port)
         raise SystemExit(f"port {demo.app_port} is taken by something else ({owner or 'unknown process'}); "
@@ -258,20 +250,6 @@ def start_app(demo: Demo, scripted: bool) -> None:
         f"{demo.title.split(':')[0]} app     {demo.app_url}"
         + ("   (scripted model)" if scripted else "")
     )
-
-
-def ensure_app(demo: Demo) -> None:
-    """This demo's app running, its sibling's stopped. For the commands that
-    don't start it themselves (reset, secure): a sibling may have held the
-    shared folder and port until now. Needs the platform up (for the key)."""
-    stop_siblings(demo)
-    if procs.running(demo.proc):
-        return
-    ensure_key(demo, Api())
-    scripted = not openai_key_set()
-    if scripted:
-        ui.warn("no OPENAI_API_KEY in demo/.env: starting the app with the scripted model")
-    start_app(demo, scripted)
 
 
 def app_post(demo: Demo, path: str) -> bool:
@@ -406,8 +384,6 @@ def reset(demo: Demo) -> None:
     forget_agent(project_id, demo.agent)
     ui.ok(f"{demo.agent} registration and audit rows deleted")
     forget_assistant_chats(project_id)
-    if demo.workspace:
-        ensure_app(demo)
     if app_post(demo, "/api/admin/reset"):
         ui.ok("app state reset (services, chats)")
     if demo.start:
@@ -430,8 +406,6 @@ def secure(demo: Demo, take: str | None = None) -> None:
     if take and not (src / "agent.py").exists():
         raise SystemExit(f"no take {take!r}: {src}/agent.py is missing")
     ui.step(f"secure {demo.key} with {'the take ' + take if take else 'the reference answer'}")
-    if demo.workspace:
-        ensure_app(demo)  # before agent.py changes: a sibling's app would reload it
     shutil.copyfile(src / "agent.py" if take else src / "agent_secured.py", demo.dir / demo.agent_file)
     ui.ok(f"{demo.agent_file} wrapped with HexgateRunner")
     _register_and_put_policy(demo, src / "policy")
