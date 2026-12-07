@@ -100,13 +100,11 @@ attach_guards(copilot, GUARDS)
 
 
 def _show_guard_action(event: GuardEvent) -> None:
-    """Put what a guard did in Shipyard's activity feed (local only: the platform
-    records refusals, while rewrites like a redaction only reach this observer)."""
-    tool = event.call.tool_name
-    if event.halt is not None and not event.approved:
-        infra.log_event("blocked", f"{event.halted_by} refused {tool}")
+    """Put what a guard rewrote in Shipyard's activity feed. A refusal is already
+    there (the app logs every blocked call) and on the platform; a rewrite like a
+    redaction reaches only this observer."""
     for mod in event.modifications:
-        infra.log_event("info", f"{mod.plugin} on {tool}: {mod.summary}")
+        infra.log_event("info", f"{mod.plugin} on {event.call.tool_name}: {mod.summary}")
 
 
 # The human-approval callback of the message being handled. The runner is

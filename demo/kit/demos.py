@@ -73,7 +73,10 @@ def all_demos() -> list[Demo]:
         d = tomllib.loads(toml.read_text())
         # `app = "devops"`: this demo runs another demo's app (its folder in apps/).
         src = APPS / d.pop("app") if "app" in d else toml.parent
-        out.append(Demo(src=src, prompts=d.pop("prompts", {}), **d))
+        demo = Demo(src=src, prompts=d.pop("prompts", {}), **d)
+        if demo.start and not demo.workspace:
+            raise SystemExit(f"{toml}: `start` needs `workspace` (the take's agent.py is committed there)")
+        out.append(demo)
     return out
 
 
@@ -151,6 +154,31 @@ def _git(demo: Demo, *args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, check=True)
 
 
+def _siblings(demo: Demo) -> list[Demo]:
+    """Other demos that run on this demo's port or in its folder (guards runs
+    devops' app in ~/shipyard): only one of them can run at a time."""
+    return [d for d in all_demos() if d.key != demo.key
+            and (d.app_port == demo.app_port or (demo.workspace and d.workspace == demo.workspace))]
+
+
+def stop_siblings(demo: Demo) -> None:
+    """Stop a sibling's app before touching the shared folder or port, so it
+    neither hot-reloads this demo's agent.py nor holds the port."""
+    for d in _siblings(demo):
+        if procs.running(d.proc):
+            procs.stop(d.proc)
+            ui.ok(f"stopped the {d.key} app (it shares {demo.shown_dir if demo.workspace else 'the port'})")
+
+
+def _set_env_lines(path: Path, values: dict[str, str]) -> None:
+    """Set `values` in a .env file, keeping its other lines."""
+    if not values:
+        return
+    lines = path.read_text().splitlines() if path.exists() else []
+    lines = [ln for ln in lines if ln.split("=", 1)[0] not in values]
+    path.write_text("\n".join([*lines, *(f"{k}={v}" for k, v in values.items())]) + "\n")
+
+
 def sync_workspace(demo: Demo) -> None:
     """Make demo.dir a clean copy of the app at the start of scene 1.
 
@@ -161,6 +189,7 @@ def sync_workspace(demo: Demo) -> None:
         platform.build_ui(demo.src / demo.ui, demo.src / demo.ui_build, demo.key)
     if not demo.workspace:
         return
+    stop_siblings(demo)
     d = demo.dir
     fresh = not (d / ".git").exists()
     if fresh and d.exists() and any(d.iterdir()):
@@ -186,6 +215,9 @@ def sync_workspace(demo: Demo) -> None:
     py.write_text(py.read_text().replace('path = "../../.."', f'path = "{REPO}"'))
     (d / ".gitignore").write_text(_GITIGNORE)
     (d / ".mcp.json").write_text(_MCP_JSON)
+    # The app's story for this demo (e.g. SHIPYARD_SCENARIO), also for a run
+    # without the kit (`python -m shipyard.smoke`); .env is gitignored.
+    _set_env_lines(d / ".env", demo.env)
     _git(demo, "add", "-A")
     if _git(demo, "status", "--porcelain").stdout.strip():
         name = demo.package.capitalize()
@@ -203,6 +235,7 @@ def app_env(demo: Demo, scripted: bool) -> dict[str, str]:
 
 def start_app(demo: Demo, scripted: bool) -> None:
     procs.stop(demo.proc)
+    stop_siblings(demo)
     if procs.port_busy(demo.app_port):
         owner = procs.port_owner(demo.app_port)
         raise SystemExit(f"port {demo.app_port} is taken by something else ({owner or 'unknown process'}); "
@@ -357,10 +390,10 @@ def reset(demo: Demo) -> None:
     forget_agent(project_id, demo.agent)
     ui.ok(f"{demo.agent} registration and audit rows deleted")
     forget_assistant_chats(project_id)
-    if demo.start:
-        _register_and_put_policy(demo, REFERENCE / demo.start / "policy")
     if app_post(demo, "/api/admin/reset"):
         ui.ok("app state reset (services, chats)")
+    if demo.start:
+        _register_and_put_policy(demo, REFERENCE / demo.start / "policy")
     if not demo.workspace:
         extra = sorted(p.name for p in demo.dir.iterdir()
                        if p.name not in {".env", ".venv", "__pycache__", "users.yaml", "pyproject.toml", "uv.lock",

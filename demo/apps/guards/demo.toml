@@ -23,7 +23,9 @@ ui = "ui"
 ui_build = "shipyard/web"
 
 [env]
-SHIPYARD_SCENARIO = "guards"    # payments leaks its card-processor key in its logs; prod is in a change freeze
+# Payments leaks its card-processor key in its logs; prod is in a change freeze.
+# A Shipyard setting (like SHIPYARD_MODEL), not a hexgate one, hence no HEXGATE_ prefix.
+SHIPYARD_SCENARIO = "guards"
 
 [prompts]
 scene1_user = "sam"

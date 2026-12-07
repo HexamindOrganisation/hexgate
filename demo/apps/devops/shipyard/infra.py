@@ -24,8 +24,11 @@ ENVS = ("staging", "prod")
 # Which story the app tells (demo.toml's [env]). "guards": the guards demo, where
 # payments prints its card-processor key in its logs and prod is in a change freeze.
 # Read from the folder's .env too, so `python -m shipyard.smoke` tells the same story.
-SCENARIO = os.environ.get("SHIPYARD_SCENARIO") or dotenv_values(Path(__file__).parents[1] / ".env").get(
-    "SHIPYARD_SCENARIO", ""
+# A value set in the environment, even empty, wins over the file.
+SCENARIO = (
+    os.environ["SHIPYARD_SCENARIO"]
+    if "SHIPYARD_SCENARIO" in os.environ
+    else dotenv_values(Path(__file__).parents[1] / ".env").get("SHIPYARD_SCENARIO") or ""
 )
 
 # The key payments leaks in its boot log, built at runtime so no Stripe-shaped

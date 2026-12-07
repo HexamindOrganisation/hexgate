@@ -22,12 +22,13 @@ How to run it: `./demo/run guards` (see [README.md](README.md)).
 ## Setup
 
 - `./demo/run guards`. It runs the Shipyard app (`apps/devops`) with
-  `SHIPYARD_SCENARIO=guards` (in `~/shipyard/.env`), so payments leaks its key
+  `SHIPYARD_SCENARIO=guards` (written to `~/shipyard/.env`; the DevOps demo
+  writes `devops` there), so payments leaks its key
   in its prod logs and the activity feed shows the freeze. It starts from the
   DevOps demo's filmed take: `agent.py` wrapped with `HexgateRunner`, registered,
   and its policy saved (`reference/guards/start/`).
 - It shares the DevOps demo's app folder (`~/shipyard`), port 3000 and project
-  **shipyard**: run one of the two at a time.
+  **shipyard**: one runs at a time, and starting either stops the other's app.
 - `OPENAI_API_KEY=` in `demo/.env`. Without it the kit offers the scripted
   model, which plays the same scenes.
 - Claude Code's hexgate MCP login must include the project **shipyard** (see
@@ -112,7 +113,9 @@ Subtitles:
 
 ### 04 · Same question, nothing leaks
 
-1. Sam asks the same question again.
+1. Click **New chat** in the copilot first: scene 01's chat still holds the
+   unredacted logs and the reply that quoted the key, and the model would read
+   them again. Then Sam asks the same question.
 2. `get_logs` runs; `secret_scrubber` strips the key from the result before
    the model sees it. The copilot explains the 401s without the key.
 3. The activity feed: *"secret_scrubber on get_logs: redacted 1 secret(s):
@@ -165,8 +168,9 @@ Starts from: `./demo/run secure guards` (its policy has the `guards:` block).
 1. Dashboard → Policies → `policy.yaml`: the top-level `guards:` block lists
    the three guards, each `enabled: true`.
 2. Set `secret_scrubber` to `enabled: false` and save.
-3. Ask scene 01's question again: the key is back in the chat, with no
-   redeploy. Set it back to `true` and save.
+3. Click **New chat**, and ask scene 01's question again: the key is back in
+   the chat, with no redeploy. Set it back to `true`, save, and start a new
+   chat before going on.
 
 The policy can switch a guard on or off; what the guard does stays in code.
 
