@@ -1,0 +1,31 @@
+# How the demo kit (demo/kit) runs this demo: SCENARIO_GUARDS.md.
+#
+# Shipyard again (apps/devops), one step later: the copilot is already checked by
+# hexgate's policy (devops' filmed take), and this demo adds guards, the checks a
+# policy can't express. Same app folder and project as devops, so run one of the
+# two at a time.
+
+key = "guards"
+title = "Guards: what a policy can't see, in Shipyard"
+app = "devops"                  # runs apps/devops
+start = "guards/start"          # reference/guards/start: devops' secured copilot and its policy
+workspace = "~/shipyard"
+project = "shipyard"
+agent = "ops_copilot"
+register = "agent:copilot"
+agent_file = "agent.py"
+reference = "guards"            # demo/reference/guards: start/, agent_secured.py, policy/
+package = "shipyard"
+app_command = ["python", "-m", "shipyard"]
+app_port = 3000
+app_url = "http://localhost:3000"
+ui = "ui"
+ui_build = "shipyard/web"
+
+[env]
+SHIPYARD_SCENARIO = "guards"    # payments leaks its card-processor key in its logs; prod is in a change freeze
+
+[prompts]
+scene1_user = "sam"
+scene1 = "Payments is failing in prod. Check its logs: which card-processor key did it boot with?"
+claude = """agent.py is Shipyard's ops copilot, already checked by hexgate against the policy of project "shipyard". Two things still slip through. Payments' logs can carry live credentials, and the copilot repeats them in the chat. And prod is in a change freeze (shipyard.infra.active_freeze()) that it ignores. Add hexgate guards: strip credentials from every tool result before the model sees them, refuse any call whose arguments carry one, and add a change_freeze guard that refuses prod deploys during a freeze unless the version is tagged -hotfix. Show what the guards do in Shipyard's activity feed, then register the agent again so its guards show on the platform."""

@@ -10,7 +10,7 @@ import sys
 import tomllib
 import urllib.request
 import webbrowser
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from kit import platform, procs, ui
@@ -38,6 +38,12 @@ class Demo:
     ui: str = ""  # the app's web UI source (a Vite project), relative to src
     ui_build: str = ""  # where that UI builds to, relative to src; the app serves it
     film: dict | None = None  # [film] in demo.toml: how ./demo/run film films it
+    env: dict[str, str] = field(default_factory=dict)  # [env] in demo.toml: extra env for the app
+    # A take (reference/<start>/: agent.py + policy/) the demo starts from instead
+    # of the unprotected app: its agent.py is committed as the app's start, and
+    # prepare/reset register it and save its policy. For a demo that continues
+    # another one (guards continues devops, secured).
+    start: str = ""
 
     @property
     def dir(self) -> Path:
@@ -65,7 +71,9 @@ def all_demos() -> list[Demo]:
     out = []
     for toml in sorted(APPS.glob("*/demo.toml")):
         d = tomllib.loads(toml.read_text())
-        out.append(Demo(src=toml.parent, prompts=d.pop("prompts", {}), **d))
+        # `app = "devops"`: this demo runs another demo's app (its folder in apps/).
+        src = APPS / d.pop("app") if "app" in d else toml.parent
+        out.append(Demo(src=src, prompts=d.pop("prompts", {}), **d))
     return out
 
 
@@ -95,9 +103,10 @@ def _write_app_env(demo: Demo, project_id: str, key: str) -> None:
         f"OPENAI_API_KEY={openai}\n"
         f"HEXGATE_API_KEY={key}\n"
         f"HEXGATE_API_URL={API}\n"
-        "HEXGATE_OTLP_ENDPOINT=http://localhost:4318/v1/traces\n"
+        "HEXGATE_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces\n"
         f"HEXGATE_PROJECT_ID={project_id}\n"
         "OPENAI_AGENTS_DISABLE_TRACING=1\n"
+        + "".join(f"{k}={v}\n" for k, v in demo.env.items())
     )
 
 
@@ -107,7 +116,7 @@ def ensure_key(demo: Demo, api: Api) -> str:
     if env.get("HEXGATE_PROJECT_ID") == project_id and env.get("HEXGATE_API_KEY"):
         # Still valid? The collector checks the key against Postgres.
         req = urllib.request.Request(
-            "http://localhost:4318/v1/traces",
+            "http://127.0.0.1:4318/v1/traces",
             data=b"{}",
             method="POST",
             headers={
@@ -171,6 +180,8 @@ def sync_workspace(demo: Demo) -> None:
     shutil.copytree(demo.src, d, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns(".venv", "__pycache__", ".env", "demo.toml",
                                                   "node_modules", *([demo.ui] if demo.ui else [])))
+    if demo.start:
+        shutil.copyfile(REFERENCE / demo.start / "agent.py", d / demo.agent_file)
     py = d / "pyproject.toml"
     py.write_text(py.read_text().replace('path = "../../.."', f'path = "{REPO}"'))
     (d / ".gitignore").write_text(_GITIGNORE)
@@ -187,7 +198,7 @@ def sync_workspace(demo: Demo) -> None:
 
 def app_env(demo: Demo, scripted: bool) -> dict[str, str]:
     env = {f"{demo.package.upper()}_MODEL": "scripted"} if scripted else {}
-    return {**platform.tool_env(), **env}
+    return {**platform.tool_env(), **demo.env, **env}
 
 
 def start_app(demo: Demo, scripted: bool) -> None:
@@ -247,6 +258,8 @@ def prepare(demo: Demo, open_browser: bool = True) -> None:
         if not scripted:
             raise SystemExit("add OPENAI_API_KEY=... to demo/.env and run again.")
     start_app(demo, scripted)
+    if demo.start:
+        _register_and_put_policy(demo, REFERENCE / demo.start / "policy")
 
     if open_browser:
         webbrowser.open(demo.app_url)
@@ -333,7 +346,7 @@ def reset(demo: Demo) -> None:
         sync_workspace(demo)
     else:
         shutil.copyfile(demo.ref / "agent_original.py", demo.dir / demo.agent_file)
-    ui.ok(f"{demo.agent_file} restored (unprotected)")
+    ui.ok(f"{demo.agent_file} restored ({'as ' + demo.start + ' left it' if demo.start else 'unprotected'})")
     if not platform.is_up():
         ui.warn("platform not running: policy, registration, audit rows and assistant chats not touched")
         return
@@ -344,6 +357,8 @@ def reset(demo: Demo) -> None:
     forget_agent(project_id, demo.agent)
     ui.ok(f"{demo.agent} registration and audit rows deleted")
     forget_assistant_chats(project_id)
+    if demo.start:
+        _register_and_put_policy(demo, REFERENCE / demo.start / "policy")
     if app_post(demo, "/api/admin/reset"):
         ui.ok("app state reset (services, chats)")
     if not demo.workspace:
@@ -366,7 +381,12 @@ def secure(demo: Demo, take: str | None = None) -> None:
     ui.step(f"secure {demo.key} with {'the take ' + take if take else 'the reference answer'}")
     shutil.copyfile(src / "agent.py" if take else src / "agent_secured.py", demo.dir / demo.agent_file)
     ui.ok(f"{demo.agent_file} wrapped with HexgateRunner")
-    env = {**os.environ, **platform.tool_env(), **read_env(demo.dir / ".env")}
+    _register_and_put_policy(demo, src / "policy")
+
+
+def _register_and_put_policy(demo: Demo, policy: Path) -> None:
+    """Register the agent in agent.py as it is now, then save `policy`."""
+    env = {**os.environ, **platform.tool_env(), **demo.env, **read_env(demo.dir / ".env")}
     r = subprocess.run(
         [str(demo.dir / ".venv/bin/hexgate"), "register", "--agent", demo.register],
         cwd=demo.dir,
@@ -378,7 +398,7 @@ def secure(demo: Demo, take: str | None = None) -> None:
         ui.fail("hexgate register failed:\n" + (r.stderr or r.stdout)[-1500:])
         raise SystemExit(1)
     ui.ok(f"{demo.agent} registered")
-    put_policy(demo, src / "policy")
+    put_policy(demo, policy)
 
 
 def put_policy(demo: Demo, policy: Path) -> None:
