@@ -106,33 +106,95 @@ export function splitImportRef(ref: string): {
   return { path: ref.slice(0, at), name: ref.slice(at + 1) || null };
 }
 
-/** What a file offers an importer. */
-export interface ImportFacts {
+/** One scope an import can bring: a whole file's top level, or one export. */
+export interface ImportScope {
+  /** Whether it declares `boundary:`: an import may only grant, the ceiling
+   * belongs to the importing file. */
+  boundary: boolean;
+  /** The entries of its own `import:` list, as written. */
+  imports: string[];
+}
+
+/** What a file offers an importer, and what of it the SDK refuses to import
+ * (hexgate/security/compose/imports.py). Its top level is the scope a
+ * whole-file import brings. */
+export interface ImportFacts extends ImportScope {
   /** False when it declares `agents:`: the SDK imports leaf files only. */
   leaf: boolean;
+  /** The agent-level block it declares, `guards:` or `usage:`, which no
+   * import may bring, whole file or export. Null when it declares neither. */
+  agentLevel: "guards" | "usage" | null;
   /** The names of its `export:` block; null when the file doesn't parse, so
    * nothing can be said about them. */
   exports: string[] | null;
+  /** Each export's own scope, by name. */
+  exportScopes: Readonly<Record<string, ImportScope>>;
 }
 
-export function importFacts(content: string): ImportFacts {
+function asMap(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
+}
+
+function scopeOf(map: Record<string, unknown>): ImportScope {
+  return {
+    // `boundary:` left empty is null, which the SDK reads as no boundary.
+    boundary: map.boundary != null,
+    imports: Array.isArray(map.import)
+      ? map.import.filter((r): r is string => typeof r === "string")
+      : [],
+  };
+}
+
+function readFacts(content: string): ImportFacts {
   try {
-    const doc = load(content);
-    const map =
-      doc && typeof doc === "object" && !Array.isArray(doc)
-        ? (doc as Record<string, unknown>)
-        : {};
-    const exp = map.export;
+    const map = asMap(load(content)) ?? {};
+    const exp = asMap(map.export) ?? {};
+    const guards = asMap(map.guards);
     return {
+      ...scopeOf(map),
       leaf: map.agents === undefined,
-      exports:
-        exp && typeof exp === "object" && !Array.isArray(exp)
-          ? Object.keys(exp).sort()
-          : [],
+      // An empty `guards: {}` declares nothing, for the SDK too.
+      agentLevel:
+        guards && Object.keys(guards).length > 0
+          ? "guards"
+          : map.usage != null
+            ? "usage"
+            : null,
+      exports: Object.keys(exp).sort(),
+      exportScopes: Object.fromEntries(
+        Object.entries(exp).map(([name, v]) => [name, scopeOf(asMap(v) ?? {})]),
+      ),
     };
   } catch {
-    return { leaf: true, exports: null };
+    return {
+      boundary: false,
+      imports: [],
+      leaf: true,
+      agentLevel: null,
+      exports: null,
+      exportScopes: {},
+    };
   }
+}
+
+/** Facts already read, by content: each keystroke asks again for every file
+ * of the project, and only the one typed in has changed. */
+const factsCache = new Map<string, ImportFacts>();
+const FACTS_CACHE_SIZE = 500;
+
+export function importFacts(content: string): ImportFacts {
+  let facts = factsCache.get(content);
+  if (!facts) {
+    facts = readFacts(content);
+    // The oldest first: a Map iterates in insertion order.
+    if (factsCache.size >= FACTS_CACHE_SIZE) {
+      factsCache.delete(factsCache.keys().next().value!);
+    }
+    factsCache.set(content, facts);
+  }
+  return facts;
 }
 
 /** The project path an `import:` entry of `fromFile` names, resolved as the
@@ -154,23 +216,4 @@ export function resolveImportPath(
     }
   }
   return parts.length ? parts.join("/") : null;
-}
-
-/** How `fromFile` names `target` in an `import:` list: the path relative to
- * its own directory, the inverse of `resolveImportPath`. */
-export function relativeImportPath(fromFile: string, target: string): string {
-  const from = fromFile.split("/").slice(0, -1);
-  const to = target.split("/");
-  let common = 0;
-  while (
-    common < from.length &&
-    common < to.length - 1 &&
-    from[common] === to[common]
-  ) {
-    common++;
-  }
-  return [
-    ...Array<string>(from.length - common).fill(".."),
-    ...to.slice(common),
-  ].join("/");
 }

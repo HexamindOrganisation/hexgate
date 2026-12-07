@@ -12,16 +12,18 @@ import {
   completionStatus,
   startCompletion,
 } from "@codemirror/autocomplete";
+import { yaml } from "@codemirror/lang-yaml";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 
-import type { ImportFacts } from "@/lib/imports";
+import { importFacts, type ImportFacts } from "@/lib/imports";
 import {
   importCompletions,
   importItemAt,
   importLinks,
   importRefs,
   importTarget,
+  listAt,
   listSiblings,
   setImportContext,
 } from "./importLinks";
@@ -31,17 +33,20 @@ function at(marked: string): [string, number] {
   return [marked.replace("|", ""), marked.indexOf("|")];
 }
 
-const LEAF: ImportFacts = { leaf: true, exports: [] };
+const LEAF = importFacts("tools: {}\n");
 
 /** A project: the entry, two leaf caps (one with exports), a nested leaf,
  * and a file declaring agents. */
 const FILES = new Map<string, ImportFacts>([
-  ["policy.yaml", { leaf: false, exports: [] }],
+  ["policy.yaml", importFacts("agents:\n  bot: {}\n")],
   ["caps/read.yaml", LEAF],
-  ["caps/refund.yaml", { leaf: true, exports: ["billing", "support"] }],
+  [
+    "caps/refund.yaml",
+    importFacts("export:\n  billing: {tools: {}}\n  support: {tools: {}}\n"),
+  ],
   ["caps/deep/net.yaml", LEAF],
   ["shared/base.yaml", LEAF],
-  ["teams/ops.yaml", { leaf: false, exports: [] }],
+  ["teams/ops.yaml", importFacts("agents:\n  ops: {}\n")],
 ]);
 
 describe("importItemAt", () => {
@@ -114,6 +119,43 @@ agents:
   it("returns what it can of a broken document", () => {
     expect(() => importRefs("import: [caps/a.yaml\n  : :")).not.toThrow();
   });
+
+  it("skips an empty entry, which names nothing", () => {
+    expect(importRefs('import:\n  - ""\n')).toEqual([]);
+    expect(importRefs('import:\n  - "\n')).toEqual([]);
+    expect(importRefs("import: ['', a.yaml]\n").map((r) => r.ref)).toEqual([
+      "a.yaml",
+    ]);
+  });
+
+  it("reads past a pair with no key", () => {
+    const text = ": x\nexport:\n  : {import: [a.yaml]}\nimport: [b.yaml]\n";
+    expect(importRefs(text).map((r) => [r.ref, r.scope])).toEqual([
+      ["a.yaml", ""],
+      ["b.yaml", null],
+    ]);
+  });
+
+  it("reads a quoted entry still being typed", () => {
+    const [ref] = importRefs('import:\n  - "caps/re');
+    expect(ref.ref).toBe("caps/re");
+  });
+
+  it("tells the export whose list an entry is in", () => {
+    const text = `import: [a.yaml]
+export:
+  billing:
+    import: [b.yaml]
+agents:
+  bot:
+    import: [c.yaml]
+`;
+    expect(importRefs(text).map((r) => [r.ref, r.scope])).toEqual([
+      ["a.yaml", null],
+      ["b.yaml", "billing"],
+      ["c.yaml", null],
+    ]);
+  });
 });
 
 describe("listSiblings", () => {
@@ -129,6 +171,22 @@ describe("listSiblings", () => {
 
   it("finds none outside a list", () => {
     expect(listSiblings(...at("version: 1|\n"))).toEqual([]);
+    expect(listAt(...at("version: 1|\n")).scope).toBeNull();
+  });
+
+  it("finds the siblings of a list that is the document itself", () => {
+    expect(listAt(...at("- a.yaml\n- |"))).toEqual({
+      siblings: ["a.yaml"],
+      scope: null,
+    });
+  });
+
+  it("tells the export the list belongs to", () => {
+    const [text, pos] = at("export:\n  billing:\n    import: [a.yaml, |]\n");
+    expect(listAt(text, pos)).toEqual({
+      siblings: ["a.yaml"],
+      scope: "billing",
+    });
   });
 });
 
@@ -168,6 +226,91 @@ describe("importTarget", () => {
     expect(importTarget(ctx, "../teams/ops.yaml").problem).toBe(
       "teams/ops.yaml declares agents:, and only leaf files can be imported",
     );
+  });
+
+  describe("what else the SDK refuses", () => {
+    const files = new Map(FILES)
+      .set(
+        "caps/guarded.yaml",
+        importFacts("guards:\n  pii: {enabled: true}\n"),
+      )
+      .set("caps/metered.yaml", importFacts("usage: {on_unavailable: deny}\n"))
+      .set(
+        "caps/capped.yaml",
+        importFacts(
+          "boundary: {tools: {}}\nexport:\n  open: {tools: {}}\n  shut:\n    boundary: {tools: {}}\n",
+        ),
+      )
+      // a.yaml -> b.yaml -> a.yaml, and up.yaml back to the entry.
+      .set("caps/a.yaml", importFacts("import: [b.yaml]\n"))
+      .set("caps/b.yaml", importFacts("import: [a.yaml]\n"))
+      .set("caps/up.yaml", importFacts("import: [../policy.yaml]\n"))
+      .set(
+        "caps/dangling.yaml",
+        importFacts("import: [nowhere.yaml, nowhere.yaml#x, ../../out.yaml]\n"),
+      )
+      .set(
+        "caps/self.yaml",
+        importFacts("import: [self.yaml#x]\nexport:\n  x: {tools: {}}\n"),
+      );
+    const from = (file: string) => ({ file, files });
+
+    it("a file declaring guards: or usage:", () => {
+      expect(importTarget(from("policy.yaml"), "caps/guarded.yaml")).toEqual({
+        path: "caps/guarded.yaml",
+        problem:
+          "caps/guarded.yaml declares guards:, which can't be imported: it belongs in the entry file",
+      });
+      // Not by export either: the block is the file's.
+      expect(
+        importTarget(from("policy.yaml"), "caps/metered.yaml#x").problem,
+      ).toContain("declares usage:");
+    });
+
+    it("a boundary: in what the import brings", () => {
+      expect(
+        importTarget(from("policy.yaml"), "caps/capped.yaml").problem,
+      ).toBe(
+        "caps/capped.yaml declares boundary:, and an import may only grant: the boundary belongs in this file",
+      );
+      expect(
+        importTarget(from("policy.yaml"), "caps/capped.yaml#shut").problem,
+      ).toContain("caps/capped.yaml#shut declares boundary:");
+      // An export with no boundary of its own brings none.
+      expect(
+        importTarget(from("policy.yaml"), "caps/capped.yaml#open").problem,
+      ).toBeNull();
+    });
+
+    it("an import leading back to the open file", () => {
+      expect(importTarget(from("caps/a.yaml"), "b.yaml").problem).toBe(
+        "This import leads back to caps/a.yaml: a cycle",
+      );
+      expect(importTarget(from("caps/read.yaml"), "read.yaml").problem).toBe(
+        "This import leads back to caps/read.yaml: a cycle",
+      );
+      // The entry, reached by any path.
+      expect(importTarget(from("policy.yaml"), "caps/up.yaml").problem).toBe(
+        "This import leads back to policy.yaml: a cycle",
+      );
+      // A file elsewhere in a loop is not this file's cycle.
+      expect(importTarget(from("caps/read.yaml"), "a.yaml").problem).toBeNull();
+      // A chain into missing files or out of the project ends there.
+      expect(
+        importTarget(from("caps/read.yaml"), "dangling.yaml").problem,
+      ).toBeNull();
+    });
+
+    it("counts a cycle from the export the list is in, as the SDK does", () => {
+      // An export of the file itself is another scope: no cycle.
+      expect(
+        importTarget(from("caps/self.yaml"), "self.yaml#x").problem,
+      ).toBeNull();
+      // From the list of export x, importing x again is one.
+      expect(
+        importTarget(from("caps/self.yaml"), "self.yaml#x", "x").problem,
+      ).toBe("This import leads back to caps/self.yaml: a cycle");
+    });
   });
 });
 
@@ -252,6 +395,40 @@ describe("importCompletions", () => {
     expect(complete("import: [read.yaml#|", "caps/read.yaml")).toBeNull();
   });
 
+  it("leaves out what the SDK refuses, and a file importable by export only ends at #", () => {
+    const files = new Map(FILES)
+      .set(
+        "more/guarded.yaml",
+        importFacts("guards:\n  pii: {enabled: true}\n"),
+      )
+      .set(
+        "more/capped.yaml",
+        importFacts(
+          "boundary: {tools: {}}\nexport:\n  open: {tools: {}}\n  shut:\n    boundary: {tools: {}}\n",
+        ),
+      )
+      .set("more/loop.yaml", importFacts("import: [../caps/read.yaml]\n"));
+    const run = (marked: string, file: string) => {
+      const [doc, pos] = at(marked);
+      const ready = EditorState.create({ doc, extensions: importLinks }).update(
+        {
+          effects: setImportContext.of({ file, files, open: () => {} }),
+        },
+      ).state;
+      return importCompletions(new CompletionContext(ready, pos, false));
+    };
+    const level = run("import: [../more/|", "caps/read.yaml");
+    // guarded.yaml never; loop.yaml would import caps/read.yaml back.
+    expect(level?.options.map((o) => [o.label, o.detail])).toEqual([
+      ["../more/capped.yaml", "#open"],
+    ]);
+    expect(
+      run("import: [more/capped.yaml#|", "policy.yaml")?.options.map(
+        (o) => o.label,
+      ),
+    ).toEqual(["open"]);
+  });
+
   it("offers nothing before it knows the open file", () => {
     const [doc, pos] = at("import: [|");
     const state = EditorState.create({ doc, extensions: importLinks });
@@ -262,10 +439,10 @@ describe("importCompletions", () => {
 
   it("offers no export, and shows none, for a file that doesn't parse", () => {
     // Its exports are unknown (null): nothing after #, nothing beside it.
-    const files = new Map(FILES).set("caps/broken.yaml", {
-      leaf: true,
-      exports: null,
-    });
+    const files = new Map(FILES).set(
+      "caps/broken.yaml",
+      importFacts("tools: [\n"),
+    );
     const [doc, pos] = at("import: [caps/broken.yaml#|");
     const ready = EditorState.create({ doc, extensions: importLinks }).update({
       effects: setImportContext.of({
@@ -365,6 +542,36 @@ description: caps/read.yaml
       "teams/ops.yaml declares agents:, and only leaf files can be imported" +
         " · Ctrl+click to open teams/ops.yaml",
     ]);
+  });
+
+  it("keeps the links with an empty entry in a list", () => {
+    // An empty mark would throw, and CodeMirror would then drop the plugin.
+    for (const doc of [
+      'import:\n  - caps/read.yaml\n  - ""\n',
+      'import:\n  - caps/read.yaml\n  - "',
+    ]) {
+      const v = mount(doc);
+      expect(v.dom.querySelector(".cm-import-link")?.textContent).toBe(
+        "caps/read.yaml",
+      );
+      v.dispatch({ changes: { from: 0, insert: "# a comment\n" } });
+      expect(v.dom.querySelector(".cm-import-link")?.textContent).toBe(
+        "caps/read.yaml",
+      );
+      v.destroy();
+      view = null;
+    }
+  });
+
+  it("reads the editor's own tree when it has the YAML language", () => {
+    const v = mount(DOC, () => {}, [yaml()]);
+    expect(
+      [...v.dom.querySelectorAll(".cm-import-link")].map((e) => e.textContent),
+    ).toEqual(["caps/read.yaml", "caps/refund.yaml#billing"]);
+    v.dispatch({ changes: { from: 9, to: 23, insert: "shared/base.yaml" } });
+    expect(v.dom.querySelector(".cm-import-link")?.textContent).toBe(
+      "shared/base.yaml",
+    );
   });
 
   it("draws nothing before it knows the open file", () => {
@@ -514,10 +721,70 @@ description: caps/read.yaml
       await vi.waitFor(() => expect(completionStatus(v.state)).not.toBeNull());
     });
 
+    it("writes a file importable by export only up to its #, then offers the exports", async () => {
+      const v = mount("import: [more/cap", () => {}, [indentWithTab]);
+      const files = new Map(FILES).set(
+        "more/capped.yaml",
+        importFacts("boundary: {tools: {}}\nexport:\n  open: {tools: {}}\n"),
+      );
+      v.dispatch({
+        effects: setImportContext.of({
+          file: "policy.yaml",
+          files,
+          open: () => {},
+        }),
+      });
+      await openList(v);
+      expect(tab(v)).toBe(true);
+      expect(v.state.doc.toString()).toBe("import: [more/capped.yaml#");
+      await vi.waitFor(() => expect(completionStatus(v.state)).not.toBeNull());
+    });
+
     it("indents as before with no list open", () => {
       const v = mount("a:\nb", () => {}, [indentWithTab]);
       expect(tab(v)).toBe(true);
       expect(v.state.doc.toString()).toBe("a:\nb  ");
+    });
+  });
+
+  describe("other keys", () => {
+    const press = (v: EditorView, key: string, init: KeyboardEventInit = {}) =>
+      runScopeHandlers(
+        v,
+        new KeyboardEvent("keydown", { key, ...init }),
+        "editor",
+      );
+
+    it("opens the list with Ctrl-Space in an import list only", async () => {
+      const outside = mount("description: ca");
+      expect(press(outside, " ", { ctrlKey: true })).toBe(false);
+      outside.destroy();
+      const v = mount("import: [ca");
+      expect(press(v, " ", { ctrlKey: true })).toBe(true);
+      await vi.waitFor(() => expect(completionStatus(v.state)).toBe("active"));
+    });
+
+    it("leaves Enter to the editor while the list is open", async () => {
+      const v = mount("import: [caps/rea");
+      startCompletion(v);
+      await vi.waitFor(() => expect(completionStatus(v.state)).toBe("active"));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(press(v, "Enter")).toBe(false);
+      expect(v.state.doc.toString()).toBe("import: [caps/rea");
+    });
+
+    it("moves through the list and closes it", async () => {
+      const v = mount("import: [caps/");
+      startCompletion(v);
+      await vi.waitFor(() => expect(completionStatus(v.state)).toBe("active"));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      for (const key of ["ArrowDown", "ArrowUp", "PageDown", "PageUp"]) {
+        expect(press(v, key)).toBe(true);
+      }
+      expect(press(v, "Escape")).toBe(true);
+      expect(completionStatus(v.state)).toBeNull();
+      // Closed, the arrows are the cursor's again.
+      expect(press(v, "ArrowDown")).toBe(false);
     });
   });
 });

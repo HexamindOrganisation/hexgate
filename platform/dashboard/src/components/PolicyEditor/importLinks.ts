@@ -7,7 +7,8 @@
  *     of its `export:` block), the path relative to the open file.
  *   * An entry the SDK would refuse gets a wavy amber underline and says why:
  *     no such file, a path leaving the project, the entry file, a file that
- *     declares `agents:`, or an export the file doesn't have.
+ *     declares `agents:`, `guards:` or `usage:`, an export the file doesn't
+ *     have, a `boundary:` in what it brings, or a cycle back to the open file.
  *   * Typing in a list completes one level of the tree at a time (folders,
  *     then the files in them), and after `#`, the file's exports. It leaves
  *     out what the SDK refuses to import and what the list already holds.
@@ -19,11 +20,15 @@
 import {
   acceptCompletion,
   autocompletion,
+  closeCompletion,
+  moveCompletionSelection,
   startCompletion,
   type Completion,
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import type { Tree } from "@lezer/common";
 import { parser } from "@lezer/yaml";
 import {
   Prec,
@@ -97,37 +102,79 @@ export interface ImportRef {
   from: number;
   to: number;
   ref: string;
+  /** The export whose list it is in (`export: {name: {import: […]}}`); null
+   * for any other list. The SDK walks an export's imports from that export,
+   * so a cycle is counted from it. */
+  scope: string | null;
 }
 
 type ScalarNode = { name: string; from: number; to: number };
+type SyntaxNode = ReturnType<Tree["resolveInner"]>;
 
-function refOf(text: string, n: ScalarNode): ImportRef | null {
-  if (n.name === "Literal") {
-    return { from: n.from, to: n.to, ref: text.slice(n.from, n.to) };
+/** The text of an entry, its quotes left out; null for an empty one, which
+ * names nothing and leaves nothing to mark. */
+function refOf(text: string, n: ScalarNode): Omit<ImportRef, "scope"> | null {
+  let { from, to } = n;
+  if (n.name === "QuotedLiteral") {
+    // A quote still open while typing (`- "ca`) has no closing one to drop,
+    // and runs on past its line: the entry is what the line holds.
+    if (to - from >= 2 && text[to - 1] === text[from]) {
+      to--;
+    } else {
+      const eol = text.indexOf("\n", from);
+      if (eol >= 0 && eol < to) to = eol;
+    }
+    from++;
+  } else if (n.name !== "Literal") {
+    return null;
   }
-  if (n.name === "QuotedLiteral" && n.to - n.from >= 2) {
-    return {
-      from: n.from + 1,
-      to: n.to - 1,
-      ref: text.slice(n.from + 1, n.to - 1),
-    };
+  return from < to ? { from, to, ref: text.slice(from, to) } : null;
+}
+
+function keyOf(text: string, pair: SyntaxNode): string | null {
+  const key = pair.getChild("Key");
+  return key ? text.slice(key.from, key.to).trim() : null;
+}
+
+/** The export a list under `pair` (an `import:` pair) belongs to: the pair is
+ * in the body of `name` under the top-level `export:`. */
+function exportScope(text: string, pair: SyntaxNode): string | null {
+  const keys: string[] = [];
+  for (let n = pair.parent; n; n = n.parent) {
+    if (n.name === "Pair") keys.unshift(keyOf(text, n) ?? "");
   }
-  return null;
+  return keys.length === 2 && keys[0] === "export" ? keys[1] : null;
+}
+
+/** The document's syntax tree: the editor's own when it has the YAML
+ * language and has parsed this far, else a parse of `text`. */
+function treeOf(state: EditorState): Tree {
+  return (
+    ensureSyntaxTree(state, state.doc.length, 50) ??
+    parser.parse(state.doc.toString())
+  );
 }
 
 /** The entries of every `import:` list in the document, at any depth. */
-export function importRefs(text: string): ImportRef[] {
+export function importRefs(
+  text: string,
+  tree: Tree = parser.parse(text),
+): ImportRef[] {
   const out: ImportRef[] = [];
-  parser.parse(text).iterate({
+  tree.iterate({
     enter(node) {
-      if (node.name !== "Pair") return;
-      const key = node.node.getChild("Key");
-      if (!key || text.slice(key.from, key.to).trim() !== "import") return;
-      for (let v = key.nextSibling; v; v = v.nextSibling) {
+      if (node.name !== "Pair" || keyOf(text, node.node) !== "import") return;
+      const scope = exportScope(text, node.node);
+      // The key is there: it just read `import`.
+      for (
+        let v = node.node.getChild("Key")!.nextSibling;
+        v;
+        v = v.nextSibling
+      ) {
         if (v.name === "FlowSequence" || v.name === "BlockSequence") {
           for (const item of v.getChildren("Item")) {
             const ref = item.firstChild && refOf(text, item.firstChild);
-            if (ref) out.push(ref);
+            if (ref) out.push({ ...ref, scope });
           }
         }
       }
@@ -136,30 +183,104 @@ export function importRefs(text: string): ImportRef[] {
   return out;
 }
 
-/** The other entries of the list `pos` is in, as written. */
-export function listSiblings(text: string, pos: number): string[] {
-  for (
-    let n: ReturnType<ReturnType<typeof parser.parse>["resolveInner"]> | null =
-      parser.parse(text).resolveInner(pos, -1);
-    n;
-    n = n.parent
-  ) {
+/** The other entries of the list `pos` is in, as written, and the export
+ * the list belongs to. */
+export function listAt(
+  text: string,
+  pos: number,
+  tree: Tree = parser.parse(text),
+): { siblings: string[]; scope: string | null } {
+  for (let n: SyntaxNode | null = tree.resolveInner(pos, -1); n; n = n.parent) {
     if (n.name !== "FlowSequence" && n.name !== "BlockSequence") continue;
-    const out: string[] = [];
+    const siblings: string[] = [];
     for (const item of n.getChildren("Item")) {
       const ref = item.firstChild && refOf(text, item.firstChild);
-      if (ref && !(ref.from <= pos && pos <= ref.to)) out.push(ref.ref);
+      if (ref && !(ref.from <= pos && pos <= ref.to)) siblings.push(ref.ref);
     }
-    return out;
+    const pair = n.parent?.name === "Pair" ? n.parent : null;
+    return { siblings, scope: pair ? exportScope(text, pair) : null };
   }
-  return [];
+  return { siblings: [], scope: null };
+}
+
+/** The other entries of the list `pos` is in, as written. */
+export function listSiblings(text: string, pos: number): string[] {
+  return listAt(text, pos).siblings;
+}
+
+type FilesContext = Pick<ImportContext, "file" | "files">;
+
+/** Whether importing `path` (`name` its export, or null for the whole file)
+ * from the list of `scope` in the open file leads back there, which the SDK
+ * refuses as a cycle: the open file is the entry, reached by any path (the
+ * SDK refuses any import of it), or this same file and scope. The imports
+ * read are those of each scope reached, from its own file's directory. */
+function leadsBack(
+  ctx: FilesContext,
+  path: string,
+  name: string | null,
+  scope: string | null,
+): boolean {
+  const start = `${ctx.file}#${scope ?? ""}`;
+  const back = (p: string, n: string | null) =>
+    ctx.file === ENTRY_FILE ? p === ENTRY_FILE : `${p}#${n ?? ""}` === start;
+  const seen = new Set<string>();
+  const walk = (p: string, n: string | null): boolean => {
+    if (back(p, n)) return true;
+    const key = `${p}#${n ?? ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    const facts = ctx.files.get(p);
+    const imports =
+      n === null ? facts?.imports : facts?.exportScopes[n]?.imports;
+    return (imports ?? []).some((ref) => {
+      const sub = splitImportRef(ref);
+      const subPath = resolveImportPath(p, sub.path);
+      return subPath !== null && walk(subPath, sub.name);
+    });
+  };
+  return walk(path, name);
+}
+
+/** What the SDK would refuse about importing `path`, a file of the project
+ * (`facts` what it offers), `name` its export or null for the whole file,
+ * from the list of `scope` in the open file; null when nothing. */
+function refusal(
+  ctx: FilesContext,
+  path: string,
+  facts: ImportFacts,
+  name: string | null,
+  scope: string | null,
+): string | null {
+  if (path === ENTRY_FILE) return "The entry file can't be imported";
+  if (!facts.leaf) {
+    return `${path} declares agents:, and only leaf files can be imported`;
+  }
+  if (facts.agentLevel) {
+    return `${path} declares ${facts.agentLevel}:, which can't be imported: it belongs in the entry file`;
+  }
+  if (name !== null && facts.exports !== null) {
+    if (!facts.exports.includes(name)) {
+      return `${path} has no export named ${name}`;
+    }
+  }
+  const brought = name === null ? facts : facts.exportScopes[name];
+  if (brought?.boundary) {
+    return `${name === null ? path : `${path}#${name}`} declares boundary:, and an import may only grant: the boundary belongs in this file`;
+  }
+  if (leadsBack(ctx, path, name, scope)) {
+    return `This import leads back to ${ctx.file}: a cycle`;
+  }
+  return null;
 }
 
 /** Where an entry of the open file leads: the file it names, when there is
- * one, and what the SDK would refuse about the entry, when anything. */
+ * one, and what the SDK would refuse about the entry, when anything. `scope`
+ * is the export whose list holds the entry (null for any other list). */
 export function importTarget(
-  ctx: Pick<ImportContext, "file" | "files">,
+  ctx: FilesContext,
   ref: string,
+  scope: string | null = null,
 ): { path: string | null; problem: string | null } {
   const { path: written, name } = splitImportRef(ref);
   const path = resolveImportPath(ctx.file, written);
@@ -168,31 +289,15 @@ export function importTarget(
   }
   const facts = ctx.files.get(path);
   if (!facts) return { path: null, problem: `No file at ${path}` };
-  if (path === ENTRY_FILE) {
-    return { path, problem: "The entry file can't be imported" };
-  }
-  if (!facts.leaf) {
-    return {
-      path,
-      problem: `${path} declares agents:, and only leaf files can be imported`,
-    };
-  }
-  if (
-    name !== null &&
-    facts.exports !== null &&
-    !facts.exports.includes(name)
-  ) {
-    return { path, problem: `${path} has no export named ${name}` };
-  }
-  return { path, problem: null };
+  return { path, problem: refusal(ctx, path, facts, name, scope) };
 }
 
 function decorate(state: EditorState, refs: ImportRef[]): DecorationSet {
   const ctx = state.field(importContext);
   if (!ctx) return Decoration.none;
   return Decoration.set(
-    refs.map(({ from, to, ref }) => {
-      const { path, problem } = importTarget(ctx, ref);
+    refs.map(({ from, to, ref, scope }) => {
+      const { path, problem } = importTarget(ctx, ref, scope);
       const open = path ? `${MOD_KEY_LABEL}click to open ${path}` : null;
       return Decoration.mark({
         class: [
@@ -209,6 +314,9 @@ function decorate(state: EditorState, refs: ImportRef[]): DecorationSet {
 
 const plugin = ViewPlugin.fromClass(
   class {
+    // The tree the entries were read from: the editor parses as it goes, so
+    // the entries are read again only when it hands over a new tree.
+    tree: Tree;
     refs: ImportRef[];
     decorations: DecorationSet;
     // Ctrl/⌘ pressed or released while the pointer rests on the editor; a
@@ -216,7 +324,8 @@ const plugin = ViewPlugin.fromClass(
     onKey: (e: KeyboardEvent) => void;
     onBlur: () => void;
     constructor(view: EditorView) {
-      this.refs = importRefs(view.state.doc.toString());
+      this.tree = treeOf(view.state);
+      this.refs = importRefs(view.state.doc.toString(), this.tree);
       this.decorations = decorate(view.state, this.refs);
       this.onKey = (e) => syncModHeld(view, e.ctrlKey || e.metaKey);
       this.onBlur = () => syncModHeld(view, false);
@@ -232,8 +341,15 @@ const plugin = ViewPlugin.fromClass(
     update(u: ViewUpdate) {
       const ctxChanged =
         u.startState.field(importContext) !== u.state.field(importContext);
-      if (u.docChanged) this.refs = importRefs(u.state.doc.toString());
-      if (u.docChanged || ctxChanged) {
+      // A parse finished in the background brings a tree with no doc change.
+      const parsed = syntaxTree(u.startState) !== syntaxTree(u.state);
+      const tree = u.docChanged || parsed ? treeOf(u.state) : this.tree;
+      const treeChanged = tree !== this.tree;
+      if (treeChanged) {
+        this.tree = tree;
+        this.refs = importRefs(u.state.doc.toString(), tree);
+      }
+      if (treeChanged || ctxChanged) {
         this.decorations = decorate(u.state, this.refs);
       }
     }
@@ -253,7 +369,7 @@ const plugin = ViewPlugin.fromClass(
         const hit = this.refs.find((r) => r.from <= pos && pos <= r.to);
         if (!hit) return false;
         // A file opens even when the entry is wrong: it is where to look.
-        const { path } = importTarget(ctx, hit.ref);
+        const { path } = importTarget(ctx, hit.ref, hit.scope);
         if (!path) return false;
         e.preventDefault();
         ctx.open(path);
@@ -299,55 +415,96 @@ export function importItemAt(
   return null;
 }
 
-/** Whether the open file may import `path` whole: the SDK refuses the open
- * file itself (a cycle), the entry file, and a file declaring `agents:`. */
-function importable(ctx: ImportContext, path: string): boolean {
-  return (
-    path !== ctx.file &&
-    path !== ENTRY_FILE &&
-    (ctx.files.get(path)?.leaf ?? false)
-  );
+/** What the list of `scope` may take from `path`: the whole file, and the
+ * exports the SDK would import from there. Nothing from the open file itself,
+ * nor from a file the SDK refuses whatever is taken (the entry, one declaring
+ * `agents:`, `guards:` or `usage:`). */
+function offers(
+  ctx: ImportContext,
+  path: string,
+  scope: string | null,
+): { whole: boolean; exports: string[] } {
+  const facts = ctx.files.get(path);
+  const none = { whole: false, exports: [] };
+  if (!facts || path === ctx.file) return none;
+  if (path === ENTRY_FILE || !facts.leaf || facts.agentLevel) return none;
+  return {
+    whole: refusal(ctx, path, facts, null, scope) === null,
+    exports: (facts.exports ?? []).filter(
+      (name) => refusal(ctx, path, facts, name, scope) === null,
+    ),
+  };
 }
 
-/** Picking a folder writes it and opens its level at once. */
+/** Writes `insert` and opens the next level at once. */
+function writeAndContinue(
+  view: EditorView,
+  insert: string,
+  from: number,
+  to: number,
+) {
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length },
+  });
+  startCompletion(view);
+}
+
+/** Picking a folder writes it and opens its level. */
 function applyFolder(
   view: EditorView,
   completion: Completion,
   from: number,
   to: number,
 ) {
-  view.dispatch({
-    changes: { from, to, insert: completion.label },
-    selection: { anchor: from + completion.label.length },
-  });
-  startCompletion(view);
+  writeAndContinue(view, completion.label, from, to);
+}
+
+/** Picking a file that can only be imported by export writes it up to its
+ * `#` and offers the exports. */
+function applyExportsOnly(
+  view: EditorView,
+  completion: Completion,
+  from: number,
+  to: number,
+) {
+  writeAndContinue(view, `${completion.label}#`, from, to);
 }
 
 /** The level of the tree under `dir` written as `written` (the entry typed
  * so far, up to its last `/`): its folders holding something importable,
  * `../` when there is a level above, and the importable files not already
- * in the list. */
+ * in the list, from the list of `scope`. */
 function levelOptions(
   ctx: ImportContext,
   dir: string,
   written: string,
   taken: ReadonlySet<string>,
+  scope: string | null,
 ): Completion[] {
   const prefix = dir ? `${dir}/` : "";
   const folders = new Set<string>();
   const files: Completion[] = [];
   for (const path of [...ctx.files.keys()].sort()) {
-    if (!path.startsWith(prefix) || !importable(ctx, path)) continue;
+    if (!path.startsWith(prefix)) continue;
+    const { whole, exports } = offers(ctx, path, scope);
+    if (!whole && exports.length === 0) continue;
     const rest = path.slice(prefix.length);
     const slash = rest.indexOf("/");
     if (slash >= 0) {
       folders.add(rest.slice(0, slash));
-    } else if (!taken.has(path)) {
-      const exports = ctx.files.get(path)?.exports ?? [];
+    } else if (whole && !taken.has(path)) {
       files.push({
         label: written + rest,
         type: "file",
         detail: exports.length ? `#${exports.join(" #")}` : undefined,
+      });
+    } else if (!whole) {
+      files.push({
+        label: written + rest,
+        type: "file",
+        detail: `#${exports.join(" #")}`,
+        apply: applyExportsOnly,
       });
     }
   }
@@ -384,20 +541,22 @@ export function importCompletions(
   const text = cc.state.doc.toString();
   const item = importItemAt(text, cc.pos);
   if (!item) return null;
-  const siblings = listSiblings(text, cc.pos);
+  const { siblings, scope } = listAt(text, cc.pos, treeOf(cc.state));
 
   const hash = item.typed.indexOf("#");
   if (hash >= 0) {
     const written = item.typed.slice(0, hash);
     const path = resolveImportPath(ctx.file, written);
-    if (path === null || !importable(ctx, path)) return null;
+    if (path === null) return null;
+    const offered = offers(ctx, path, scope);
+    if (!offered.whole && offered.exports.length === 0) return null;
     const used = new Set(
       siblings
         .map(splitImportRef)
         .filter((s) => resolveImportPath(ctx.file, s.path) === path)
         .map((s) => s.name),
     );
-    const options = (ctx.files.get(path)?.exports ?? [])
+    const options = offered.exports
       .filter((name) => !used.has(name))
       .map((name) => ({ label: name, type: "property" }));
     return { from: item.from + hash + 1, options, validFor: /^[\w-]*$/ };
@@ -417,10 +576,34 @@ export function importCompletions(
   );
   return {
     from: item.from,
-    options: levelOptions(ctx, dir, written, taken),
+    options: levelOptions(ctx, dir, written, taken, scope),
     validFor: new RegExp(`^${escapeRegExp(written)}[\\w.-]*$`),
   };
 }
+
+/** Opens the list on request, only in an entry of an `import:` list: the key
+ * stays free everywhere else. */
+function startImportCompletion(view: EditorView): boolean {
+  const { state } = view;
+  if (!importItemAt(state.doc.toString(), state.selection.main.head)) {
+    return false;
+  }
+  return startCompletion(view);
+}
+
+/** The list's keys. Each declines while no list is open, so the key keeps
+ * its usual effect: Tab indents, the arrows move the cursor. */
+const COMPLETION_KEYS = [
+  { key: "Tab", run: acceptCompletion },
+  { key: "Escape", run: closeCompletion },
+  { key: "ArrowDown", run: moveCompletionSelection(true) },
+  { key: "ArrowUp", run: moveCompletionSelection(false) },
+  { key: "PageDown", run: moveCompletionSelection(true, "page") },
+  { key: "PageUp", run: moveCompletionSelection(false, "page") },
+  { key: "Ctrl-Space", run: startImportCompletion },
+  { mac: "Alt-`", run: startImportCompletion },
+  { mac: "Alt-i", run: startImportCompletion },
+];
 
 /** The links and completions; inert until `setImportContext` gives them a
  * context. */
@@ -428,10 +611,10 @@ export const importLinks = [
   importContext,
   modHeld,
   plugin,
-  autocompletion({ override: [importCompletions] }),
-  // Tab takes the highlighted completion while the list is open; with no list
-  // `acceptCompletion` declines and Tab indents as before.
-  Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }])),
+  // Not its default keys: Ctrl-Space would be taken anywhere in the YAML, and
+  // Enter would take the highlighted entry instead of breaking the line.
+  autocompletion({ override: [importCompletions], defaultKeymap: false }),
+  Prec.highest(keymap.of(COMPLETION_KEYS)),
   // The editor's base theme is a dark one, which would paint the list dark on
   // the light dashboard: draw it from the dashboard's own tokens, which follow
   // the mode.

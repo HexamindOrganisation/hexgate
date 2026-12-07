@@ -12,6 +12,8 @@
 import { describe, expect, it } from "vitest";
 import { render } from "@testing-library/react";
 
+import { importFacts } from "@/lib/imports";
+
 import { PolicyEditor } from "./PolicyEditor";
 
 describe("PolicyEditor", () => {
@@ -84,7 +86,7 @@ describe("PolicyEditor", () => {
           value={doc}
           onChange={() => {}}
           importFrom="policy.yaml"
-          importFiles={new Map([["caps/a.yaml", { leaf: true, exports: [] }]])}
+          importFiles={new Map([["caps/a.yaml", importFacts("tools: {}\n")]])}
           onOpenImport={() => {}}
         />,
       );

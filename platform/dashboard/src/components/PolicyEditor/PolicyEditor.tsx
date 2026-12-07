@@ -61,6 +61,9 @@ const BASIC_SETUP = {
   highlightActiveLineGutter: true,
   // Defer until we wire JSON-schema-driven completions.
   autocompletion: false,
+  // The import completion (./importLinks) brings the keys it needs; the
+  // default ones would take Ctrl-Space anywhere and Enter in an import list.
+  completionKeymap: false,
   // No meaningful bracket pairs in YAML.
   bracketMatching: false,
   closeBrackets: false,

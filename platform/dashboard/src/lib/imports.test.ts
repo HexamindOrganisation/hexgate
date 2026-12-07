@@ -4,7 +4,6 @@ import {
   composeAgentNames,
   importFacts,
   referencesImport,
-  relativeImportPath,
   resolveImportPath,
   rewriteImportPath,
   splitImportRef,
@@ -29,19 +28,68 @@ describe("splitImportRef", () => {
 });
 
 describe("importFacts", () => {
-  it("reads a leaf file's exports", () => {
+  it("reads a leaf file's exports, imports and boundaries", () => {
     expect(
-      importFacts("tools: {}\nexport:\n  support: {}\n  billing: {}\n"),
-    ).toEqual({ leaf: true, exports: ["billing", "support"] });
+      importFacts(
+        "tools: {}\nimport: [a.yaml]\nexport:\n  support: {import: [b.yaml]}\n  billing:\n    boundary: {tools: {}}\n",
+      ),
+    ).toEqual({
+      boundary: false,
+      imports: ["a.yaml"],
+      leaf: true,
+      agentLevel: null,
+      exports: ["billing", "support"],
+      exportScopes: {
+        support: { boundary: false, imports: ["b.yaml"] },
+        billing: { boundary: true, imports: [] },
+      },
+    });
   });
 
   it("says a file declaring agents is not a leaf", () => {
     expect(importFacts("agents:\n  bot: {}\n").leaf).toBe(false);
   });
 
+  it("notes the blocks the SDK refuses to import, as the SDK reads them", () => {
+    expect(importFacts("boundary: {tools: {}}\n").boundary).toBe(true);
+    expect(importFacts("guards:\n  pii: {enabled: true}\n").agentLevel).toBe(
+      "guards",
+    );
+    expect(importFacts("usage: {on_unavailable: deny}\n").agentLevel).toBe(
+      "usage",
+    );
+    // Left empty, they declare nothing.
+    expect(importFacts("boundary:\nguards: {}\nusage:\n")).toMatchObject({
+      boundary: false,
+      agentLevel: null,
+    });
+  });
+
   it("knows nothing of the exports of a file that doesn't parse", () => {
-    expect(importFacts("tools: [\n")).toEqual({ leaf: true, exports: null });
-    expect(importFacts("")).toEqual({ leaf: true, exports: [] });
+    expect(importFacts("tools: [\n")).toMatchObject({
+      leaf: true,
+      exports: null,
+    });
+    expect(importFacts("")).toMatchObject({ leaf: true, exports: [] });
+  });
+
+  it("reads each content once", () => {
+    const text = "tools: {}\nexport:\n  once: {}\n";
+    expect(importFacts(text)).toBe(importFacts(text));
+  });
+
+  it("forgets the oldest content past 500, and reads it again", () => {
+    const first = importFacts("tools: {}\nexport:\n  oldest: {}\n");
+    for (let i = 0; i < 500; i++) importFacts(`tools: {}\n# ${i}\n`);
+    const again = importFacts("tools: {}\nexport:\n  oldest: {}\n");
+    expect(again).not.toBe(first);
+    expect(again).toEqual(first);
+  });
+
+  it("reads an export that isn't a map as bringing nothing", () => {
+    expect(importFacts("export:\n  odd: 3\n").exportScopes).toEqual({
+      odd: { boundary: false, imports: [] },
+    });
   });
 });
 
@@ -145,21 +193,5 @@ describe("resolveImportPath", () => {
     expect(resolveImportPath("caps/a.yaml", "../../b.yaml")).toBeNull();
     // Nothing left once folded: the project root itself, no file.
     expect(resolveImportPath("policy.yaml", ".")).toBeNull();
-  });
-});
-
-describe("relativeImportPath", () => {
-  const cases: [string, string, string][] = [
-    ["policy.yaml", "caps/read.yaml", "caps/read.yaml"],
-    ["caps/refund.yaml", "caps/read.yaml", "read.yaml"],
-    ["caps/refund.yaml", "shared/base.yaml", "../shared/base.yaml"],
-    ["caps/deep/a.yaml", "caps/b.yaml", "../b.yaml"],
-    ["caps/a.yaml", "top.yaml", "../top.yaml"],
-  ];
-
-  it.each(cases)("from %s names %s as %s", (from, target, rel) => {
-    expect(relativeImportPath(from, target)).toBe(rel);
-    // What it writes resolves back to the target.
-    expect(resolveImportPath(from, rel)).toBe(target);
   });
 });
