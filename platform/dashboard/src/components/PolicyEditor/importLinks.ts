@@ -5,10 +5,11 @@
  *   * Each entry is underlined; a Ctrl/⌘ click on it opens the file it
  *     names. An entry is `path` (the whole file) or `path#name` (one export
  *     of its `export:` block), the path relative to the open file.
- *   * An entry the SDK would refuse gets a wavy amber underline and says why:
- *     no such file, a path leaving the project, the entry file, a file that
- *     declares `agents:`, `guards:` or `usage:`, an export the file doesn't
- *     have, a `boundary:` in what it brings, or a cycle back to the open file.
+ *   * An entry the SDK would refuse gets a wavy red underline, an error since
+ *     the save would fail, and says why: no such file, a path leaving the
+ *     project, the entry file, a file that declares `agents:`, `guards:` or
+ *     `usage:`, an export the file doesn't have, a `boundary:` in what it
+ *     brings, or a cycle back to the open file.
  *   * Typing in a list completes one level of the tree at a time (folders,
  *     then the files in them), and after `#`, the file's exports. It leaves
  *     out what the SDK refuses to import and what the list already holds.
@@ -301,7 +302,7 @@ function decorate(state: EditorState, refs: ImportRef[]): DecorationSet {
       const open = path ? `${MOD_KEY_LABEL}click to open ${path}` : null;
       return Decoration.mark({
         class: [
-          problem ? "cm-import-missing" : "cm-import-link",
+          problem ? "cm-import-error" : "cm-import-link",
           path ? "cm-import-open" : "",
         ].join(" "),
         attributes: {
@@ -652,8 +653,8 @@ export const importLinks = [
     },
     ".cm-import-link:hover": { textDecorationStyle: "solid" },
     "&.cm-import-mod .cm-import-open": { cursor: "pointer" },
-    ".cm-import-missing": {
-      textDecoration: "underline wavy var(--color-approval)",
+    ".cm-import-error": {
+      textDecoration: "underline wavy var(--color-deny)",
       textUnderlineOffset: "3px",
     },
   }),

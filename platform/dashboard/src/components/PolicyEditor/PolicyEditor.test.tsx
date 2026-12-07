@@ -77,7 +77,7 @@ describe("PolicyEditor", () => {
         <PolicyEditor value={doc} onChange={() => {}} />,
       );
       expect(container.querySelector(".cm-import-link")).toBeNull();
-      expect(container.querySelector(".cm-import-missing")).toBeNull();
+      expect(container.querySelector(".cm-import-error")).toBeNull();
     });
 
     it("link an import to a file it is told about", () => {
@@ -105,7 +105,7 @@ describe("PolicyEditor", () => {
         />,
       );
       expect(
-        container.querySelector(".cm-import-missing")?.getAttribute("title"),
+        container.querySelector(".cm-import-error")?.getAttribute("title"),
       ).toBe("No file at caps/a.yaml");
     });
   });

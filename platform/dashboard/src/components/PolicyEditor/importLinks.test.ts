@@ -532,7 +532,7 @@ description: caps/read.yaml
   it("underlines good entries as links and the others with the reason", () => {
     const v = mount();
     const links = [...v.dom.querySelectorAll(".cm-import-link")];
-    const missing = [...v.dom.querySelectorAll(".cm-import-missing")];
+    const missing = [...v.dom.querySelectorAll(".cm-import-error")];
     expect(links.map((e) => e.textContent)).toEqual([
       "caps/read.yaml",
       "caps/refund.yaml#billing",
