@@ -385,6 +385,109 @@ describe("PoliciesPage", () => {
   });
 });
 
+describe("PoliciesPage on a classic project", () => {
+  const OWN = "version: 1\n# support_bot's own policy\n";
+
+  function agent(name: string, policy_yaml: string) {
+    return {
+      id: `a-${name}`,
+      name,
+      agent_yaml: `name: ${name}\n`,
+      policy_yaml,
+      system_md: "",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+  }
+
+  function classicRoutes(): Record<string, unknown> {
+    return {
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy-files`]: [],
+      [`/v1/projects/${PID}/agents`]: [
+        agent("support_bot", OWN),
+        agent("admin_bot", "version: 1\n"),
+      ],
+    };
+  }
+
+  beforeEach(() => {
+    act(() => {
+      useActive.setState({ activeOrgId: ORG.id, activeProjectId: PID });
+    });
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("lists the agents' own policies, and opens one read only", async () => {
+    stubFetch(classicRoutes());
+    renderWithProviders(<PoliciesPage />);
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "support_bot" },
+        {
+          timeout: 5000,
+        },
+      ),
+    );
+    const editor = screen.getByLabelText("policy editor");
+    expect(editor).toHaveValue(OWN);
+    expect(editor).toHaveAttribute("readonly");
+    expect(screen.getByText(/own policy, read only/)).toBeInTheDocument();
+    // Its tab is named after the agent, with no file's Save.
+    expect(screen.getByTitle("agent:support_bot")).toHaveTextContent(
+      "support_bot",
+    );
+    expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
+  });
+
+  it("drops them once the project has a policy.yaml", async () => {
+    const qc = makeQueryClient();
+    stubFetch(classicRoutes());
+    renderWithProviders(<PoliciesPage />, { client: qc });
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "support_bot" },
+        {
+          timeout: 5000,
+        },
+      ),
+    );
+    act(() =>
+      qc.setQueryData(
+        ["policy-files", PID],
+        [file("policy.yaml", "import: [ caps.yaml ]\n")],
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Agents' own policies")).toBeNull(),
+    );
+    expect(screen.queryByTitle("agent:support_bot")).toBeNull();
+    expect(screen.getByLabelText("policy editor")).toHaveValue(
+      "import: [ caps.yaml ]\n",
+    );
+  });
+
+  it("lists none on a composed project, nor asks for them", async () => {
+    stubFetch({
+      ...classicRoutes(),
+      [`/v1/projects/${PID}/policy-files`]:
+        baseRoutes()[`/v1/projects/${PID}/policy-files`],
+    });
+    renderWithProviders(<PoliciesPage />);
+    await waitFor(() =>
+      expect(screen.getByLabelText("policy editor")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Agents' own policies")).toBeNull();
+    expect(
+      vi
+        .mocked(window.fetch)
+        .mock.calls.some(([u]) => String(u).endsWith("/agents")),
+    ).toBe(false);
+  });
+});
+
 describe("PoliciesPage after the assistant saves a change", () => {
   const OLD = "import: [ caps.yaml ]\n";
   const NEW = "import: [ caps.yaml ]\n# lowered by the assistant\n";

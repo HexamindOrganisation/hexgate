@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  Bot,
   ChevronDown,
   ChevronRight,
   FilePlus,
@@ -11,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { agentPolicyTab } from "@/lib/agent_policies";
 import { ApiError, type PolicyFileRead } from "@/lib/api";
 import { useDeleteFile } from "@/lib/policy_files";
 import { useUi } from "@/lib/ui";
@@ -45,6 +47,7 @@ export function FileTree({
   projectId,
   canManage,
   dirtyKeys,
+  agents = [],
 }: {
   files: PolicyFileRead[];
   emptyFolders: string[];
@@ -61,6 +64,9 @@ export function FileTree({
   projectId: string;
   canManage: boolean;
   dirtyKeys: Set<string>;
+  /** On a classic project, the agents whose own policy applies, listed under
+   * the files; a click opens one (`agentPolicyTab`). Empty shows nothing. */
+  agents?: readonly string[];
 }) {
   const tree = buildFileTree(files, emptyFolders);
   const del = useDeleteFile(projectId);
@@ -254,7 +260,65 @@ export function FileTree({
             />
           ))
         )}
+        {agents.length > 0 && (
+          <AgentPolicies
+            agents={agents}
+            selected={selected}
+            onSelect={onSelect}
+          />
+        )}
       </div>
+    </div>
+  );
+}
+
+/** The agents' own policies on a classic project, under the files: what each
+ * agent enforces until a `policy.yaml` replaces them. Read only; a click opens
+ * one in a tab. */
+function AgentPolicies({
+  agents,
+  selected,
+  onSelect,
+}: {
+  agents: readonly string[];
+  selected: string | null;
+  onSelect: (tab: string) => void;
+}) {
+  return (
+    <div className="mt-3 border-t border-border pt-2">
+      <p
+        className="px-3 pb-1 text-[11px] font-medium text-muted-foreground"
+        title={`Each agent enforces its own policy until a ${ENTRY_FILE} replaces them`}
+      >
+        Agents&apos; own policies
+      </p>
+      {agents.map((agent) => {
+        const tab = agentPolicyTab(agent);
+        return (
+          <div
+            key={agent}
+            role="button"
+            tabIndex={0}
+            onClick={() => onSelect(tab)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelect(tab);
+              }
+            }}
+            title={`${agent}'s own policy`}
+            className={cn(
+              "flex cursor-pointer items-center gap-1.5 py-1 pr-2 pl-3 text-xs",
+              selected === tab
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Bot className="size-3 shrink-0" />
+            <span className="truncate">{agent}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }

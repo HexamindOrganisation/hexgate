@@ -264,4 +264,33 @@ describe("FileTree", () => {
     fireEvent.drop(zone, { dataTransfer });
     expect(onRename).toHaveBeenCalledWith("caps/refunds.yaml", "refunds.yaml");
   });
+
+  describe("agents' own policies", () => {
+    it("lists them under the files, and opens one on a click or a key", () => {
+      const { onSelect } = renderTree({
+        files: [],
+        agents: ["admin_bot", "support_bot"],
+        selected: "agent:support_bot",
+      });
+      expect(screen.getByText("Agents' own policies")).toBeInTheDocument();
+      const support = screen.getByRole("button", { name: "support_bot" });
+      expect(support.className).toContain("bg-primary/10");
+      fireEvent.click(screen.getByRole("button", { name: "admin_bot" }));
+      expect(onSelect).toHaveBeenCalledWith("agent:admin_bot");
+      fireEvent.keyDown(support, { key: "Enter" });
+      expect(onSelect).toHaveBeenCalledWith("agent:support_bot");
+      onSelect.mockClear();
+      fireEvent.keyDown(support, { key: " " });
+      expect(onSelect).toHaveBeenCalledWith("agent:support_bot");
+      // Another key opens nothing.
+      onSelect.mockClear();
+      fireEvent.keyDown(support, { key: "a" });
+      expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it("shows nothing with no agent", () => {
+      renderTree();
+      expect(screen.queryByText("Agents' own policies")).toBeNull();
+    });
+  });
 });
