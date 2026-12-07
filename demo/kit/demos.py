@@ -260,6 +260,20 @@ def start_app(demo: Demo, scripted: bool) -> None:
     )
 
 
+def ensure_app(demo: Demo) -> None:
+    """This demo's app running, its sibling's stopped. For the commands that
+    don't start it themselves (reset, secure): a sibling may have held the
+    shared folder and port until now. Needs the platform up (for the key)."""
+    stop_siblings(demo)
+    if procs.running(demo.proc):
+        return
+    ensure_key(demo, Api())
+    scripted = not openai_key_set()
+    if scripted:
+        ui.warn("no OPENAI_API_KEY in demo/.env: starting the app with the scripted model")
+    start_app(demo, scripted)
+
+
 def app_post(demo: Demo, path: str) -> bool:
     try:
         urllib.request.urlopen(
@@ -382,6 +396,8 @@ def reset(demo: Demo) -> None:
     ui.ok(f"{demo.agent_file} restored ({'as ' + demo.start + ' left it' if demo.start else 'unprotected'})")
     if not platform.is_up():
         ui.warn("platform not running: policy, registration, audit rows and assistant chats not touched")
+        if demo.workspace and not procs.running(demo.proc):
+            ui.info(f"the app isn't running: ./demo/run {demo.key} starts it")
         return
     api = Api()
     project_id = api.ensure_project(demo.project)
@@ -390,6 +406,8 @@ def reset(demo: Demo) -> None:
     forget_agent(project_id, demo.agent)
     ui.ok(f"{demo.agent} registration and audit rows deleted")
     forget_assistant_chats(project_id)
+    if demo.workspace:
+        ensure_app(demo)
     if app_post(demo, "/api/admin/reset"):
         ui.ok("app state reset (services, chats)")
     if demo.start:
@@ -412,6 +430,8 @@ def secure(demo: Demo, take: str | None = None) -> None:
     if take and not (src / "agent.py").exists():
         raise SystemExit(f"no take {take!r}: {src}/agent.py is missing")
     ui.step(f"secure {demo.key} with {'the take ' + take if take else 'the reference answer'}")
+    if demo.workspace:
+        ensure_app(demo)  # before agent.py changes: a sibling's app would reload it
     shutil.copyfile(src / "agent.py" if take else src / "agent_secured.py", demo.dir / demo.agent_file)
     ui.ok(f"{demo.agent_file} wrapped with HexgateRunner")
     _register_and_put_policy(demo, src / "policy")
@@ -419,6 +439,8 @@ def secure(demo: Demo, take: str | None = None) -> None:
 
 def _register_and_put_policy(demo: Demo, policy: Path) -> None:
     """Register the agent in agent.py as it is now, then save `policy`."""
+    if not (demo.dir / ".venv/bin/hexgate").exists():
+        platform._run(["uv", "sync", "--python", "3.13"], demo.dir, f"Python packages for the {demo.key} app")
     env = {**os.environ, **platform.tool_env(), **demo.env, **read_env(demo.dir / ".env")}
     r = subprocess.run(
         [str(demo.dir / ".venv/bin/hexgate"), "register", "--agent", demo.register],

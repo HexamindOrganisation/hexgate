@@ -163,7 +163,9 @@ Card: green · AUDIT · "Every refusal," / "on the record" · Guard refusals are
 
 ### 07 · Switch a guard off from the policy (live, optional)
 
-Starts from: `./demo/run secure guards` (its policy has the `guards:` block).
+Starts from: `./demo/run reset guards`, then `./demo/run secure guards` (its
+policy has the `guards:` block). The reset matters after scene 05: the hotfix
+deploy fixed payments, and only the broken `v2.3.0` prints the key.
 
 1. Dashboard → Policies → `policy.yaml`: the top-level `guards:` block lists
    the three guards, each `enabled: true`.
