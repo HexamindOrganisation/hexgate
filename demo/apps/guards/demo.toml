@@ -8,13 +8,13 @@
 key = "guards"
 title = "Guards: what a policy can't see, in Shipyard"
 app = "devops"                  # runs apps/devops
-start = "guards/start"          # reference/guards/start: devops' secured copilot and its policy
+start = "devops/claude-take"   # where the DevOps demo ends: its secured copilot and policy
 workspace = "~/shipyard-guards"
 project = "shipyard-guards"
 agent = "ops_copilot"
 register = "agent:copilot"
 agent_file = "agent.py"
-reference = "guards"            # demo/reference/guards: start/, agent_secured.py, policy/
+reference = "guards"            # demo/reference/guards: agent_secured.py, policy/
 package = "shipyard"
 app_command = ["python", "-m", "shipyard"]
 app_port = 3003

@@ -15,7 +15,16 @@ from pathlib import Path
 
 from kit import platform, procs, ui
 from kit.api import Api, forget_agent, psql
-from kit.paths import API, APPS, ASSISTANT_DB, DEMO_USER_ID, ENV_FILE, REFERENCE, REPO
+from kit.paths import (
+    API,
+    APPS,
+    ASSISTANT_DB,
+    DEMO_USER_ID,
+    ENV_FILE,
+    OTLP_TRACES_URL,
+    REFERENCE,
+    REPO,
+)
 from kit.platform import read_env
 
 
@@ -119,7 +128,7 @@ def _write_app_env(demo: Demo, project_id: str, key: str) -> None:
         f"OPENAI_API_KEY={openai}\n"
         f"HEXGATE_API_KEY={key}\n"
         f"HEXGATE_API_URL={API}\n"
-        "HEXGATE_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces\n"
+        f"HEXGATE_OTLP_ENDPOINT={OTLP_TRACES_URL}\n"
         f"HEXGATE_PROJECT_ID={project_id}\n"
         "OPENAI_AGENTS_DISABLE_TRACING=1\n"
         + "".join(f"{k}={v}\n" for k, v in demo.env.items())
@@ -132,7 +141,7 @@ def ensure_key(demo: Demo, api: Api) -> str:
     if env.get("HEXGATE_PROJECT_ID") == project_id and env.get("HEXGATE_API_KEY"):
         # Still valid? The collector checks the key against Postgres.
         req = urllib.request.Request(
-            "http://127.0.0.1:4318/v1/traces",
+            OTLP_TRACES_URL,
             data=b"{}",
             method="POST",
             headers={

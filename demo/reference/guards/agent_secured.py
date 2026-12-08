@@ -102,8 +102,9 @@ attach_guards(copilot, GUARDS)
 def _show_guard_action(event: GuardEvent) -> None:
     """Put what a guard rewrote in Shipyard's activity feed. A refusal is already
     there (the app logs every blocked call) and on the platform; a rewrite like a
-    redaction reaches only this observer. A blocked event's rewrite never ran."""
-    if event.blocked:
+    redaction reaches only this observer. A refused or blocked call never ran,
+    so its rewrites didn't either."""
+    if event.blocked or event.halt is not None:
         return
     for mod in event.modifications:
         infra.log_event("info", f"{mod.plugin} on {event.call.tool_name}: {mod.summary}")
@@ -124,8 +125,9 @@ async def _ask_human(decision) -> bool:
 
 
 # Checks every tool call against the project's policy on hexgate
-# (HEXGATE_API_KEY / HEXGATE_API_URL from .env), with the guards around it.
-runner = HexgateRunner(approval_handler=_ask_human, guards=GUARDS, guard_observer=_show_guard_action)
+# (HEXGATE_API_KEY / HEXGATE_API_URL from .env). It runs the guards stamped on
+# the copilot by attach_guards above.
+runner = HexgateRunner(approval_handler=_ask_human, guard_observer=_show_guard_action)
 
 
 async def run_copilot(conversation, user, approve):

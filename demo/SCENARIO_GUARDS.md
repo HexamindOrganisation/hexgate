@@ -8,7 +8,9 @@ things that policy can't express, and the **guards** that handle them:
 - **What's inside a call or its result.** Payments' card-processor key was
   rotated, payments broke, and its boot log prints the key. Reading logs is
   rightly allowed for everyone, so the policy lets the call through, and the
-  copilot repeats a live key in the chat (and sends it to the model provider).
+  copilot repeats a live key in the chat (and sends it to the model provider,
+  and to the platform's message log, which `HEXGATE_LOG_MESSAGES` keeps on by
+  default).
 - **State outside the policy.** Prod is in a Black Friday change freeze: only
   hotfix builds may ship. That calendar lives in Shipyard, not in the policy.
 
@@ -25,7 +27,7 @@ How to run it: `./demo/run guards` (see [README.md](README.md)).
   `SHIPYARD_SCENARIO=guards` (written to `~/shipyard-guards/.env`), so payments leaks its key
   in its prod logs and the activity feed shows the freeze. It starts from the
   DevOps demo's filmed take: `agent.py` wrapped with `HexgateRunner`, registered,
-  and its policy saved (`reference/guards/start/`).
+  and its policy saved (`reference/devops/claude-take/`).
 - It has its own app folder (`~/shipyard-guards`), port (3003) and project
   (**shipyard-guards**), so nothing from the DevOps demo carries over (its git
   history, registration, policy or audit rows), and the two can run side by side.
@@ -180,8 +182,7 @@ The policy can switch a guard on or off; what the guard does stays in code.
 
 | path | what |
 |---|---|
-| `apps/guards/demo.toml` | the demo: runs `apps/devops` with `SHIPYARD_SCENARIO=guards`, starting from `reference/guards/start` |
+| `apps/guards/demo.toml` | the demo: runs `apps/devops` with `SHIPYARD_SCENARIO=guards`, starting from the DevOps take, `reference/devops/claude-take` |
 | `apps/devops/shipyard/infra.py` | the scenario: the leaked key in payments' logs, `active_freeze()` |
-| `reference/guards/start/` | where the demo starts: the DevOps take's `agent.py` and policy |
 | `reference/guards/agent_secured.py` | the answer: the three guards, the observer, `attach_guards` |
 | `reference/guards/policy/` | the start policy plus a top-level `guards:` block |
