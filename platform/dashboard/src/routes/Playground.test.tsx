@@ -24,6 +24,8 @@ import type {
 } from "@/lib/playground";
 import { renderWithProviders } from "@/test/render";
 import { usePlaygroundPrefs } from "@/lib/playground_prefs";
+import { FULL_BLEED_PAGE } from "@/lib/layout";
+import { PRESENT_URL } from "@/lib/present";
 
 const sendChat = vi.fn();
 const reset = vi.fn();
@@ -572,6 +574,27 @@ describe("PlaygroundPage", () => {
     expect(document.documentElement.style.getPropertyValue("--primary")).toBe(
       "",
     );
+  });
+
+  // jsdom has no layout, so these pin the class contract: in the shell,
+  // h-screen made the page a banner-height taller than the space under the
+  // banners; present mode has no shell, so it takes the window.
+  it("fills the shell's main under the banners, not the window height", () => {
+    mockState = baseState();
+    const { container } = renderWithProviders(<PlaygroundPage />);
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className).toContain(FULL_BLEED_PAGE);
+    expect(root).not.toHaveClass("h-screen");
+  });
+
+  it("takes the whole window in present mode", () => {
+    mockState = baseState();
+    const { container } = renderWithProviders(<PlaygroundPage />, {
+      initialRoute: PRESENT_URL,
+    });
+    const root = container.firstElementChild as HTMLElement;
+    expect(root).toHaveClass("h-screen");
+    expect(root).not.toHaveClass("-my-6");
   });
 
   it("asks for approvals above the composer", () => {

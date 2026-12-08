@@ -6,12 +6,14 @@ import {
   FilePlus,
   FileText,
   FolderPlus,
+  PanelLeftClose,
   Pencil,
   Trash2,
 } from "lucide-react";
 
 import { ApiError, type PolicyFileRead } from "@/lib/api";
 import { useDeleteFile } from "@/lib/policy_files";
+import { useUi } from "@/lib/ui";
 import {
   baseName,
   buildFileTree,
@@ -62,6 +64,7 @@ export function FileTree({
 }) {
   const tree = buildFileTree(files, emptyFolders);
   const del = useDeleteFile(projectId);
+  const collapseTree = useUi((s) => s.setTreeCollapsed);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   // Where an inline new-folder row is open: null = none, "" = at the root, a
@@ -157,28 +160,42 @@ export function FileTree({
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="text-xs font-medium text-muted-foreground">Files</span>
-        {canManage && (
-          <div className="flex items-center gap-0.5">
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-6"
-              title="New folder"
-              onClick={() => startAddFolder()}
-            >
-              <FolderPlus className="size-3.5" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-6"
-              title="New file"
-              onClick={() => startAdd()}
-            >
-              <FilePlus className="size-3.5" />
-            </Button>
-          </div>
-        )}
+        <div className="flex items-center gap-0.5">
+          {canManage && (
+            <>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-6"
+                title="New folder"
+                onClick={() => startAddFolder()}
+              >
+                <FolderPlus className="size-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-6"
+                title="New file"
+                onClick={() => startAdd()}
+              >
+                <FilePlus className="size-3.5" />
+              </Button>
+            </>
+          )}
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-6"
+            title="Hide the files"
+            aria-label="Hide the files"
+            // Where focus lands when the rail opens the tree again.
+            data-tree-toggle
+            onClick={() => collapseTree(true)}
+          >
+            <PanelLeftClose className="size-3.5" />
+          </Button>
+        </div>
       </div>
       <div
         className="scrollbar-thin flex-1 overflow-y-auto py-1"
