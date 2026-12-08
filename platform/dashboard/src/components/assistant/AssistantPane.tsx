@@ -1,8 +1,9 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { defaultRehypePlugins, Streamdown } from "streamdown";
 import { Hexagon, RotateCcw } from "lucide-react";
 
 import { ChangeCard } from "@/components/assistant/ChangeCard";
+import { useComposerFlight } from "@/components/assistant/useComposerFlight";
 import { Composer } from "@/components/chat/Composer";
 import { ThinkingGoo } from "@/components/chat/ThinkingGoo";
 import {
@@ -11,6 +12,8 @@ import {
   type AssistantMessage,
   type AssistantToolCall,
 } from "@/lib/assistant";
+import { passComposerFocus, takeComposerFocus } from "@/lib/composer_focus";
+import { nextFrame } from "@/lib/next_frame";
 import { cn } from "@/lib/utils";
 
 /** The model's text quotes policy files and audit values, which anyone with
@@ -27,11 +30,19 @@ const DISALLOWED = ["a", "img"];
  * The Assistant tab: the chat with the policy assistant about this project,
  * its tool steps, and the composer. The chat lives in the module store
  * (lib/assistant.ts), so it survives this pane being unmounted.
+ *
+ * `layout="wide"` is the big chat a blank project talks in before its first
+ * file, its composer flown down from the centred prompt. Both layouts keep
+ * the chat in one centred column, at most as wide as the big chat's: the
+ * panel is narrower and fills it, and when the panel takes over from the
+ * big chat, narrowing from its width, the chat stays where it was and only
+ * reflows.
  */
 export function AssistantPane({
   projectId,
   editor,
   active = true,
+  layout = "panel",
 }: {
   projectId: string;
   /** What the editor holds, sent with each message. */
@@ -39,10 +50,38 @@ export function AssistantPane({
   /** False while another tab shows: the pane stays mounted, so the draft in
    * the composer survives, but it is hidden and does not scroll. */
   active?: boolean;
+  layout?: "panel" | "wide";
 }) {
+  const wide = layout === "wide";
   const { state, streaming, send, newChat } = useAssistant({ projectId });
   const transcriptRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
+  // The big chat's composer flies down from the centred prompt.
+  const composerRef = useRef<HTMLDivElement>(null);
+  useComposerFlight(composerRef, wide);
+  // Typing carries on from the composer this one replaces: the centred
+  // prompt's, or the big chat's when the panel takes over. Read once laid
+  // out, after the one it replaces has left (in the same commit) and passed
+  // the focus; leaving with the focus, this one passes it on in turn.
+  useLayoutEffect(() => {
+    const composer = composerRef.current;
+    if (takeComposerFocus()) {
+      composer?.querySelector("textarea")?.focus({ preventScroll: true });
+    }
+    return () => {
+      if (composer?.contains(document.activeElement)) passComposerFocus();
+    };
+  }, []);
+  // Once a turn has saved a change, the big chat's project has its first
+  // file and the panel is about to take the chat over: the big chat holds
+  // still rather than jump to what the change brought, and the panel eases
+  // to it (toBottom) as it narrows.
+  const handingOver = wide && state.messages.some((m) => m.turn?.change);
+  const handingOverRef = useRef(handingOver);
+  useEffect(() => {
+    handingOverRef.current = handingOver;
+  }, [handingOver]);
+
   // Where the user left the transcript: hiding it (display: none) resets
   // its scroll position, so it is put back when the tab shows again.
   const scrollTopRef = useRef(0);
@@ -51,8 +90,8 @@ export function AssistantPane({
   // back on the tab, catch up with what streamed meanwhile.
   useEffect(() => {
     const el = transcriptRef.current;
-    if (active && el && atBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [state.messages, active]);
+    if (active && el && atBottomRef.current && !handingOver) toBottom(el);
+  }, [state.messages, active, handingOver]);
 
   // Content that grows after its message, such as a change card's diff once
   // it loads, is followed too, unless the user has scrolled up to read.
@@ -65,7 +104,7 @@ export function AssistantPane({
     if (!active || !el || !content || typeof ResizeObserver === "undefined")
       return;
     const observer = new ResizeObserver(() => {
-      if (atBottomRef.current) el.scrollTop = el.scrollHeight;
+      if (atBottomRef.current && !handingOverRef.current) toBottom(el);
     });
     observer.observe(content);
     return () => observer.disconnect();
@@ -96,37 +135,74 @@ export function AssistantPane({
             Ask about this project's policy, or ask for a change.
           </p>
         ) : (
-          <div ref={contentRef} className="space-y-4">
+          <div ref={contentRef} className="mx-auto w-full max-w-2xl space-y-4">
             {state.messages.map((m) => (
               <Message key={m.id} message={m} projectId={projectId} />
             ))}
           </div>
         )}
       </div>
-      <div className="border-t border-border p-2">
-        <Composer
-          onSubmit={(text) => {
-            // Show the sent message and its answer, even after scrolling up.
-            atBottomRef.current = true;
-            return send(text, editor);
-          }}
-          agentName="the assistant"
-          disabled={streaming}
-          identity={
-            <button
-              type="button"
-              onClick={newChat}
-              disabled={state.messages.length === 0}
-              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
-            >
-              <RotateCcw className="size-3" />
-              New chat
-            </button>
-          }
-        />
+      <div className={cn("p-2", !wide && "border-t border-border")}>
+        <div ref={composerRef} className="mx-auto w-full max-w-2xl">
+          <Composer
+            onSubmit={(text) => {
+              // Show the sent message and its answer, even after scrolling up.
+              atBottomRef.current = true;
+              return send(text, editor);
+            }}
+            agentName="the assistant"
+            disabled={streaming}
+            identity={
+              <button
+                type="button"
+                onClick={newChat}
+                disabled={state.messages.length === 0}
+                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+              >
+                <RotateCcw className="size-3" />
+                New chat
+              </button>
+            }
+          />
+        </div>
       </div>
     </div>
   );
+}
+
+/** How long the transcript eases to its end while the inspector enters; the
+ * inspector's own reveal (PolicyPanes). */
+const ENTER_SCROLL_MS = 600;
+
+/** The ease of a transcript catching up while the inspector enters. */
+const easeInOut = (t: number) =>
+  t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+
+/** Transcripts easing to their end, with when each started. */
+const easing = new WeakMap<HTMLElement, number>();
+
+/** Scrolls the transcript to its end: at once, but eased over the reveal
+ * while the inspector enters (a blank project's first file), when the panel
+ * takes the chat over and what arrived with the file would otherwise jerk
+ * it up. The end is read again each frame, as the narrowing column reflows
+ * the chat. */
+function toBottom(el: HTMLElement) {
+  if (!el.closest(".inspector-entering")) {
+    el.scrollTop = el.scrollHeight;
+    return;
+  }
+  if (easing.has(el)) return; // already easing; it reads the end each frame
+  const start = el.scrollTop;
+  const began = performance.now();
+  easing.set(el, began);
+  const frame = () => {
+    const t = Math.min(1, (performance.now() - began) / ENTER_SCROLL_MS);
+    const end = el.scrollHeight - el.clientHeight;
+    el.scrollTop = start + (end - start) * easeInOut(t);
+    if (t < 1 && el.isConnected) nextFrame(frame);
+    else easing.delete(el);
+  };
+  nextFrame(frame);
 }
 
 /** Memoised: a streamed token re-renders only the turn it lands in. */

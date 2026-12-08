@@ -753,3 +753,241 @@ describe("PoliciesPage after the assistant saves a change", () => {
     expect(screen.queryByText("Changed by the assistant")).toBeNull();
   });
 });
+
+describe("PoliciesPage on a project with no policy file", () => {
+  function stubBlank(assistantEnabled = true): void {
+    stubFetch({
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy-files`]: [],
+      [`/v1/projects/${PID}/assistant/config`]: {
+        enabled: assistantEnabled,
+        mode: "read_write",
+        can_write: true,
+        verified: true,
+      },
+      [`/v1/projects/${PID}/assistant/token`]: {
+        token: "t",
+        expires_at: "x",
+        can_write: true,
+      },
+      [`/v1/assistant/projects/${PID}/turns`]: () =>
+        sseResponse({ type: "RUN_FINISHED" }),
+    });
+  }
+
+  beforeEach(() => {
+    act(() => {
+      useActive.setState({ activeOrgId: ORG.id, activeProjectId: PID });
+    });
+  });
+
+  afterEach(() => {
+    resetAssistant();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps loading, not flashing the usual panes, until the assistant's config is known", async () => {
+    stubFetch({
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy-files`]: [],
+      // The config hasn't answered yet.
+      [`/v1/projects/${PID}/assistant/config`]: () => new Promise(() => {}),
+    });
+    renderWithProviders(<PoliciesPage />);
+    // The files are in (none), but which page to show isn't known yet.
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(window.fetch)
+          .mock.calls.some(([u]) => String(u).endsWith("/policy-files")),
+      ).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText("Loading policy…")).toBeInTheDocument();
+    expect(screen.queryByText(/No file open/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Resolved/ })).toBeNull();
+  });
+
+  it("opens on the centred prompt, the inspector hidden", async () => {
+    stubBlank();
+    renderWithProviders(<PoliciesPage />);
+    expect(
+      await screen.findByText("Write your first policy", {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Resolved/ })).toBeNull();
+    // In read and write, the assistant saves once every check passes.
+    expect(
+      await screen.findByText(/saves it once every check passes/),
+    ).toBeInTheDocument();
+  });
+
+  it("says the user saves the draft when the assistant only reads", async () => {
+    stubFetch({
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy-files`]: [],
+      [`/v1/projects/${PID}/assistant/config`]: {
+        enabled: true,
+        mode: "read_only",
+        can_write: false,
+        verified: true,
+      },
+    });
+    renderWithProviders(<PoliciesPage />);
+    expect(
+      await screen.findByText(
+        /drafts the policy for you to save/,
+        {},
+        {
+          timeout: 5000,
+        },
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a big chat in the page after the first message", async () => {
+    stubBlank();
+    renderWithProviders(<PoliciesPage />);
+    await userEvent.type(
+      await screen.findByLabelText("Message the agent", {}, { timeout: 5000 }),
+      "support may refund up to 500{Enter}",
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Write your first policy")).toBeNull(),
+    );
+    expect(
+      screen.getByText("support may refund up to 500"),
+    ).toBeInTheDocument();
+    // No file yet: still no inspector, the chat is the page.
+    expect(screen.queryByRole("button", { name: /Resolved/ })).toBeNull();
+    // Typing carries on in the big chat's composer.
+    expect(screen.getByLabelText("Message the agent")).toHaveFocus();
+  });
+
+  it("goes back to the centred prompt on a new chat", async () => {
+    stubBlank();
+    renderWithProviders(<PoliciesPage />);
+    await userEvent.type(
+      await screen.findByLabelText("Message the agent", {}, { timeout: 5000 }),
+      "hello{Enter}",
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "New chat" }),
+    );
+    expect(
+      await screen.findByText("Write your first policy"),
+    ).toBeInTheDocument();
+  });
+
+  it("brings the inspector, the chat in it, once the first file appears", async () => {
+    const routes: Record<string, unknown> = {
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy-files`]: [],
+      [`/v1/projects/${PID}/assistant/config`]: {
+        enabled: true,
+        mode: "read_write",
+        can_write: true,
+        verified: true,
+      },
+      [`/v1/projects/${PID}/assistant/token`]: {
+        token: "t",
+        expires_at: "x",
+        can_write: true,
+      },
+    };
+    // The assistant saves policy.yaml, then says so with its change event.
+    routes[`/v1/assistant/projects/${PID}/turns`] = () => {
+      routes[`/v1/projects/${PID}/policy-files`] = [
+        { ...file("policy.yaml", "import: [ caps.yaml ]\n"), text_hash: "h1" },
+      ];
+      return sseResponse(
+        {
+          type: "CUSTOM",
+          name: "change",
+          value: {
+            change_id: "chg_first",
+            summary: "A first policy",
+            files: [
+              { name: "policy.yaml", before_hash: null, after_hash: "h1" },
+            ],
+            checks: [],
+          },
+        },
+        { type: "RUN_FINISHED" },
+      );
+    };
+    stubFetch(routes);
+    renderWithProviders(<PoliciesPage />);
+    await userEvent.type(
+      await screen.findByLabelText("Message the agent", {}, { timeout: 5000 }),
+      "write it{Enter}",
+    );
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /Resolved/ },
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+    // The chat carried on in the Assistant tab, and so did the typing.
+    expect(screen.getByText("write it")).toBeInTheDocument();
+    expect(screen.getByLabelText("Message the agent")).toHaveFocus();
+  });
+
+  it("sends a starter in one click", async () => {
+    stubBlank();
+    renderWithProviders(<PoliciesPage />);
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "What is a policy?" },
+        { timeout: 5000 },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Write your first policy")).toBeNull(),
+    );
+    expect(screen.getByText("What is a policy?")).toBeInTheDocument();
+  });
+
+  it("opens an empty policy.yaml to write by hand", async () => {
+    stubBlank();
+    renderWithProviders(<PoliciesPage />);
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: /write policy\.yaml by hand/ },
+        { timeout: 5000 },
+      ),
+    );
+    expect(await screen.findByLabelText("policy editor")).toHaveValue("");
+    expect(screen.queryByText("Write your first policy")).toBeNull();
+  });
+
+  it("keeps the usual panes when the assistant is off", async () => {
+    stubBlank(false);
+    renderWithProviders(<PoliciesPage />);
+    expect(
+      await screen.findByRole("button", { name: /Resolved/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Write your first policy")).toBeNull();
+  });
+
+  it("keeps the usual panes when the organization turned the assistant off", async () => {
+    stubFetch({
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy-files`]: [],
+      // The platform runs it, the organization's setting is off.
+      [`/v1/projects/${PID}/assistant/config`]: {
+        enabled: true,
+        mode: "off",
+        can_write: false,
+        verified: true,
+      },
+    });
+    renderWithProviders(<PoliciesPage />);
+    expect(
+      await screen.findByText(/No file open/, {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Write your first policy")).toBeNull();
+  });
+});

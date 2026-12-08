@@ -553,6 +553,17 @@ export function useAssistantChanges(
   );
 }
 
+/** Whether the chat on `projectId` has a message yet. False while the store
+ * holds no chat, or another project's. */
+export function useAssistantStarted(projectId: string | null): boolean {
+  return useStore(
+    (s) =>
+      projectId !== null &&
+      scope?.projectId === projectId &&
+      s.messages.length > 0,
+  );
+}
+
 /** The change bars closed on each project, as "change_id:file". Module-level,
  * so a bar stays closed after its file's tab closes or the page unmounts. */
 const closedBars = new Map<string, Set<string>>();
