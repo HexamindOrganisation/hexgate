@@ -3,14 +3,14 @@
  * description, wraps children in a card by default, and shows the footer.
  */
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Lock } from "lucide-react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 
-import { AuthLink, AuthShell } from "./AuthShell";
+import { AuthLink, AuthShell, GoogleContinue } from "./AuthShell";
 
 describe("AuthShell", () => {
   it("renders the title, description and footer", () => {
@@ -87,5 +87,66 @@ describe("AuthShell", () => {
     );
     await userEvent.click(screen.getByRole("link", { name: "Create one" }));
     expect(screen.getByText("from=/invite/x")).toBeInTheDocument();
+  });
+});
+
+describe("GoogleContinue", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Answers every /v1/auth/google/authorize call with the next status. */
+  function stubAuthorize(...statuses: number[]) {
+    return vi.spyOn(window, "fetch").mockImplementation(async () => {
+      const status = statuses.length > 1 ? statuses.shift()! : statuses[0];
+      return new Response(JSON.stringify({ detail: "x" }), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+  }
+
+  it.each([
+    [404, "the route is not mounted"],
+    // The SPA catch-all takes only GET: a HEAD probe got 405 here and
+    // showed the button with Google sign-in off (#559).
+    [405, "the catch-all refuses the method"],
+  ])("hides the button on %i (%s)", async (status) => {
+    const fetchSpy = stubAuthorize(status);
+    render(<GoogleContinue />);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+    expect(
+      screen.queryByRole("button", { name: "Continue with Google" }),
+    ).toBeNull();
+  });
+
+  it("probes with a GET, not a HEAD", async () => {
+    const fetchSpy = stubAuthorize(404);
+    render(<GoogleContinue />);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+    const init = fetchSpy.mock.calls[0][1];
+    expect(init?.method ?? "GET").toBe("GET");
+  });
+
+  it("shows an error when starting sign-in fails", async () => {
+    stubAuthorize(200, 500);
+    render(<GoogleContinue />);
+    const button = await screen.findByRole("button", {
+      name: "Continue with Google",
+    });
+    await userEvent.click(button);
+    expect(
+      await screen.findByText("Google sign-in failed. Try again."),
+    ).toBeInTheDocument();
+    expect(button).toBeEnabled();
+  });
+
+  it("says Google sign-in is off when the route has gone", async () => {
+    stubAuthorize(200, 404);
+    render(<GoogleContinue />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Continue with Google" }),
+    );
+    expect(
+      await screen.findByText("Google sign-in is not enabled on this server"),
+    ).toBeInTheDocument();
   });
 });
