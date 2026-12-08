@@ -293,9 +293,9 @@ export function useRequestVerify() {
  * Google consent URL. The /v1/auth/google/callback then sets the
  * session cookie and bounces back to the dashboard.
  *
- * Returns ``null`` when OAuth isn't configured on the backend
- * (the /authorize route 404s when HEXGATE_GOOGLE_CLIENT_ID is unset) —
- * callers hide the Google button when this returns null on mount.
+ * Rejects with an ``ApiError`` when the server refuses: a 404 means
+ * Google sign-in is off (HEXGATE_GOOGLE_CLIENT_ID unset). Callers show
+ * the error; ``googleOAuthAvailable`` hides the button beforehand.
  */
 export async function startGoogleSignIn(returnTo?: string): Promise<void> {
   const res = await fetch(
@@ -323,14 +323,21 @@ export async function startGoogleSignIn(returnTo?: string): Promise<void> {
   window.location.href = authorization_url;
 }
 
-/** Returns true if /v1/auth/google/authorize exists on this server. */
+/**
+ * Returns true if /v1/auth/google/authorize answers on this server.
+ *
+ * A GET, not a HEAD: with Google sign-in off, the path falls through to
+ * the SPA catch-all, which takes only GET and so answers a HEAD with 405,
+ * not 404, and the button showed for a sign-in that could only fail.
+ * The GET has no side effect: it only returns a consent URL.
+ */
 export async function googleOAuthAvailable(): Promise<boolean> {
   try {
     const res = await fetch(
       "/v1/auth/google/authorize?scopes=openid&scopes=email",
-      { credentials: "include", method: "HEAD" },
+      { credentials: "include" },
     );
-    return res.status !== 404;
+    return res.ok;
   } catch {
     return false;
   }

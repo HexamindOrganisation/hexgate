@@ -316,7 +316,6 @@ describe("sign-in round trip", () => {
   it("stashes the consent address before Google sign-in and restores it after", async () => {
     stubFetch({
       "GET /v1/users/me": () => json({}, 401),
-      "HEAD /v1/auth/google/authorize": () => json({}),
       "GET /v1/auth/google/authorize": () =>
         json({ authorization_url: "https://accounts.example/auth" }),
     });

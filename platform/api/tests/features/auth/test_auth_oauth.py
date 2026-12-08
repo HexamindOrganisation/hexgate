@@ -240,6 +240,39 @@ def test_authorize_returns_google_consent_url(oauth_client: TestClient) -> None:
     assert "openid" in scope and "email" in scope
 
 
+def test_authorize_pins_callback_to_public_url(monkeypatch) -> None:
+    """The callback Google is sent is HEXGATE_PUBLIC_URL's, not the request's.
+
+    Behind a proxy that drops X-Forwarded-Proto the request arrives as
+    plain http on the api's own host. A callback built from it would be
+    ``http://…`` and Google refuses it as ``redirect_uri_mismatch`` (#167).
+    """
+    from hexgate_api.features.auth.service import build_google_oauth_router
+    from hexgate_api.settings import get_settings
+
+    monkeypatch.setenv("HEXGATE_GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("HEXGATE_GOOGLE_CLIENT_SECRET", "test-secret")
+    monkeypatch.setenv("HEXGATE_PUBLIC_URL", "https://app.example.test")
+    get_settings.cache_clear()
+    keystore_mod.keystore.ensure_keypair()
+    try:
+        router = build_google_oauth_router()
+    finally:
+        get_settings.cache_clear()
+    assert router is not None
+    app = FastAPI()
+    app.include_router(router, prefix="/v1/auth/google")
+
+    # TestClient talks plain http to "testserver", like a request whose
+    # proxy headers were lost.
+    r = TestClient(app).get(
+        "/v1/auth/google/authorize", params={"scopes": ["openid", "email"]}
+    )
+    assert r.status_code == 200, r.text
+    qs = parse_qs(urlparse(r.json()["authorization_url"]).query)
+    assert qs["redirect_uri"] == ["https://app.example.test/v1/auth/google/callback"]
+
+
 def test_callback_creates_new_user_and_oauth_link(
     oauth_client: TestClient, session_factory
 ) -> None:

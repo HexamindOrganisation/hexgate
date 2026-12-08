@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { Check, Loader2, type LucideIcon, X } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { HexgateBrandMark } from "@/components/ui/hexgate-mark";
+import { ApiError } from "@/lib/api";
 import { googleOAuthAvailable, startGoogleSignIn } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
@@ -118,10 +120,20 @@ export function AuthLink({
   );
 }
 
+/** What the Google button says when starting sign-in fails. */
+function googleErrorMessage(err: unknown): string {
+  // A 404 carries a readable message; other statuses only "500 Internal
+  // Server Error", and a network failure a TypeError.
+  if (err instanceof ApiError && err.status === 404) return err.message;
+  return "Google sign-in failed. Try again.";
+}
+
 /** The "or / Continue with Google" block, inside the form card; nothing
  * while the backend has Google sign-in off (HEXGATE_GOOGLE_CLIENT_ID unset). */
 export function GoogleContinue({ returnTo }: { returnTo?: string }) {
   const [available, setAvailable] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     googleOAuthAvailable().then((ok) => live && setAvailable(ok));
@@ -130,6 +142,17 @@ export function GoogleContinue({ returnTo }: { returnTo?: string }) {
     };
   }, []);
   if (!available) return null;
+
+  function start() {
+    setPending(true);
+    setError(null);
+    // On success the browser leaves for Google, so pending stays set and
+    // a second click cannot start another flow.
+    startGoogleSignIn(returnTo).catch((err: unknown) => {
+      setError(googleErrorMessage(err));
+      setPending(false);
+    });
+  }
   return (
     <>
       <div className="relative">
@@ -144,10 +167,17 @@ export function GoogleContinue({ returnTo }: { returnTo?: string }) {
         type="button"
         variant="outline"
         className="w-full"
-        onClick={() => startGoogleSignIn(returnTo).catch(() => undefined)}
+        disabled={pending}
+        onClick={start}
       >
+        {pending && <Loader2 className="animate-spin" />}
         Continue with Google
       </Button>
+      {error && (
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
     </>
   );
 }
