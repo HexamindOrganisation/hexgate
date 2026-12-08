@@ -1,0 +1,78 @@
+/**
+ * Where the blank project's centred composer stood when it left, and a copy
+ * of how it looked, for the composer that replaces it to fly down from there:
+ * the big chat's, on a first message, or the inspector panel's, when a first
+ * file is made by hand.
+ *
+ * The centred prompt records them as it leaves; the composer mounted in its
+ * place takes them once. A handover left untaken goes stale, so an unrelated
+ * later mount never flies in from an old spot. While a composer flies, what
+ * must follow its landing (the panel narrowing) waits for it.
+ */
+
+const STALE_MS = 1500;
+
+export interface ComposerHandoff {
+  /** The centred composer's box. */
+  rect: DOMRect;
+  /** A copy of the centred composer, its placeholder and buttons, for the
+   * stand-in to show as it leaves. */
+  look: HTMLElement;
+}
+
+let pending: (ComposerHandoff & { at: number }) | null = null;
+
+/** Records the centred composer, the first message about to leave: its box
+ * and a copy of `composer` as it looks. */
+export function handOffComposer(rect: DOMRect, composer: HTMLElement): void {
+  pending = {
+    rect,
+    look: composer.cloneNode(true) as HTMLElement,
+    at: performance.now(),
+  };
+}
+
+/** What was recorded, once: null when nothing was, or it went stale. */
+export function takeComposerHandoff(): ComposerHandoff | null {
+  const taken = pending;
+  pending = null;
+  if (!taken || performance.now() - taken.at > STALE_MS) return null;
+  return { rect: taken.rect, look: taken.look };
+}
+
+/** Who waits for the composer in flight to land; null while none flies. */
+let landWaiters: Set<() => void> | null = null;
+
+/** A composer took off (useComposerFlight): until `landed`, what waits for
+ * it (`onComposerLanded`) waits. */
+export function composerTakingOff(): void {
+  landWaiters ??= new Set();
+}
+
+/** The composer in flight landed, or its flight was cut short. */
+export function composerLanded(): void {
+  const waiting = landWaiters;
+  landWaiters = null;
+  waiting?.forEach((run) => run());
+}
+
+/** Runs `run` once no composer flies: at once when none does. Returns a
+ * cancel. */
+export function onComposerLanded(run: () => void): () => void {
+  if (!landWaiters) {
+    run();
+    return () => {};
+  }
+  const waiting = landWaiters;
+  waiting.add(run);
+  return () => waiting.delete(run);
+}
+
+/** Whether the viewer asked for reduced motion. */
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}

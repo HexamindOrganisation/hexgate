@@ -184,7 +184,11 @@ export function InspectorTabs({
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex items-center gap-1 px-2 py-2 border-b border-border">
+      {/* data-inspector-tabs: unfolds as the inspector enters (index.css). */}
+      <div
+        data-inspector-tabs
+        className="flex items-center gap-1 px-2 py-2 border-b border-border"
+      >
         {/* The tabs scroll in a narrow pane; Graph and Focus always show. */}
         <div className="scrollbar-hover flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {assistantEnabled && (
