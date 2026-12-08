@@ -25,7 +25,8 @@ import os
 from collections.abc import AsyncGenerator
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.responses import RedirectResponse
 from fastapi_users import BaseUserManager, FastAPIUsers, schemas
 from fastapi_users.authentication import (
     AuthenticationBackend,
@@ -303,6 +304,32 @@ auth_backend = AuthenticationBackend(
 )
 
 
+class _OAuthCookieTransport(CookieTransport):
+    """Redirect top-level OAuth callbacks to the dashboard after setting the cookie."""
+
+    async def get_login_response(self, token: str) -> Response:
+        response = RedirectResponse(
+            url=_dashboard_url(),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+        return self._set_login_cookie(response, token)
+
+
+oauth_cookie_transport = _OAuthCookieTransport(
+    cookie_name="hexgate_session",
+    cookie_max_age=_SESSION_TTL_SECONDS,
+    cookie_secure=_cookie_secure(),
+    cookie_httponly=True,
+    cookie_samesite="lax",
+)
+
+oauth_auth_backend = AuthenticationBackend(
+    name="oauth-cookie",
+    transport=oauth_cookie_transport,
+    get_strategy=get_jwt_strategy,
+)
+
+
 # ---------------------------------------------------------------------------
 # FastAPIUsers instance + the dependencies the rest of the API consumes
 # ---------------------------------------------------------------------------
@@ -382,7 +409,7 @@ def build_google_oauth_router() -> APIRouter | None:
     google_client = GoogleOAuth2(client_id, client_secret)
     return fastapi_users.get_oauth_router(
         google_client,
-        auth_backend,
+        oauth_auth_backend,
         _oauth_state_secret(),
         associate_by_email=True,
         is_verified_by_default=True,
