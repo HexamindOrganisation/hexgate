@@ -147,9 +147,34 @@ describe("PolicyEditor", () => {
           onOpenImport={() => {}}
         />,
       );
-      expect(
-        container.querySelector(".cm-import-error")?.getAttribute("title"),
-      ).toBe("No file at caps/a.yaml");
+      expect(container.querySelector(".cm-import-error")).not.toBeNull();
+      // Its reason is a lint: a red underline and a gutter dot.
+      expect(container.querySelector(".cm-lintRange-error")?.textContent).toBe(
+        "caps/a.yaml",
+      );
+      expect(container.querySelector(".cm-lint-marker-error")).not.toBeNull();
+    });
+
+    it("lint a refused import along with the server's lints", () => {
+      const { container } = render(
+        <PolicyEditor
+          value={`${doc}tools:\n  t: {}\n`}
+          onChange={() => {}}
+          importFrom="policy.yaml"
+          onOpenImport={() => {}}
+          diagnostics={[
+            {
+              role: null,
+              tool: "t",
+              line: 3,
+              message: "unknown tool t",
+              severity: "warning",
+            },
+          ]}
+        />,
+      );
+      expect(container.querySelector(".cm-lintRange-error")).not.toBeNull();
+      expect(container.querySelector(".cm-lintRange-warning")).not.toBeNull();
     });
   });
 });

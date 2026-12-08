@@ -32,7 +32,11 @@ import {
   lintInfoTheme,
   toCodemirrorDiagnostics,
 } from "./diagnostics";
-import { importLinks, setImportContext } from "./importLinks";
+import {
+  importDiagnostics,
+  importLinks,
+  setImportContext,
+} from "./importLinks";
 import { keepCursorInView } from "./keepCursorInView";
 import { codeTheme } from "./theme";
 import { useIsDark } from "@/lib/theme";
@@ -124,20 +128,7 @@ export function PolicyEditor({
   // instead of being lost.
   const [view, setView] = useState<EditorView | null>(null);
 
-  // Push the latest validation results into the lint state. Empty list
-  // when `diagnostics` is null/empty clears the gutter markers.
-  useEffect(() => {
-    if (!view) return;
-    const next = diagnostics
-      ? toCodemirrorDiagnostics(view.state, diagnostics)
-      : [];
-    view.dispatch(setDiagnostics(view.state, next));
-  }, [view, diagnostics]);
-
-  useEffect(() => {
-    view?.dispatch({ effects: setAssistantLines.of(assistantLines ?? []) });
-  }, [view, assistantLines]);
-
+  // Before the lints below: what the imports are checked against.
   useEffect(() => {
     view?.dispatch({
       effects: setImportContext.of(
@@ -151,6 +142,22 @@ export function PolicyEditor({
       ),
     });
   }, [view, importFrom, importFiles, onOpenImport]);
+
+  // Push the latest validation results into the lint state, with the
+  // `import:` entries the SDK would refuse (one list holds both). Empty
+  // clears the gutter markers.
+  useEffect(() => {
+    if (!view) return;
+    const next = [
+      ...(diagnostics ? toCodemirrorDiagnostics(view.state, diagnostics) : []),
+      ...importDiagnostics(view.state),
+    ];
+    view.dispatch(setDiagnostics(view.state, next));
+  }, [view, diagnostics, importFrom, importFiles, onOpenImport]);
+
+  useEffect(() => {
+    view?.dispatch({ effects: setAssistantLines.of(assistantLines ?? []) });
+  }, [view, assistantLines]);
 
   return (
     <CodeMirror
