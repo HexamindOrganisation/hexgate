@@ -93,3 +93,127 @@ export function rewriteImportPath(
     (_m, pre: string) => `${pre}${newPath}`,
   );
 }
+
+/** An `import:` entry split as the SDK splits it: `caps.yaml#refunds` names
+ * the export `refunds` of `caps.yaml`; with no `#` (or nothing after it) it
+ * is the whole file. */
+export function splitImportRef(ref: string): {
+  path: string;
+  name: string | null;
+} {
+  const at = ref.indexOf("#");
+  if (at < 0) return { path: ref, name: null };
+  return { path: ref.slice(0, at), name: ref.slice(at + 1) || null };
+}
+
+/** One scope an import can bring: a whole file's top level, or one export. */
+export interface ImportScope {
+  /** Whether it declares `boundary:`: an import may only grant, the ceiling
+   * belongs to the importing file. */
+  boundary: boolean;
+  /** The entries of its own `import:` list, as written. */
+  imports: string[];
+}
+
+/** What a file offers an importer, and what of it the SDK refuses to import
+ * (hexgate/security/compose/imports.py). Its top level is the scope a
+ * whole-file import brings. */
+export interface ImportFacts extends ImportScope {
+  /** False when it declares `agents:`: the SDK imports leaf files only. */
+  leaf: boolean;
+  /** The agent-level block it declares, `guards:` or `usage:`, which no
+   * import may bring, whole file or export. Null when it declares neither. */
+  agentLevel: "guards" | "usage" | null;
+  /** The names of its `export:` block; null when the file doesn't parse, so
+   * nothing can be said about them. */
+  exports: string[] | null;
+  /** Each export's own scope, by name. */
+  exportScopes: Readonly<Record<string, ImportScope>>;
+}
+
+function asMap(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
+}
+
+function scopeOf(map: Record<string, unknown>): ImportScope {
+  return {
+    // `boundary:` left empty is null, which the SDK reads as no boundary.
+    boundary: map.boundary != null,
+    imports: Array.isArray(map.import)
+      ? map.import.filter((r): r is string => typeof r === "string")
+      : [],
+  };
+}
+
+function readFacts(content: string): ImportFacts {
+  try {
+    const map = asMap(load(content)) ?? {};
+    const exp = asMap(map.export) ?? {};
+    const guards = asMap(map.guards);
+    return {
+      ...scopeOf(map),
+      leaf: map.agents === undefined,
+      // An empty `guards: {}` declares nothing, for the SDK too.
+      agentLevel:
+        guards && Object.keys(guards).length > 0
+          ? "guards"
+          : map.usage != null
+            ? "usage"
+            : null,
+      exports: Object.keys(exp).sort(),
+      exportScopes: Object.fromEntries(
+        Object.entries(exp).map(([name, v]) => [name, scopeOf(asMap(v) ?? {})]),
+      ),
+    };
+  } catch {
+    return {
+      boundary: false,
+      imports: [],
+      leaf: true,
+      agentLevel: null,
+      exports: null,
+      exportScopes: {},
+    };
+  }
+}
+
+/** Facts already read, by content: each keystroke asks again for every file
+ * of the project, and only the one typed in has changed. */
+const factsCache = new Map<string, ImportFacts>();
+const FACTS_CACHE_SIZE = 500;
+
+export function importFacts(content: string): ImportFacts {
+  let facts = factsCache.get(content);
+  if (!facts) {
+    facts = readFacts(content);
+    // The oldest first: a Map iterates in insertion order.
+    if (factsCache.size >= FACTS_CACHE_SIZE) {
+      factsCache.delete(factsCache.keys().next().value!);
+    }
+    factsCache.set(content, facts);
+  }
+  return facts;
+}
+
+/** The project path an `import:` entry of `fromFile` names, resolved as the
+ * SDK does (hexgate/security/compose/imports.py): relative to the importing
+ * file's directory, `.` and `..` folded. Null for a path the SDK refuses, an
+ * absolute one or one that climbs above the project root. */
+export function resolveImportPath(
+  fromFile: string,
+  ref: string,
+): string | null {
+  if (ref.startsWith("/")) return null;
+  const parts: string[] = [];
+  for (const part of [...fromFile.split("/").slice(0, -1), ...ref.split("/")]) {
+    if (part === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else if (part !== "." && part !== "") {
+      parts.push(part);
+    }
+  }
+  return parts.length ? parts.join("/") : null;
+}

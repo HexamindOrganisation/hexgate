@@ -12,6 +12,8 @@
 import { describe, expect, it } from "vitest";
 import { render } from "@testing-library/react";
 
+import { importFacts } from "@/lib/imports";
+
 import { PolicyEditor } from "./PolicyEditor";
 
 describe("PolicyEditor", () => {
@@ -65,5 +67,46 @@ describe("PolicyEditor", () => {
       />,
     );
     expect(lines(container)).toEqual([false, false, false]);
+  });
+
+  describe("import links", () => {
+    const doc = "import: [caps/a.yaml]\n";
+
+    it("are plain text without a file to resolve from and an opener", () => {
+      const { container } = render(
+        <PolicyEditor value={doc} onChange={() => {}} />,
+      );
+      expect(container.querySelector(".cm-import-link")).toBeNull();
+      expect(container.querySelector(".cm-import-error")).toBeNull();
+    });
+
+    it("link an import to a file it is told about", () => {
+      const { container } = render(
+        <PolicyEditor
+          value={doc}
+          onChange={() => {}}
+          importFrom="policy.yaml"
+          importFiles={new Map([["caps/a.yaml", importFacts("tools: {}\n")]])}
+          onOpenImport={() => {}}
+        />,
+      );
+      expect(container.querySelector(".cm-import-link")?.textContent).toBe(
+        "caps/a.yaml",
+      );
+    });
+
+    it("know of no file when told of none", () => {
+      const { container } = render(
+        <PolicyEditor
+          value={doc}
+          onChange={() => {}}
+          importFrom="policy.yaml"
+          onOpenImport={() => {}}
+        />,
+      );
+      expect(
+        container.querySelector(".cm-import-error")?.getAttribute("title"),
+      ).toBe("No file at caps/a.yaml");
+    });
   });
 });
