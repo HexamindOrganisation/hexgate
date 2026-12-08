@@ -441,7 +441,25 @@ describe("PoliciesPage on a classic project", () => {
     expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
   });
 
-  it("drops them once the project has a policy.yaml", async () => {
+  /** The group's toggle, named by its title and its dot. */
+  const group = () =>
+    screen.getByRole("button", { name: /Agents' own policies/ });
+
+  it("marks them enforced, open, on a classic project", async () => {
+    stubFetch(classicRoutes());
+    renderWithProviders(<PoliciesPage />);
+    await screen.findByRole(
+      "button",
+      { name: "support_bot" },
+      {
+        timeout: 5000,
+      },
+    );
+    expect(group()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("img", { name: "Enforced" })).toBeInTheDocument();
+  });
+
+  it("folds them, marked not enforced, once the project has a policy.yaml", async () => {
     const qc = makeQueryClient();
     stubFetch(classicRoutes());
     renderWithProviders(<PoliciesPage />, { client: qc });
@@ -461,15 +479,19 @@ describe("PoliciesPage on a classic project", () => {
       ),
     );
     await waitFor(() =>
-      expect(screen.queryByText("Agents' own policies")).toBeNull(),
+      expect(group()).toHaveAttribute("aria-expanded", "false"),
     );
-    expect(screen.queryByTitle("agent:support_bot")).toBeNull();
-    expect(screen.getByLabelText("policy editor")).toHaveValue(
-      "import: [ caps.yaml ]\n",
-    );
+    expect(
+      screen.getAllByRole("img", { name: "Not enforced" }).length,
+    ).toBeGreaterThan(0);
+    // The open tab stays, as a reference that says it no longer applies.
+    expect(screen.getByText(/Kept as its fallback/)).toBeInTheDocument();
+    // Still there to open by hand.
+    fireEvent.click(group());
+    expect(group()).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("lists none on a composed project, nor asks for them", async () => {
+  it("lists them folded on a composed project", async () => {
     stubFetch({
       ...classicRoutes(),
       [`/v1/projects/${PID}/policy-files`]:
@@ -479,12 +501,12 @@ describe("PoliciesPage on a classic project", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("policy editor")).toBeInTheDocument(),
     );
-    expect(screen.queryByText("Agents' own policies")).toBeNull();
+    await waitFor(() =>
+      expect(group()).toHaveAttribute("aria-expanded", "false"),
+    );
     expect(
-      vi
-        .mocked(window.fetch)
-        .mock.calls.some(([u]) => String(u).endsWith("/agents")),
-    ).toBe(false);
+      screen.getByRole("img", { name: "Not enforced" }),
+    ).toBeInTheDocument();
   });
 });
 

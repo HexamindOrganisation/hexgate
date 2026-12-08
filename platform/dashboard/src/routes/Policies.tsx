@@ -83,24 +83,16 @@ export function PoliciesPage() {
   const activeAgent = agentOfTab(active);
   const activeFile = activeAgent === null ? active : null;
 
-  // On a classic project each agent enforces its own policy: the tree lists
-  // them under the files, and a tab shows one, read only. A composed project
-  // enforces its files instead, so the list and those tabs go.
-  const agentsQuery = useProjectAgents(
-    projectId,
-    !filesQuery.isLoading && !modular,
-  );
+  // Each agent's own policy: the tree lists them under the files, and a tab
+  // shows one, read only. A classic project enforces them; a composed one
+  // enforces its files instead, and keeps them as fallbacks, still listed as
+  // a reference (folded, marked not enforced).
+  const agentsQuery = useProjectAgents(projectId);
   const agents = agentsQuery.data;
   const ownPolicyAgents = useMemo(
-    () => (modular ? [] : (agents ?? []).map((a) => a.name)),
-    [modular, agents],
+    () => (agents ?? []).map((a) => a.name),
+    [agents],
   );
-  if (modular && openTabs.some((t) => agentOfTab(t) !== null)) {
-    setOpenTabs((prev) => prev.filter((t) => agentOfTab(t) === null));
-  }
-  if (modular && activeAgent !== null && selection !== null) {
-    setSelection(null);
-  }
 
   const openFile = useCallback((name: string) => {
     setSelection(name);
@@ -403,6 +395,7 @@ export function PoliciesPage() {
                   canManage={canManage}
                   dirtyKeys={dirtyKeys}
                   agents={ownPolicyAgents}
+                  agentPoliciesEnforced={!modular}
                 />
               }
               editor={
@@ -469,6 +462,7 @@ export function PoliciesPage() {
                         name={activeAgent}
                         agent={agents?.find((a) => a.name === activeAgent)}
                         loading={agentsQuery.isPending}
+                        enforced={!modular}
                       />
                     ) : active === null ? (
                       <div className="h-full grid place-items-center px-6 text-center">

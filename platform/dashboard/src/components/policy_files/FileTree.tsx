@@ -24,6 +24,7 @@ import {
   type TreeNode,
 } from "@/lib/file_tree";
 import { Button } from "@/components/ui/button";
+import { AgentPolicyStatus } from "./AgentPolicyStatus";
 import { cn } from "@/lib/utils";
 
 /**
@@ -48,6 +49,7 @@ export function FileTree({
   canManage,
   dirtyKeys,
   agents = [],
+  agentPoliciesEnforced = true,
 }: {
   files: PolicyFileRead[];
   emptyFolders: string[];
@@ -64,9 +66,12 @@ export function FileTree({
   projectId: string;
   canManage: boolean;
   dirtyKeys: Set<string>;
-  /** On a classic project, the agents whose own policy applies, listed under
-   * the files; a click opens one (`agentPolicyTab`). Empty shows nothing. */
+  /** The agents, whose own policies are listed under the files; a click opens
+   * one (`agentPolicyTab`). Empty shows nothing. */
   agents?: readonly string[];
+  /** Whether those policies apply: true on a classic project, false once a
+   * `policy.yaml` replaces them. */
+  agentPoliciesEnforced?: boolean;
 }) {
   const tree = buildFileTree(files, emptyFolders);
   const del = useDeleteFile(projectId);
@@ -263,6 +268,7 @@ export function FileTree({
         {agents.length > 0 && (
           <AgentPolicies
             agents={agents}
+            enforced={agentPoliciesEnforced}
             selected={selected}
             onSelect={onSelect}
           />
@@ -272,53 +278,86 @@ export function FileTree({
   );
 }
 
-/** The agents' own policies on a classic project, under the files: what each
- * agent enforces until a `policy.yaml` replaces them. Read only; a click opens
- * one in a tab. */
+/** The agents' own policies, under the files and set apart from them. Open
+ * while they apply (a classic project); once a `policy.yaml` replaces them the
+ * group folds away on its own, still there to open as a reference. Its dot
+ * says which, and why on hover. Read only; a click opens one in a tab. */
 function AgentPolicies({
   agents,
+  enforced,
   selected,
   onSelect,
 }: {
   agents: readonly string[];
+  enforced: boolean;
   selected: string | null;
   onSelect: (tab: string) => void;
 }) {
+  // Folds when they stop applying and unfolds when they apply again; in
+  // between, the user opens and closes it as they like.
+  const [open, setOpen] = useState(enforced);
+  const [wasEnforced, setWasEnforced] = useState(enforced);
+  if (wasEnforced !== enforced) {
+    setWasEnforced(enforced);
+    setOpen(enforced);
+  }
   return (
-    <div className="mt-3 border-t border-border pt-2">
-      <p
-        className="px-3 pb-1 text-[11px] font-medium text-muted-foreground"
-        title={`Each agent enforces its own policy until a ${ENTRY_FILE} replaces them`}
+    <div className="mt-3 border-t border-border pt-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
       >
-        Agents&apos; own policies
-      </p>
-      {agents.map((agent) => {
-        const tab = agentPolicyTab(agent);
-        return (
-          <div
-            key={agent}
-            role="button"
-            tabIndex={0}
-            onClick={() => onSelect(tab)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onSelect(tab);
-              }
-            }}
-            title={`${agent}'s own policy`}
-            className={cn(
-              "flex cursor-pointer items-center gap-1.5 py-1 pr-2 pl-3 text-xs",
-              selected === tab
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Bot className="size-3 shrink-0" />
-            <span className="truncate">{agent}</span>
-          </div>
-        );
-      })}
+        <ChevronRight
+          className={cn(
+            "size-3 shrink-0 transition-transform duration-300 motion-reduce:transition-none",
+            open && "rotate-90",
+          )}
+        />
+        <span className="truncate">Agents&apos; own policies</span>
+        <AgentPolicyStatus enforced={enforced} className="ml-auto" />
+      </button>
+      {/* Folds by its rows' height (grid rows 1fr ↔ 0fr), not a jump. */}
+      <div
+        aria-hidden={!open}
+        inert={!open}
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none",
+          open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+        )}
+      >
+        <div className="overflow-hidden">
+          {agents.map((agent) => {
+            const tab = agentPolicyTab(agent);
+            return (
+              <div
+                key={agent}
+                role="button"
+                tabIndex={0}
+                onClick={() => onSelect(tab)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelect(tab);
+                  }
+                }}
+                title={`${agent}'s own policy`}
+                className={cn(
+                  "flex cursor-pointer items-center gap-1.5 py-1 pr-2 pl-6 text-xs",
+                  selected === tab
+                    ? "bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:text-foreground",
+                  !enforced && selected !== tab && "opacity-70",
+                )}
+              >
+                <Bot className="size-3 shrink-0" />
+                <span className="truncate">{agent}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,7 +1,8 @@
 /**
- * AgentPolicyPane: an agent's own policy, read only, with the note that a
- * policy.yaml would replace it; while the list loads, and once the agent is
- * gone, it says so instead.
+ * AgentPolicyPane: an agent's own policy, read only, with a note and a dot
+ * saying whether it applies (classic project) or is only kept as a fallback
+ * (a policy.yaml applies); while the list loads, and once the agent is gone,
+ * it says so instead.
  */
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -30,23 +31,53 @@ const AGENT = {
 };
 
 describe("AgentPolicyPane", () => {
-  it("shows the agent's policy read only, under the note", () => {
+  it("shows the agent's policy read only, enforced on a classic project", () => {
     render(
-      <AgentPolicyPane name="support_bot" agent={AGENT} loading={false} />,
+      <AgentPolicyPane
+        name="support_bot"
+        agent={AGENT}
+        loading={false}
+        enforced
+      />,
     );
-    expect(screen.getByText(/own policy, read only/)).toBeInTheDocument();
+    expect(screen.getByText(/The agent enforces it/)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Enforced" })).toHaveAttribute(
+      "title",
+      expect.stringMatching(/^Enforced: this project has no policy.yaml/),
+    );
     const editor = screen.getByLabelText("policy editor");
     expect(editor).toHaveValue("version: 1\n");
     expect(editor).toHaveAttribute("readonly");
   });
 
+  it("says it is only a fallback once a policy.yaml applies", () => {
+    render(
+      <AgentPolicyPane
+        name="support_bot"
+        agent={AGENT}
+        loading={false}
+        enforced={false}
+      />,
+    );
+    expect(screen.getByText(/Kept as its fallback/)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Not enforced" })).toHaveAttribute(
+      "title",
+      expect.stringMatching(/^Not enforced: this project's policy.yaml/),
+    );
+  });
+
   it("says it is loading, then that the agent is gone", () => {
     const { rerender } = render(
-      <AgentPolicyPane name="support_bot" agent={undefined} loading />,
+      <AgentPolicyPane name="support_bot" agent={undefined} loading enforced />,
     );
     expect(screen.getByText(/Loading the agent's policy/)).toBeInTheDocument();
     rerender(
-      <AgentPolicyPane name="support_bot" agent={undefined} loading={false} />,
+      <AgentPolicyPane
+        name="support_bot"
+        agent={undefined}
+        loading={false}
+        enforced
+      />,
     );
     expect(screen.getByText(/no longer in the project/)).toBeInTheDocument();
   });
