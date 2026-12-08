@@ -2,8 +2,8 @@ import { agentPoliciesStatusText } from "@/lib/agent_policies";
 import { cn } from "@/lib/utils";
 
 /**
- * Whether the agents' own policies apply: a green dot that beats while they
- * do (a classic project), a grey ring once a `policy.yaml` replaces them.
+ * Whether the agents' own policies apply: a green dot that breathes while
+ * they do (a classic project), a grey ring once a `policy.yaml` replaces them.
  * The tooltip says why, in both cases.
  */
 export function AgentPolicyStatus({
@@ -23,8 +23,9 @@ export function AgentPolicyStatus({
     >
       {enforced ? (
         <>
-          <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:animate-none" />
-          <span className="relative inline-flex size-2 rounded-full bg-success" />
+          {/* A slow breath (index.css), not a ping. */}
+          <span className="agent-breathe-halo" />
+          <span className="agent-breathe-dot relative inline-flex size-2 rounded-full bg-success" />
         </>
       ) : (
         <span className="inline-flex size-2 rounded-full border border-muted-foreground" />
