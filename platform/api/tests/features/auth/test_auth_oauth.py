@@ -39,6 +39,7 @@ from hexgate_api.core import keystore as keystore_mod
 from hexgate_api import main
 from hexgate_api.models import OAuthAccount, User
 from hexgate_api.seeds.defaults import ensure_default_project
+from hexgate_api.settings import get_settings
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +297,8 @@ def test_callback_creates_new_user_and_oauth_link(
         params={"code": "fake-code", "state": state},
         follow_redirects=False,
     )
-    assert r_cb.status_code in (200, 204, 302, 307), r_cb.text
+    assert r_cb.status_code == 303, r_cb.text
+    assert r_cb.headers.get("location") == get_settings().dashboard_url
     assert "hexgate_session=" in r_cb.headers.get("set-cookie", "")
 
     # Verify the DB state — one User, one OAuthAccount linking them.
@@ -359,7 +361,8 @@ def test_callback_returning_user_reuses_existing_row(
             params={"code": "fake-code", "state": state},
             follow_redirects=False,
         )
-        assert r_cb.status_code in (200, 204, 302, 307), r_cb.text
+        assert r_cb.status_code == 303, r_cb.text
+        assert r_cb.headers.get("location") == get_settings().dashboard_url
         return r_cb.headers
 
     # First sign-in — creates the rows.
@@ -426,7 +429,8 @@ def test_callback_links_to_existing_email_user(
         params={"code": "fake-code", "state": state},
         follow_redirects=False,
     )
-    assert r_cb.status_code in (200, 204, 302, 307), r_cb.text
+    assert r_cb.status_code == 303, r_cb.text
+    assert r_cb.headers.get("location") == get_settings().dashboard_url
 
     async def _check():
         async with session_factory() as s:
