@@ -10,12 +10,21 @@ import sys
 import tomllib
 import urllib.request
 import webbrowser
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from kit import platform, procs, ui
 from kit.api import Api, forget_agent, psql
-from kit.paths import API, APPS, ASSISTANT_DB, DEMO_USER_ID, ENV_FILE, REFERENCE, REPO
+from kit.paths import (
+    API,
+    APPS,
+    ASSISTANT_DB,
+    DEMO_USER_ID,
+    ENV_FILE,
+    OTLP_TRACES_URL,
+    REFERENCE,
+    REPO,
+)
 from kit.platform import read_env
 
 
@@ -38,6 +47,13 @@ class Demo:
     ui: str = ""  # the app's web UI source (a Vite project), relative to src
     ui_build: str = ""  # where that UI builds to, relative to src; the app serves it
     film: dict | None = None  # [film] in demo.toml: how ./demo/run film films it
+    env: dict[str, str] = field(default_factory=dict)  # [env] in demo.toml: extra env for the app
+    # A take (reference/<start>/: agent.py + policy/) the demo starts from instead
+    # of the unprotected app: its agent.py is committed as the app's start, and
+    # prepare/reset register it and save its policy. For a demo that continues
+    # another one (guards continues devops, secured).
+    start: str = ""
+    home: Path | None = None  # apps/<demo>, where its demo.toml is (src is another demo's with `app`)
 
     @property
     def dir(self) -> Path:
@@ -65,7 +81,24 @@ def all_demos() -> list[Demo]:
     out = []
     for toml in sorted(APPS.glob("*/demo.toml")):
         d = tomllib.loads(toml.read_text())
-        out.append(Demo(src=toml.parent, prompts=d.pop("prompts", {}), **d))
+        # `app = "devops"`: this demo runs another demo's app (its folder in apps/).
+        src = APPS / d.pop("app") if "app" in d else toml.parent
+        demo = Demo(src=src, home=toml.parent, prompts=d.pop("prompts", {}), **d)
+        if demo.start and not demo.workspace:
+            raise SystemExit(f"{toml}: `start` needs `workspace` (the take's agent.py is committed there)")
+        out.append(demo)
+    # Each demo owns its folder, project and port: a demo running another's app
+    # (guards runs devops') must not share them, or each would see what the
+    # other left behind (agent.py's git history, the registration, the policy).
+    for attr in ("workspace", "project", "app_port"):
+        seen: dict = {}
+        for demo in out:
+            v = getattr(demo, attr)
+            if attr == "workspace" and v:
+                v = str(Path(v).expanduser().resolve())
+            if v and v in seen:
+                raise SystemExit(f"demos {seen[v]} and {demo.key} share {attr} = {v!r}; give each its own")
+            seen[v] = demo.key
     return out
 
 
@@ -95,9 +128,10 @@ def _write_app_env(demo: Demo, project_id: str, key: str) -> None:
         f"OPENAI_API_KEY={openai}\n"
         f"HEXGATE_API_KEY={key}\n"
         f"HEXGATE_API_URL={API}\n"
-        "HEXGATE_OTLP_ENDPOINT=http://localhost:4318/v1/traces\n"
+        f"HEXGATE_OTLP_ENDPOINT={OTLP_TRACES_URL}\n"
         f"HEXGATE_PROJECT_ID={project_id}\n"
         "OPENAI_AGENTS_DISABLE_TRACING=1\n"
+        + "".join(f"{k}={v}\n" for k, v in demo.env.items())
     )
 
 
@@ -107,7 +141,7 @@ def ensure_key(demo: Demo, api: Api) -> str:
     if env.get("HEXGATE_PROJECT_ID") == project_id and env.get("HEXGATE_API_KEY"):
         # Still valid? The collector checks the key against Postgres.
         req = urllib.request.Request(
-            "http://localhost:4318/v1/traces",
+            OTLP_TRACES_URL,
             data=b"{}",
             method="POST",
             headers={
@@ -142,6 +176,15 @@ def _git(demo: Demo, *args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, check=True)
 
 
+def _set_env_lines(path: Path, values: dict[str, str]) -> None:
+    """Set `values` in a .env file, keeping its other lines."""
+    if not values:
+        return
+    lines = path.read_text().splitlines() if path.exists() else []
+    lines = [ln for ln in lines if ln.split("=", 1)[0] not in values]
+    path.write_text("\n".join([*lines, *(f"{k}={v}" for k, v in values.items())]) + "\n")
+
+
 def sync_workspace(demo: Demo) -> None:
     """Make demo.dir a clean copy of the app at the start of scene 1.
 
@@ -171,10 +214,21 @@ def sync_workspace(demo: Demo) -> None:
     shutil.copytree(demo.src, d, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns(".venv", "__pycache__", ".env", "demo.toml",
                                                   "node_modules", *([demo.ui] if demo.ui else [])))
+    if demo.start:
+        shutil.copyfile(REFERENCE / demo.start / "agent.py", d / demo.agent_file)
+    if demo.home != demo.src:
+        # Another demo's app: its CLAUDE.md names that demo's URL, not this one's.
+        owner = next(o for o in all_demos() if o.home == demo.src)
+        notes = d / "CLAUDE.md"
+        if notes.exists():
+            notes.write_text(notes.read_text().replace(owner.app_url, demo.app_url))
     py = d / "pyproject.toml"
     py.write_text(py.read_text().replace('path = "../../.."', f'path = "{REPO}"'))
     (d / ".gitignore").write_text(_GITIGNORE)
     (d / ".mcp.json").write_text(_MCP_JSON)
+    # The app's story for this demo (e.g. SHIPYARD_SCENARIO), also for a run
+    # without the kit (`python -m shipyard.smoke`); .env is gitignored.
+    _set_env_lines(d / ".env", demo.env)
     _git(demo, "add", "-A")
     if _git(demo, "status", "--porcelain").stdout.strip():
         name = demo.package.capitalize()
@@ -187,7 +241,7 @@ def sync_workspace(demo: Demo) -> None:
 
 def app_env(demo: Demo, scripted: bool) -> dict[str, str]:
     env = {f"{demo.package.upper()}_MODEL": "scripted"} if scripted else {}
-    return {**platform.tool_env(), **env}
+    return {**platform.tool_env(), **demo.env, **env}
 
 
 def start_app(demo: Demo, scripted: bool) -> None:
@@ -247,6 +301,8 @@ def prepare(demo: Demo, open_browser: bool = True) -> None:
         if not scripted:
             raise SystemExit("add OPENAI_API_KEY=... to demo/.env and run again.")
     start_app(demo, scripted)
+    if demo.start:
+        _register_and_put_policy(demo, REFERENCE / demo.start / "policy")
 
     if open_browser:
         webbrowser.open(demo.app_url)
@@ -333,9 +389,11 @@ def reset(demo: Demo) -> None:
         sync_workspace(demo)
     else:
         shutil.copyfile(demo.ref / "agent_original.py", demo.dir / demo.agent_file)
-    ui.ok(f"{demo.agent_file} restored (unprotected)")
+    ui.ok(f"{demo.agent_file} restored ({'as ' + demo.start + ' left it' if demo.start else 'unprotected'})")
     if not platform.is_up():
         ui.warn("platform not running: policy, registration, audit rows and assistant chats not touched")
+        if demo.workspace and not procs.running(demo.proc):
+            ui.info(f"the app isn't running: ./demo/run {demo.key} starts it")
         return
     api = Api()
     project_id = api.ensure_project(demo.project)
@@ -346,6 +404,15 @@ def reset(demo: Demo) -> None:
     forget_assistant_chats(project_id)
     if app_post(demo, "/api/admin/reset"):
         ui.ok("app state reset (services, chats)")
+    if demo.start:
+        # A folder reset creates has no key in .env yet; a running app reads
+        # .env only when it starts, so restart it if the key changed.
+        keys = ("HEXGATE_API_KEY", "HEXGATE_PROJECT_ID")
+        before = {k: read_env(demo.dir / ".env").get(k) for k in keys}
+        ensure_key(demo, api)
+        if procs.running(demo.proc) and before != {k: read_env(demo.dir / ".env").get(k) for k in keys}:
+            start_app(demo, scripted=not openai_key_set())
+        _register_and_put_policy(demo, REFERENCE / demo.start / "policy")
     if not demo.workspace:
         extra = sorted(p.name for p in demo.dir.iterdir()
                        if p.name not in {".env", ".venv", "__pycache__", "users.yaml", "pyproject.toml", "uv.lock",
@@ -366,7 +433,14 @@ def secure(demo: Demo, take: str | None = None) -> None:
     ui.step(f"secure {demo.key} with {'the take ' + take if take else 'the reference answer'}")
     shutil.copyfile(src / "agent.py" if take else src / "agent_secured.py", demo.dir / demo.agent_file)
     ui.ok(f"{demo.agent_file} wrapped with HexgateRunner")
-    env = {**os.environ, **platform.tool_env(), **read_env(demo.dir / ".env")}
+    _register_and_put_policy(demo, src / "policy")
+
+
+def _register_and_put_policy(demo: Demo, policy: Path) -> None:
+    """Register the agent in agent.py as it is now, then save `policy`."""
+    if not (demo.dir / ".venv/bin/hexgate").exists():
+        platform._run(["uv", "sync", "--python", "3.13"], demo.dir, f"Python packages for the {demo.key} app")
+    env = {**os.environ, **platform.tool_env(), **demo.env, **read_env(demo.dir / ".env")}
     r = subprocess.run(
         [str(demo.dir / ".venv/bin/hexgate"), "register", "--agent", demo.register],
         cwd=demo.dir,
@@ -378,7 +452,7 @@ def secure(demo: Demo, take: str | None = None) -> None:
         ui.fail("hexgate register failed:\n" + (r.stderr or r.stdout)[-1500:])
         raise SystemExit(1)
     ui.ok(f"{demo.agent} registered")
-    put_policy(demo, src / "policy")
+    put_policy(demo, policy)
 
 
 def put_policy(demo: Demo, policy: Path) -> None:
