@@ -152,4 +152,35 @@ describe("EditorPane's diagnostics bar", () => {
   it("is the info marker's blue with only info", () => {
     expect(barFor([lint("info", "i3")]).className).toContain("text-[#77e]");
   });
+
+  it("shows a composition error naming this file, on the key it names", () => {
+    const message =
+      "policy.yaml: 1 validation error for Entry\nagents.bot.roles.import\n  Input should be a valid dictionary";
+    const { container } = renderWithProviders(
+      <EditorPane
+        projectId="p1"
+        name="policy.yaml"
+        files={[
+          file("policy.yaml", "agents:\n  bot:\n    roles:\n      import:\n"),
+        ]}
+        lints={[
+          { ...lint("error", message), code: "link-error", source: null },
+          // Another file's composition error stays out.
+          {
+            ...lint("error", "caps/a.yaml: cannot import 'b.yaml': b.yaml"),
+            code: "link-error",
+            source: null,
+          },
+        ]}
+        canManage
+        onDraftChange={noop}
+        drafts={{}}
+        onPersist={noop}
+      />,
+    );
+    const range = container.querySelector(".cm-lintRange-error");
+    expect(range?.closest(".cm-line")?.textContent).toBe("      import:");
+    expect(screen.getByText(/validation error for Entry/)).toBeInTheDocument();
+    expect(screen.queryByText(/cannot import 'b.yaml'/)).toBeNull();
+  });
 });

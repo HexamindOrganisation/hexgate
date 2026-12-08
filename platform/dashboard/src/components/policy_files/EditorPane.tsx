@@ -143,8 +143,16 @@ export function EditorPane({
 
   // Semantic lints for THIS file, anchored to the tool's line. Whole-file and
   // cross-role lints have no line and surface in the inspector's Lints tab.
+  // A composition error carries no source but names its file first, as the
+  // SDK writes it (`policy.yaml: …`): it counts for that file, so a draft
+  // that stops composing says why here, not only in the Lints tab.
   const fileLints = useMemo<PolicyLint[]>(
-    () => lints.filter((l) => l.source === name),
+    () =>
+      lints.filter(
+        (l) =>
+          l.source === name ||
+          (l.source === null && l.message.startsWith(`${name}: `)),
+      ),
     [lints, name],
   );
 

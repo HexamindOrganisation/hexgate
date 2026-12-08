@@ -152,6 +152,42 @@ function keyRow(lines: string[], path: string[]): number | null {
   return row;
 }
 
+/**
+ * The row a composition error (`link-error`) is about, read from its
+ * message, or null:
+ *
+ *   * a schema error names the key that failed, as pydantic writes it, on a
+ *     line of its own (`agents.support_bot.roles.import`): its row, or its
+ *     deepest parent there is (a list index or a key the YAML lacks stops
+ *     the walk);
+ *   * "cannot import 'X'" names the entry: the first row that writes it.
+ */
+function linkErrorRow(lines: string[], message: string): number | null {
+  // The location is the whole unindented line under the header: a key may
+  // hold a space (`{ mode allow }` reads as the key `mode allow`).
+  const loc = /validation errors? for \w+\n(\S[^\n]*?)\s*\n/.exec(message);
+  if (loc) {
+    const path: string[] = [];
+    for (const key of loc[1].split(".")) {
+      if (/^\d+$/.test(key)) break;
+      path.push(key);
+    }
+    for (let n = path.length; n > 0; n--) {
+      const row = keyRow(lines, path.slice(0, n));
+      if (row !== null) return row;
+    }
+    return null;
+  }
+  const ref = /cannot import '([^']+)'/.exec(message);
+  if (ref) {
+    const re = new RegExp(
+      `(^|[\\s\\[,'"-])${escapeKey(ref[1])}($|[\\s\\],'"])`,
+    );
+    return findRow(lines, 0, lines.length, re);
+  }
+  return null;
+}
+
 /** The first row in [start, end) matching `re`, or null. */
 function findRow(
   lines: string[],
@@ -181,6 +217,10 @@ function findRow(
 export function lintToLine(content: string, lint: PolicyLint): number | null {
   if (lint.line) return lint.line;
   const lines = content.split("\n");
+  if (lint.code === "link-error") {
+    const row = linkErrorRow(lines, lint.message);
+    if (row !== null) return row + 1;
+  }
   const toolRe = lint.tool
     ? new RegExp(`^\\s+${escapeKey(lint.tool)}\\s*:(\\s|$)`)
     : null;

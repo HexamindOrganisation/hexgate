@@ -86,6 +86,83 @@ describe("lintToLine", () => {
     expect(lintToLine(content, lint)).toBe(1);
   });
 
+  describe("a composition error", () => {
+    const entry = [
+      "version: 1", //                                  1
+      "agents:", //                                     2
+      "  support_bot:", //                              3
+      "    roles:", //                                  4
+      "      import:", //                               5
+      "      support:", //                              6
+      "        import: [caps/refunds.yaml, base.yaml]", // 7
+      "",
+    ].join("\n");
+    const linkError = (message: string) =>
+      ({ code: "link-error", tool: null, message }) as PolicyLint;
+
+    it("points at the key a schema error names", () => {
+      const lint = linkError(
+        "policy.yaml: 1 validation error for Entry\nagents.support_bot.roles.import\n  Input should be a valid dictionary [type=model_type]",
+      );
+      expect(lintToLine(entry, lint)).toBe(5);
+    });
+
+    it("points at the deepest parent there is, a list index stopping the walk", () => {
+      const lint = linkError(
+        "policy.yaml: 2 validation errors for Entry\nagents.support_bot.roles.support.import.0\n  Input should be a valid string",
+      );
+      expect(lintToLine(entry, lint)).toBe(7);
+      const missing = linkError(
+        "policy.yaml: 1 validation error for Entry\nagents.support_bot.nope\n  Extra inputs are not permitted",
+      );
+      expect(lintToLine(entry, missing)).toBe(3);
+      const nowhere = linkError(
+        "policy.yaml: 1 validation error for Entry\nnope.x\n  Extra inputs are not permitted",
+      );
+      expect(lintToLine(entry, nowhere)).toBeNull();
+    });
+
+    it("reads a key holding a space, and falls back to its parent's line", () => {
+      const flow = [
+        "agents:", //                                   1
+        "  bot:", //                                    2
+        "    roles:", //                                3
+        "      support:", //                            4
+        "        tools:", //                            5
+        "          read_file: { mode allow }", //       6
+        "",
+      ].join("\n");
+      const lint = linkError(
+        "policy.yaml: 1 validation error for Entry\nagents.bot.roles.support.tools.read_file.mode allow\n  Extra inputs are not permitted [type=extra_forbidden]",
+      );
+      expect(lintToLine(flow, lint)).toBe(6);
+    });
+
+    it("points at the import entry it can't import", () => {
+      const lint = linkError(
+        "policy.yaml: cannot import 'caps/refunds.yaml': caps/refunds.yaml",
+      );
+      expect(lintToLine(entry, lint)).toBe(7);
+      // Another entry of the same list.
+      expect(
+        lintToLine(
+          entry,
+          linkError("policy.yaml: cannot import 'base.yaml': x"),
+        ),
+      ).toBe(7);
+      expect(
+        lintToLine(
+          entry,
+          linkError("policy.yaml: cannot import 'gone.yaml': x"),
+        ),
+      ).toBeNull();
+    });
+
+    it("stays unanchored when its message names nothing to find", () => {
+      expect(lintToLine(entry, linkError("policy.yaml: cycle"))).toBeNull();
+    });
+  });
+
   describe("a lint naming an agent", () => {
     const entry = [
       "boundary:", //                                   1
