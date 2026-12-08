@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { useChangedLines, useUpsertFile } from "@/lib/policy_files";
 import { lintToLine } from "@/lib/file_tree";
+import { importFacts, type ImportFacts } from "@/lib/imports";
 import { PolicyEditor } from "@/components/PolicyEditor";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -45,6 +46,7 @@ export function EditorPane({
   drafts,
   onPersist,
   assistantChange = null,
+  onOpenFile,
 }: {
   projectId: string;
   /** The open file's full name (its key). */
@@ -60,6 +62,8 @@ export function EditorPane({
   onPersist: (key: string, text: string, dirty: boolean) => void;
   /** The change whose lines to mark, while its bar shows over this file. */
   assistantChange?: string | null;
+  /** Opens a file in a tab: a Ctrl/⌘ click on an `import:` path calls it. */
+  onOpenFile?: (name: string) => void;
 }) {
   const upsert = useUpsertFile(projectId);
   const assistantLines = useChangedLines(projectId, assistantChange, name);
@@ -69,6 +73,19 @@ export function EditorPane({
     () => files.find((f) => f.name === name)?.content ?? "",
     [files, name],
   );
+
+  // Stored files and unsaved new ones, an import may name either, each read
+  // from its unsaved buffer when it has one.
+  const importFiles = useMemo(() => {
+    const out = new Map<string, ImportFacts>();
+    for (const f of files) {
+      out.set(f.name, importFacts(drafts[f.name] ?? f.content));
+    }
+    for (const [n, text] of Object.entries(drafts)) {
+      if (!out.has(n)) out.set(n, importFacts(text));
+    }
+    return out;
+  }, [files, drafts]);
 
   const [draft, setDraft] = useState(() => drafts[name] ?? saved);
   // The server's message from the last failed Save (422 invalid / 409 breaks
@@ -247,6 +264,9 @@ export function EditorPane({
         onChange={handleChange}
         diagnostics={diagnostics}
         assistantLines={assistantLines}
+        importFrom={name}
+        importFiles={importFiles}
+        onOpenImport={onOpenFile}
         readOnly={!canManage}
         className="flex-1 overflow-hidden"
       />

@@ -25,7 +25,7 @@ import os
 from collections.abc import AsyncGenerator
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi_users import BaseUserManager, FastAPIUsers, schemas
 from fastapi_users.authentication import (
     AuthenticationBackend,
@@ -277,19 +277,23 @@ async def get_user_manager(
 # ---------------------------------------------------------------------------
 
 
-cookie_transport = CookieTransport(
-    cookie_name="hexgate_session",
-    cookie_max_age=_SESSION_TTL_SECONDS,
+# One set of session-cookie settings for both transports below, so a Google
+# sign-in and a password sign-in can never set different cookies.
+_SESSION_COOKIE: dict[str, Any] = {
+    "cookie_name": "hexgate_session",
+    "cookie_max_age": _SESSION_TTL_SECONDS,
     # ``Secure`` would refuse the cookie over plain HTTP — fine in prod
     # (HTTPS terminator in front), wrong for ``make platform-api`` which
     # serves on localhost over HTTP. ``HEXGATE_COOKIE_SECURE=1`` flips
     # the flag on for production; default is off for dev ergonomics.
-    cookie_secure=_cookie_secure(),
-    cookie_httponly=True,
+    "cookie_secure": _cookie_secure(),
+    "cookie_httponly": True,
     # ``lax`` — strict breaks OAuth redirects when we add Google sign-in
     # (Phase 3c). The OWASP recommendation for general use is lax.
-    cookie_samesite="lax",
-)
+    "cookie_samesite": "lax",
+}
+
+cookie_transport = CookieTransport(**_SESSION_COOKIE)
 
 
 def get_jwt_strategy() -> JWTStrategy:
@@ -299,6 +303,40 @@ def get_jwt_strategy() -> JWTStrategy:
 auth_backend = AuthenticationBackend(
     name="cookie",
     transport=cookie_transport,
+    get_strategy=get_jwt_strategy,
+)
+
+
+class _OAuthCookieTransport(CookieTransport):
+    """Redirect top-level OAuth callbacks to the dashboard after setting the cookie.
+
+    The stock transport answers a login with ``204``: right for the
+    dashboard's ``fetch`` to /v1/auth/cookie/login, wrong for the Google
+    callback, which the browser reaches as a navigation from Google. A
+    navigation that ends in 204 is dropped, so the user stayed on Google's
+    page, signed in without knowing it (#562).
+    """
+
+    async def get_login_response(self, token: str) -> Response:
+        # Through the public method, so the cookie is set exactly as for a
+        # password login; only the status and the target change.
+        response = await super().get_login_response(token)
+        response.status_code = status.HTTP_303_SEE_OTHER
+        response.headers["location"] = _dashboard_url()
+        return response
+
+
+oauth_cookie_transport = _OAuthCookieTransport(**_SESSION_COOKIE)
+
+# Google sign-in only: same cookie and JWT strategy as ``auth_backend``, but
+# its login answers with a redirect. Not in ``FastAPIUsers``' backend list:
+# it authenticates nothing on its own. Its name is part of the callback's
+# route name (``oauth:google.oauth-cookie.callback``). Only fastapi-users
+# looks that name up, to build the callback URL from the same router, so
+# the path stays /v1/auth/google/callback and renaming the backend is safe.
+oauth_auth_backend = AuthenticationBackend(
+    name="oauth-cookie",
+    transport=oauth_cookie_transport,
     get_strategy=get_jwt_strategy,
 )
 
@@ -360,7 +398,8 @@ def build_google_oauth_router() -> APIRouter | None:
       * ``GET /callback``  → handles Google's redirect back, exchanges
         the code for tokens, upserts the User + OAuthAccount, and
         issues the same ``hexgate_session`` cookie a password login
-        would have set.
+        would have set, then ``303``s the browser to the dashboard
+        (``oauth_auth_backend``).
 
     ``associate_by_email=True``: if a Google account's email matches an
     existing User (from email/password registration), link the OAuth
@@ -382,7 +421,7 @@ def build_google_oauth_router() -> APIRouter | None:
     google_client = GoogleOAuth2(client_id, client_secret)
     return fastapi_users.get_oauth_router(
         google_client,
-        auth_backend,
+        oauth_auth_backend,
         _oauth_state_secret(),
         associate_by_email=True,
         is_verified_by_default=True,

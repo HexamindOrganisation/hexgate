@@ -17,19 +17,23 @@ import { useUi } from "@/lib/ui";
 
 /** Below this viewport width the screen is a laptop's. */
 export const LAPTOP_PX = 1440;
-/** The file tree's column outside Focus. */
-export const TREE_PX = 240;
-/** The tree's rail in Focus, on a screen wider than a laptop's. */
+/** The tree's rail: in Focus on a screen wider than a laptop's, and when the
+ * user folds the tree outside Focus. */
 export const RAIL_PX = 40;
 /** The focused pane's width, and on a laptop. */
 const FOCUS_PX = 780;
 const FOCUS_LAPTOP_PX = 720;
 
-/** The file tree's column: full, a rail in Focus, nothing in Focus on a
- * laptop. */
-export function treeWidth(focus: boolean, laptop: boolean): number {
-  if (!focus) return TREE_PX;
-  return laptop ? 0 : RAIL_PX;
+/** The file tree's column: in Focus a rail, or nothing on a laptop;
+ * outside it a rail when the user folded the tree, else its `width`. */
+export function treeColumn(
+  focus: boolean,
+  laptop: boolean,
+  collapsed: boolean,
+  width: number,
+): number {
+  if (focus) return laptop ? 0 : RAIL_PX;
+  return collapsed ? RAIL_PX : width;
 }
 
 /** Focus's snap: 780 px, 720 on a laptop, never past the widest the pane

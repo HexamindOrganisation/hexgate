@@ -9,6 +9,7 @@
  *     mapped to CodeMirror Diagnostics in `./diagnostics`, pushed
  *     imperatively via `setDiagnostics` so we control exactly when they
  *     show vs clear (the parent clears them on edit; we follow)
+ *   * `import:` paths as links: Ctrl/⌘ click opens the file (`./importLinks`)
  *
  * Validation stays server-side. CodeMirror's lint extension is only the
  * rendering surface for diagnostics — the source of truth is the
@@ -20,6 +21,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { lintGutter, linter, setDiagnostics } from "@codemirror/lint";
 
 import type { PolicyValidationError } from "@/lib/api";
+import type { ImportFacts } from "@/lib/imports";
 import {
   assistantLineMarks,
   policyModeDecorations,
@@ -30,6 +32,7 @@ import {
   lintInfoTheme,
   toCodemirrorDiagnostics,
 } from "./diagnostics";
+import { importLinks, setImportContext } from "./importLinks";
 import { keepCursorInView } from "./keepCursorInView";
 import { codeTheme } from "./theme";
 import { useIsDark } from "@/lib/theme";
@@ -58,6 +61,7 @@ const EXTENSIONS = [
   keepCursorInView,
   policyModeDecorations,
   assistantLineMarks,
+  importLinks,
 ];
 
 const BASIC_SETUP = {
@@ -68,6 +72,9 @@ const BASIC_SETUP = {
   highlightActiveLineGutter: true,
   // Defer until we wire JSON-schema-driven completions.
   autocompletion: false,
+  // The import completion (./importLinks) brings the keys it needs; the
+  // default ones would take Ctrl-Space anywhere and Enter in an import list.
+  completionKeymap: false,
   // No meaningful bracket pairs in YAML.
   bracketMatching: false,
   closeBrackets: false,
@@ -86,6 +93,13 @@ export interface PolicyEditorProps {
   /** The 1-based lines the assistant's latest change wrote, ascending,
    * painted green; null or empty paints none. */
   assistantLines?: readonly number[] | null;
+  /** The open file's project path, which its `import:` paths resolve
+   * from. Without it, or without `onOpenImport`, imports are plain text. */
+  importFrom?: string;
+  /** The files an import may name, with what each offers an importer. */
+  importFiles?: ReadonlyMap<string, ImportFacts>;
+  /** Opens the file an `import:` path names (its project path). */
+  onOpenImport?: (path: string) => void;
   readOnly?: boolean;
   className?: string;
 }
@@ -95,6 +109,9 @@ export function PolicyEditor({
   onChange,
   diagnostics,
   assistantLines,
+  importFrom,
+  importFiles,
+  onOpenImport,
   readOnly = false,
   className,
 }: PolicyEditorProps) {
@@ -120,6 +137,20 @@ export function PolicyEditor({
   useEffect(() => {
     view?.dispatch({ effects: setAssistantLines.of(assistantLines ?? []) });
   }, [view, assistantLines]);
+
+  useEffect(() => {
+    view?.dispatch({
+      effects: setImportContext.of(
+        importFrom !== undefined && onOpenImport !== undefined
+          ? {
+              file: importFrom,
+              files: importFiles ?? new Map(),
+              open: onOpenImport,
+            }
+          : null,
+      ),
+    });
+  }, [view, importFrom, importFiles, onOpenImport]);
 
   return (
     <CodeMirror
