@@ -986,11 +986,37 @@ describe("AgentHub", () => {
     renderWithProviders(<Routes>{agentHubRoute()}</Routes>, {
       initialRoute: "/agents/support_bot/policies",
     });
-    expect(await screen.findByText(/refund: allow/)).toBeInTheDocument();
+    // In the policy editor, read only (highlighting splits the line in spans).
+    await waitFor(() =>
+      expect(document.querySelector(".cm-content")?.textContent).toContain(
+        "refund: allow",
+      ),
+    );
+    expect(document.querySelector(".cm-editor .cm-content")).toHaveAttribute(
+      "aria-readonly",
+      "true",
+    );
     expect(screen.queryByText(/Open in Policies/)).toBeNull();
     expect(screen.getByRole("link", { name: "Policy" })).toHaveAttribute(
       "href",
       "/agents/support_bot/policies",
+    );
+  });
+
+  it("says a classic agent's own policy is empty", async () => {
+    stubFetch("admin");
+    answer(`/v1/projects/${PROJECT}/policy-files`, []);
+    answer(`/v1/projects/${PROJECT}/agents/support_bot`, {
+      name: "support_bot",
+      policy_yaml: "  \n",
+    });
+    renderWithProviders(<Routes>{agentHubRoute()}</Routes>, {
+      initialRoute: "/agents/support_bot/policies",
+    });
+    await waitFor(() =>
+      expect(document.querySelector(".cm-content")?.textContent).toContain(
+        "# empty policy",
+      ),
     );
   });
 

@@ -69,6 +69,7 @@ import { ResolvedGrid } from "@/components/policy_files/InspectorTabs";
 import { DetailDrawer } from "@/components/audit/drawer";
 import { EventsTable } from "@/components/audit/pieces";
 import { ManifestView } from "@/components/agents/ManifestView";
+import { PolicyEditor } from "@/components/PolicyEditor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -1007,9 +1008,16 @@ function ClassicPolicy({ agent }: { agent: string }) {
         own policy file, with no composed roles × tools grid.
       </div>
       {q.data ? (
-        <pre className="max-h-[440px] overflow-auto px-4 py-3 font-mono text-[12px] text-foreground">
-          {q.data.policy_yaml.trim() || "# empty policy"}
-        </pre>
+        // The policy editor, read only: highlighted and numbered as on the
+        // Policies page.
+        <div className="flex h-[440px] flex-col">
+          <PolicyEditor
+            value={q.data.policy_yaml.trim() || "# empty policy"}
+            onChange={() => {}}
+            readOnly
+            className="flex-1 overflow-hidden"
+          />
+        </div>
       ) : (
         <p className="px-4 py-6 text-center text-sm text-muted-foreground">
           {q.isError ? "Couldn't load its policy file." : "Loading policy…"}
