@@ -161,6 +161,15 @@ describe("PolicyPanes", () => {
       );
     });
 
+    it("drops back to 0px, with no entrance, when hidden again", () => {
+      layoutAt(1400);
+      const { rerender } = render(panes(false));
+      rerender(panes(true));
+      expect(inspectorColumn().split(" ").at(-1)).toBe("0px");
+      expect(gridOf().className).not.toContain("transition-");
+      expect(screen.queryByText("inspector")).toBeNull();
+    });
+
     it("doesn't animate an inspector shown from the start", () => {
       render(panes(false));
       expect(gridOf().className).not.toContain("transition-");

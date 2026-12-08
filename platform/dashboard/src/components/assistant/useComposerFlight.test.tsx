@@ -3,7 +3,7 @@
  * keeps the focus on the way; a copy of the centred one rides over it, and
  * both are gone, the composer back in its place, once it lands.
  */
-import { useRef } from "react";
+import { StrictMode, useRef } from "react";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -72,6 +72,18 @@ describe("useComposerFlight", () => {
     expect(card.parentElement!.style.height).toBe("");
     expect(document.body.querySelector("body > div.fixed.z-50")).toBeNull();
     expect(screen.getByLabelText("box")).toHaveFocus();
+  });
+
+  it("flies from what it took when StrictMode runs it twice", () => {
+    handOff();
+    render(
+      <StrictMode>
+        <Big />
+      </StrictMode>,
+    );
+    // The second run flies again from the handoff the first one kept.
+    expect(screen.getByTestId("card").style.position).toBe("fixed");
+    expect(document.body.querySelector("body > div.fixed.z-50")).not.toBeNull();
   });
 
   it("puts everything back when cut short", () => {

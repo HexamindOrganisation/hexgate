@@ -141,6 +141,49 @@ describe("AssistantPane", () => {
     await waitFor(() => expect(transcript.scrollTop).toBe(1000));
   });
 
+  it("eases to the bottom while the inspector enters, frame by frame", async () => {
+    // Frames run by hand, at times set by hand.
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const runFrames = (at: number) => {
+      now = at;
+      frames.splice(0).forEach((cb) => cb(at));
+    };
+    try {
+      stubTurns([sseResponse({ type: "RUN_FINISHED" })]);
+      const { container } = renderWithProviders(
+        <div className="inspector-entering">
+          <AssistantPane projectId="p1" editor={EDITOR} />
+        </div>,
+      );
+      const transcript = transcriptOf(container);
+      stubSize(transcript);
+      transcript.scrollTop = 0;
+      await ask("hi");
+      await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+      // A quarter of the way: still near the top (eased in).
+      runFrames(150);
+      const early = transcript.scrollTop;
+      expect(early).toBeGreaterThan(0);
+      expect(early).toBeLessThan(450);
+      // Past half way: most of the way down (eased out).
+      runFrames(450);
+      expect(transcript.scrollTop).toBeGreaterThan(450);
+      // Done: at the end, and no further frame asked for.
+      runFrames(600);
+      expect(transcript.scrollTop).toBe(900);
+      expect(frames).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("neither shows nor scrolls while another tab is active", async () => {
     stubTurns([sseResponse({ type: "RUN_FINISHED" })]);
     const { container, rerender } = renderWithProviders(

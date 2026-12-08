@@ -89,6 +89,19 @@ describe("FirstPolicyPrompt sending its first message", () => {
     expect(takeComposerFocus()).toBe(false);
   });
 
+  it("hands nothing over when it leaves while its message is on its way", async () => {
+    refuse();
+    const { unmount } = renderPrompt();
+    await userEvent.type(
+      screen.getByLabelText("Message the agent"),
+      "hi{Enter}",
+    );
+    // Gone during the fade, before it could record where it stood.
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(takeComposerHandoff()).toBeNull();
+  });
+
   it("hands nothing to fly with reduced motion", async () => {
     vi.stubGlobal(
       "matchMedia",
