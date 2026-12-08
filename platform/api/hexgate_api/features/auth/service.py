@@ -351,6 +351,15 @@ def _oauth_state_secret() -> str:
     ).hexdigest()
 
 
+def google_callback_url() -> str:
+    """The Google OAuth callback, on ``HEXGATE_PUBLIC_URL``.
+
+    ``Settings`` refuses a trailing slash on ``public_url``, so this joins
+    cleanly.
+    """
+    return f"{get_settings().public_url}/v1/auth/google/callback"
+
+
 def build_google_oauth_router() -> APIRouter | None:
     """Return the Google OAuth router if env-configured, else ``None``.
 
@@ -372,6 +381,13 @@ def build_google_oauth_router() -> APIRouter | None:
     Google OAuth has, by definition, a verified email — Google verified
     it for us. Skip the platform's own verify-email step in that case.
 
+    ``redirect_url`` is pinned to ``HEXGATE_PUBLIC_URL``. Left unset, the
+    library builds the callback from the request, so its scheme and host
+    come from the reverse proxy's forwarded headers. A proxy that drops
+    ``X-Forwarded-Proto`` then sends Google an ``http://`` callback, which
+    Google refuses as ``redirect_uri_mismatch`` (#167). The pinned URL is
+    the one to register in the Google Cloud OAuth client.
+
     Env vars are read at call time (not module import) so tests can
     monkeypatch them before the lifespan triggers this builder.
     """
@@ -384,6 +400,7 @@ def build_google_oauth_router() -> APIRouter | None:
         google_client,
         auth_backend,
         _oauth_state_secret(),
+        redirect_url=google_callback_url(),
         associate_by_email=True,
         is_verified_by_default=True,
         # FastAPI Users defaults the CSRF cookie to ``secure=True`` (HTTPS
