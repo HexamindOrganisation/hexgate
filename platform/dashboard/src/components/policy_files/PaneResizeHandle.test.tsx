@@ -1,8 +1,8 @@
 /**
- * InspectorResizeHandle tests — a drag and the arrow keys change the width,
- * the width never leaves its bounds, and a double-click resets it. The handle
- * is wired to the UI store at the fixed bounds; PolicyPanes.test.tsx covers
- * the max measured from the layout.
+ * PaneResizeHandle tests — a drag and the arrow keys change the width, the
+ * width never leaves its bounds, and a double-click resets it. The handle is
+ * wired to the UI store at the inspector's fixed bounds; PolicyPanes.test.tsx
+ * covers the max measured from the layout and the tree's right-edge handle.
  */
 
 import { beforeEach, describe, expect, it } from "vitest";
@@ -10,14 +10,16 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { INSPECTOR_WIDTH, useUi } from "@/lib/ui";
-import { InspectorResizeHandle } from "./InspectorResizeHandle";
+import { PaneResizeHandle } from "./PaneResizeHandle";
 
-function Harness() {
+function Harness({ edge = "left" }: { edge?: "left" | "right" }) {
   const width = useUi((s) => s.inspectorWidth);
   const setWidth = useUi((s) => s.setInspectorWidth);
   const reset = useUi((s) => s.resetInspectorWidth);
   return (
-    <InspectorResizeHandle
+    <PaneResizeHandle
+      edge={edge}
+      label="inspector"
       width={width}
       min={INSPECTOR_WIDTH.min}
       max={INSPECTOR_WIDTH.max}
@@ -35,7 +37,7 @@ function drag(handle: HTMLElement, fromX: number, toX: number) {
   fireEvent.pointerUp(window, { clientX: toX });
 }
 
-describe("InspectorResizeHandle", () => {
+describe("PaneResizeHandle", () => {
   beforeEach(() => {
     useUi.setState({
       inspectorWidth: INSPECTOR_WIDTH.default,
@@ -96,5 +98,26 @@ describe("InspectorResizeHandle", () => {
     render(<Harness />);
     await user.dblClick(screen.getByRole("separator"));
     expect(width()).toBe(INSPECTOR_WIDTH.default);
+  });
+
+  describe("on a right edge", () => {
+    it("widens the pane on a drag to the right, narrows it to the left", () => {
+      render(<Harness edge="right" />);
+      const handle = screen.getByRole("separator");
+      drag(handle, 400, 500);
+      expect(width()).toBe(INSPECTOR_WIDTH.default + 100);
+      drag(handle, 500, 450);
+      expect(width()).toBe(INSPECTOR_WIDTH.default + 50);
+    });
+
+    it("widens on ArrowRight and narrows on ArrowLeft", async () => {
+      const user = userEvent.setup();
+      render(<Harness edge="right" />);
+      screen.getByRole("separator").focus();
+      await user.keyboard("{ArrowRight}");
+      expect(width()).toBe(INSPECTOR_WIDTH.default + 16);
+      await user.keyboard("{ArrowLeft}{ArrowLeft}");
+      expect(width()).toBe(INSPECTOR_WIDTH.default - 16);
+    });
   });
 });
