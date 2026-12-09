@@ -22,6 +22,7 @@ import { lintGutter, linter, setDiagnostics } from "@codemirror/lint";
 
 import type { PolicyValidationError } from "@/lib/api";
 import type { ImportFacts } from "@/lib/imports";
+import { safely } from "@/lib/safely";
 import {
   assistantLineMarks,
   policyModeDecorations,
@@ -145,14 +146,27 @@ export function PolicyEditor({
 
   // Push the latest validation results into the lint state, with the
   // `import:` entries the SDK would refuse (one list holds both). Empty
-  // clears the gutter markers.
+  // clears the gutter markers. Each part is guarded, and so is the push: a
+  // failure drops that part's marks (the banner still lists the lints)
+  // instead of unmounting the app, which has no error boundary.
   useEffect(() => {
     if (!view) return;
-    const next = [
-      ...(diagnostics ? toCodemirrorDiagnostics(view.state, diagnostics) : []),
-      ...importDiagnostics(view.state),
-    ];
-    view.dispatch(setDiagnostics(view.state, next));
+    const server = safely(
+      "Marking the lints in the editor",
+      () =>
+        diagnostics ? toCodemirrorDiagnostics(view.state, diagnostics) : [],
+      [],
+    );
+    const imports = safely(
+      "Marking the refused imports",
+      () => importDiagnostics(view.state),
+      [],
+    );
+    safely(
+      "Pushing the lints",
+      () => view.dispatch(setDiagnostics(view.state, [...server, ...imports])),
+      undefined,
+    );
   }, [view, diagnostics, importFrom, importFiles, onOpenImport]);
 
   useEffect(() => {

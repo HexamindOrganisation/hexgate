@@ -9,7 +9,7 @@
  * is a one-line passthrough to `<CodeMirror onChange={onChange} />`,
  * which @uiw/react-codemirror tests on its own.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 
 import { importFacts } from "@/lib/imports";
@@ -175,6 +175,36 @@ describe("PolicyEditor", () => {
       );
       expect(container.querySelector(".cm-lintRange-error")).not.toBeNull();
       expect(container.querySelector(".cm-lintRange-warning")).not.toBeNull();
+    });
+
+    it("keep the import marks, and the editor, when marking a server lint throws", () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const broken = { role: null, tool: null, line: 1 } as {
+        role: null;
+        tool: null;
+        line: number;
+        message: string;
+      };
+      Object.defineProperty(broken, "message", {
+        get() {
+          throw new Error("a shape it doesn't expect");
+        },
+      });
+      const { container } = render(
+        <PolicyEditor
+          value={doc}
+          onChange={() => {}}
+          importFrom="policy.yaml"
+          onOpenImport={() => {}}
+          diagnostics={[broken]}
+        />,
+      );
+      expect(container.querySelector(".cm-editor")).not.toBeNull();
+      expect(container.querySelector(".cm-lintRange-error")?.textContent).toBe(
+        "caps/a.yaml",
+      );
+      expect(console.error).toHaveBeenCalled();
+      vi.restoreAllMocks();
     });
   });
 });

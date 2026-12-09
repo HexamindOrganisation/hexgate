@@ -7,6 +7,7 @@
  */
 
 import type { PolicyFileRead, PolicyLint } from "./api";
+import { safely } from "./safely";
 
 /** The compose entry file — the one the resolver starts from. */
 export const ENTRY_FILE = "policy.yaml";
@@ -213,8 +214,20 @@ function findRow(
  *
  * Whole-file lints stay unanchored and surface in the banner and the
  * inspector's list instead.
+ *
+ * The placement is inferred, so it is guarded: if it throws on a shape it
+ * doesn't expect, the lint stays unanchored (it still shows in the banner)
+ * rather than the exception unmounting the app, which has no error boundary.
  */
 export function lintToLine(content: string, lint: PolicyLint): number | null {
+  return safely(
+    "Placing a lint on its line",
+    () => placeLint(content, lint),
+    null,
+  );
+}
+
+function placeLint(content: string, lint: PolicyLint): number | null {
   if (lint.line) return lint.line;
   const lines = content.split("\n");
   if (lint.code === "link-error") {

@@ -151,7 +151,9 @@ export function EditorPane({
       lints.filter(
         (l) =>
           l.source === name ||
-          (l.source === null && l.message.startsWith(`${name}: `)),
+          (l.source === null &&
+            typeof l.message === "string" &&
+            l.message.startsWith(`${name}: `)),
       ),
     [lints, name],
   );

@@ -153,6 +153,30 @@ describe("EditorPane's diagnostics bar", () => {
     expect(barFor([lint("info", "i3")]).className).toContain("text-[#77e]");
   });
 
+  it("survives a lint whose message isn't text", () => {
+    renderWithProviders(
+      <EditorPane
+        projectId="p1"
+        name="policy.yaml"
+        files={FILES}
+        lints={[
+          {
+            ...lint("error", "x"),
+            code: "link-error",
+            source: null,
+            message: null as unknown as string,
+          },
+          lint("warning", "still listed"),
+        ]}
+        canManage
+        onDraftChange={noop}
+        drafts={{}}
+        onPersist={noop}
+      />,
+    );
+    expect(screen.getByText("still listed")).toBeInTheDocument();
+  });
+
   it("shows a composition error naming this file, on the key it names", () => {
     const message =
       "policy.yaml: 1 validation error for Entry\nagents.bot.roles.import\n  Input should be a valid dictionary";

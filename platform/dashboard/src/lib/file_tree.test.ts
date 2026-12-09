@@ -4,7 +4,7 @@
  * gutter markers, so they're worth pinning without a DOM.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { PolicyFileRead, PolicyLint } from "./api";
 import { baseName, buildFileTree, lintToLine } from "./file_tree";
@@ -79,6 +79,19 @@ describe("lintToLine", () => {
 
   it("returns null for a lint with no tool", () => {
     expect(lintToLine(content, { tool: null } as PolicyLint)).toBeNull();
+  });
+
+  it("leaves a lint unanchored when placing it throws, instead of throwing", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const lint = { tool: "view" } as PolicyLint;
+    Object.defineProperty(lint, "agent", {
+      get() {
+        throw new Error("a shape it doesn't expect");
+      },
+    });
+    expect(lintToLine(content, lint)).toBeNull();
+    expect(console.error).toHaveBeenCalled();
+    vi.restoreAllMocks();
   });
 
   it("takes the server's line when it gives one", () => {
