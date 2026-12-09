@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { load, YAMLException } from "js-yaml";
-import { RotateCcw, Save } from "lucide-react";
+import { Loader2, RotateCcw, Save } from "lucide-react";
 
 import {
   ApiError,
@@ -10,12 +10,22 @@ import {
   type PolicyLint,
   type PolicyValidationError,
 } from "@/lib/api";
-import { useChangedLines, useUpsertFile } from "@/lib/policy_files";
+import type { AssistantChange } from "@/lib/assistant";
+import {
+  isStaleWrite,
+  useChangedLines,
+  useUpsertFile,
+} from "@/lib/policy_files";
+import { StaleDraftBar } from "./StaleDraftBar";
 import { lintToLine } from "@/lib/file_tree";
 import { importFacts, type ImportFacts } from "@/lib/imports";
 import { PolicyEditor } from "@/components/PolicyEditor";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+
+/** Why Save is off while the file changed under the draft. */
+const STALE_SAVE_HINT =
+  "This file changed since you started editing. Reload it or keep your edits, in the bar above, before saving.";
 
 interface ClientParse {
   ok: boolean;
@@ -46,6 +56,9 @@ export function EditorPane({
   drafts,
   onPersist,
   assistantChange = null,
+  base,
+  onKeepEdits,
+  lastAssistantChange = null,
   onOpenFile,
 }: {
   projectId: string;
@@ -62,6 +75,14 @@ export function EditorPane({
   onPersist: (key: string, text: string, dirty: boolean) => void;
   /** The change whose lines to mark, while its bar shows over this file. */
   assistantChange?: string | null;
+  /** The stored `text_hash` the open file's draft started from (null: no
+   * such file then); undefined without a draft. Save sends it. */
+  base?: string | null;
+  /** Keep my edits: the draft now stands over the stored version. */
+  onKeepEdits?: (name: string) => void;
+  /** The assistant's latest change to the open file, with the hash it left:
+   * names the assistant as the one who changed the file under a draft. */
+  lastAssistantChange?: { change: AssistantChange; afterHash: string } | null;
   /** Opens a file in a tab: a Ctrl/⌘ click on an `import:` path calls it. */
   onOpenFile?: (name: string) => void;
 }) {
@@ -121,6 +142,23 @@ export function EditorPane({
   );
   const dirty = isNew || draft !== saved;
   const parse = useMemo(() => clientParse(draft), [draft]);
+
+  // The stored file is no longer the version the draft started from: saved
+  // since, by the assistant or elsewhere. Save would be refused (409 stale).
+  const storedHash = files.find((f) => f.name === name)?.text_hash ?? null;
+  const stale = dirty && base !== undefined && base !== storedHash;
+  const byAssistant =
+    stale &&
+    storedHash !== null &&
+    lastAssistantChange?.afterHash === storedHash
+      ? lastAssistantChange.change
+      : null;
+
+  const discard = () => {
+    setDraft(saved);
+    setSaveError(null);
+    onPersist(name, saved, false);
+  };
 
   // Publish the live overlay up so the inspector previews the unsaved edit.
   // Clean or unparseable → no overlay (the inspector shows stored state; the
@@ -187,7 +225,7 @@ export function EditorPane({
 
   function handleSave() {
     upsert.mutate(
-      { name, content: draft },
+      { name, content: draft, base },
       {
         onSuccess: () => {
           setSaveError(null);
@@ -195,6 +233,12 @@ export function EditorPane({
           toast.success(`Saved ${name}`);
         },
         onError: (e) => {
+          // Saved since: the files refetch, and the bar over the editor says
+          // so, with Reload and Keep my edits. Not an error in the draft.
+          if (isStaleWrite(e)) {
+            toast.error(`${name} changed since you started editing`);
+            return;
+          }
           // Surface the server's 422 (invalid) / 409 (breaks resolution)
           // message inline in the diagnostics bar, not just a transient toast.
           const msg = e instanceof ApiError ? e.message : "Could not save";
@@ -209,6 +253,14 @@ export function EditorPane({
 
   return (
     <div className="flex h-full flex-col bg-editor">
+      {stale && (
+        <StaleDraftBar
+          by={byAssistant}
+          deleted={storedHash === null}
+          onReload={discard}
+          onKeep={() => onKeepEdits?.(name)}
+        />
+      )}
       {/* Thin toolbar — the file name already lives in the tab, so this is just
           the save affordance. Only editors get it; viewers see the editor at
           full height. */}
@@ -223,27 +275,38 @@ export function EditorPane({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              setDraft(saved);
-              setSaveError(null);
-              onPersist(name, saved, false);
-            }}
+            onClick={discard}
             disabled={!dirty || saving}
-            className="h-7 gap-1.5"
+            className="h-7 cursor-pointer gap-1.5"
             title="Discard unsaved changes"
           >
             <RotateCcw className="size-3.5" />
             Discard
           </Button>
-          <Button
-            size="sm"
-            onClick={handleSave}
-            disabled={!dirty || saving}
-            className="h-7 gap-1.5"
+          {/* Its label never changes, so it keeps its width while saving (the
+              icon turns into a spinner). Off while the file changed under the
+              draft: the bar's Reload or Keep my edits comes first, and the
+              wrapper says so on hover (a disabled button gets no hover). */}
+          <span
+            className={cn("inline-flex", stale && "cursor-not-allowed")}
+            title={stale ? STALE_SAVE_HINT : undefined}
           >
-            <Save className="size-3.5" />
-            {saving ? "Saving…" : "Save"}
-          </Button>
+            <Button
+              size="sm"
+              onClick={handleSave}
+              disabled={!dirty || saving || stale}
+              className="h-7 cursor-pointer gap-1.5"
+              aria-busy={saving}
+              aria-description={stale ? STALE_SAVE_HINT : undefined}
+            >
+              {saving ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Save className="size-3.5" />
+              )}
+              Save
+            </Button>
+          </span>
         </div>
       )}
       <PolicyEditor
