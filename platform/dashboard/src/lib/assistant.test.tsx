@@ -13,6 +13,7 @@ import {
   resetAssistant,
   shownChange,
   SseParser,
+  STREAM_SILENCE_MS,
   useAssistant,
   useAssistantChanges,
   type AssistantChange,
@@ -377,6 +378,92 @@ describe("useAssistant", () => {
     await act(() => result.current.send("hi", EDITOR));
     expect(result.current.streaming).toBe(false);
     expect(result.current.state.messages[1].turn?.error).toMatch(/closed/);
+  });
+
+  describe("a stream that goes silent", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    /** A turn's stream to feed by hand, and whether it was cancelled. */
+    function openStream() {
+      const encoder = new TextEncoder();
+      let push: (chunk: string) => void = () => {};
+      let close: () => void = () => {};
+      const state = { cancelled: false };
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          push = (chunk) => controller.enqueue(encoder.encode(chunk));
+          close = () => controller.close();
+        },
+        cancel() {
+          state.cancelled = true;
+        },
+      });
+      const response = new Response(body, {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+      return { response, push: (c: string) => push(c), close, state };
+    }
+
+    it("ends the turn after 45 s with no bytes, so a message can be sent again", async () => {
+      const stream = openStream();
+      const fetch = stubFetch({
+        turn: () =>
+          calls(fetch, "/turns").length === 1
+            ? stream.response
+            : streamResponse(TURN),
+      });
+      const { result } = renderAssistant();
+      let sent: Promise<boolean> = Promise.resolve(false);
+      act(() => {
+        sent = result.current.send("hi", EDITOR);
+      });
+      await act(async () => {
+        stream.push(sse({ type: "RUN_STARTED" }));
+        await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS - 1);
+      });
+      expect(result.current.streaming).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+        await sent;
+      });
+      expect(result.current.streaming).toBe(false);
+      expect(result.current.state.messages[1].turn?.error).toMatch(
+        /went quiet/,
+      );
+      expect(stream.state.cancelled).toBe(true);
+
+      await act(() => result.current.send("again", EDITOR));
+      expect(calls(fetch, "/turns")).toHaveLength(2);
+      expect(result.current.state.messages[3].turn?.error).toBeUndefined();
+    });
+
+    it("keeps a turn whose server pings while the model thinks", async () => {
+      const stream = openStream();
+      stubFetch({ turn: () => stream.response });
+      const { result } = renderAssistant();
+      let sent: Promise<boolean> = Promise.resolve(false);
+      act(() => {
+        sent = result.current.send("hi", EDITOR);
+      });
+      // 120 s of thinking, a ping every 15 s: never 45 s of silence.
+      for (let t = 0; t < 120_000; t += 15_000) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(15_000);
+          stream.push(": ping\n\n");
+        });
+      }
+      expect(result.current.streaming).toBe(true);
+      await act(async () => {
+        stream.push(TURN);
+        stream.close();
+        await sent;
+      });
+      expect(result.current.state.messages[1].turn?.error).toBeUndefined();
+      expect(stream.state.cancelled).toBe(false);
+    });
   });
 
   it("ignores a message sent while a turn is streaming", async () => {
