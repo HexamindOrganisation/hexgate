@@ -113,7 +113,7 @@ export interface PolicyAssistantTurn extends ChatTurn {
   change?: AssistantChange;
   /** When the turn last moved (sent, or its latest event; the server's
    * pings don't count), in `Date.now()` ms: a pause is measured from it. */
-  activeAt?: number;
+  activeAt: number;
 }
 
 export interface AssistantMessage extends ChatMessageData {

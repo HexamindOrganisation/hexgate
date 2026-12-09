@@ -253,7 +253,7 @@ function Pause({
   below,
 }: {
   streaming: boolean;
-  since?: number;
+  since: number;
   started: boolean;
   below: boolean;
 }) {
@@ -263,7 +263,7 @@ function Pause({
     const id = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(id);
   }, [streaming]);
-  const quiet = Math.max(0, now - (since ?? now));
+  const quiet = Math.max(0, now - since);
   const want = streaming && (!started || quiet >= PAUSE_MS);
 
   // Mounted from the moment it is wanted until it has finished closing; the
