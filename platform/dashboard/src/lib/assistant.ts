@@ -111,6 +111,9 @@ export interface PolicyAssistantTurn extends ChatTurn {
   tools: AssistantToolCall[];
   /** The change this turn saved, when it saved one. */
   change?: AssistantChange;
+  /** When the turn last moved (sent, or its latest event; the server's
+   * pings don't count), in `Date.now()` ms: a pause is measured from it. */
+  activeAt?: number;
 }
 
 export interface AssistantMessage extends ChatMessageData {
@@ -397,9 +400,15 @@ async function readStream(
     const { done, value } = await reader.read();
     if (done) return;
     const events = parser.feed(decoder.decode(value, { stream: true }));
+    // A ping parses to no event: it is no activity, and no update.
+    if (events.length === 0) continue;
     // One store update per chunk, not per event.
+    const at = Date.now();
     updateFromTurn(turn, (s) =>
-      (events as AssistantEvent[]).reduce(applyEvent, s),
+      updateTurn((events as AssistantEvent[]).reduce(applyEvent, s), (t) => ({
+        ...t,
+        activeAt: at,
+      })),
     );
   }
 }
@@ -462,7 +471,12 @@ async function sendMessage(
         id: randomId(),
         role: "assistant",
         content: "",
-        turn: { streaming: true, reasoning: "", tools: [] },
+        turn: {
+          streaming: true,
+          reasoning: "",
+          tools: [],
+          activeAt: Date.now(),
+        },
       },
     ],
   });

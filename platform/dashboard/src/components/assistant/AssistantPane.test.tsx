@@ -4,13 +4,13 @@
  * answer streams.
  */
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { resetAssistant } from "@/lib/assistant";
 import { renderWithProviders } from "@/test/render";
-import { sseResponse } from "@/test/sse";
+import { sse, sseResponse } from "@/test/sse";
 import { AssistantPane } from "./AssistantPane";
 
 const EDITOR = { open_file: "policy.yaml", unsaved: ["caps/a.yaml"] };
@@ -306,5 +306,150 @@ describe("AssistantPane", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: /New chat/ }));
     expect(screen.queryByText("hello")).not.toBeInTheDocument();
+  });
+
+  describe("while a turn is running", () => {
+    beforeEach(() => {
+      // The clock and the pane's tick only: user-event needs real timeouts.
+      vi.useFakeTimers({
+        toFake: [
+          "Date",
+          "setInterval",
+          "clearInterval",
+          "requestAnimationFrame",
+          "cancelAnimationFrame",
+        ],
+      });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    /** A turn's stream fed by hand. */
+    function liveTurn() {
+      const encoder = new TextEncoder();
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      const response = new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            controller = c;
+          },
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+      const push = (chunk: string) =>
+        act(async () => {
+          controller.enqueue(encoder.encode(chunk));
+          // Let the reader take the chunk.
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      return { response, push, close: () => controller.close() };
+    }
+
+    const say = (delta: string) =>
+      sse(
+        { type: "TEXT_MESSAGE_START", messageId: "m" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta },
+      );
+
+    function elapsed(): string | null {
+      return screen.queryByTestId("thinking-elapsed")?.textContent ?? null;
+    }
+
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+
+    /** What eases "Thinking…" open and closed. */
+    const reveal = () => document.querySelector(".pg-reveal");
+
+    /** It mounts closed, then eases open two frames later. */
+    async function opened() {
+      expect(reveal()).toHaveAttribute("data-open", "false");
+      await wait(32);
+      expect(reveal()).toHaveAttribute("data-open", "true");
+    }
+
+    /** It eases closed, then unmounts. */
+    async function closes() {
+      expect(reveal()).toHaveAttribute("data-open", "false");
+      await waitFor(() =>
+        expect(screen.queryByText("Thinking…")).not.toBeInTheDocument(),
+      );
+    }
+
+    it("thinks from the start, with its time, until the first words", async () => {
+      const turn = liveTurn();
+      stubTurns([turn.response]);
+      renderWithProviders(<AssistantPane projectId="p1" editor={EDITOR} />);
+      await ask("hi");
+      expect(screen.getByText("Thinking…")).toBeInTheDocument();
+      await opened();
+      await wait(3000);
+      expect(elapsed()).toBe("3s");
+      await turn.push(say("Looking"));
+      // Its time stays as it was while it closes.
+      expect(elapsed()).toBe("3s");
+      await closes();
+    });
+
+    it("thinks again under the text after a pause, until it moves on", async () => {
+      const turn = liveTurn();
+      stubTurns([turn.response]);
+      renderWithProviders(<AssistantPane projectId="p1" editor={EDITOR} />);
+      await ask("hi");
+      await turn.push(say("Looking at your files"));
+      await waitFor(() =>
+        expect(screen.queryByText("Thinking…")).not.toBeInTheDocument(),
+      );
+      await wait(999);
+      expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
+      await wait(1);
+      expect(screen.getByText("Thinking…")).toBeInTheDocument();
+      await opened();
+      expect(elapsed()).toBe("1s");
+      // Under the text already shown, its gap inside what opens.
+      const text = screen.getByText("Looking at your files");
+      expect(
+        text.compareDocumentPosition(screen.getByText("Thinking…")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(reveal()?.firstElementChild).toHaveClass("pt-1");
+      // The server's pings are no progress: the time keeps counting.
+      await turn.push(": ping\n\n");
+      await wait(64_000);
+      expect(elapsed()).toBe("1m 05s");
+      await turn.push(
+        sse({ type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta: "." }),
+      );
+      await closes();
+    });
+
+    it("spins the avatar in the accent while the turn runs, and only then", async () => {
+      const turn = liveTurn();
+      stubTurns([turn.response]);
+      const { container } = renderWithProviders(
+        <AssistantPane projectId="p1" editor={EDITOR} />,
+      );
+      await ask("hi");
+      const avatar = () => container.querySelector("[data-busy]");
+      expect(avatar()).toHaveAttribute("data-busy", "true");
+      expect(avatar()).toHaveClass("bg-primary");
+      expect(avatar()?.querySelector(".pg-hex-spin")).not.toBeNull();
+      await turn.push(say("Done") + sse({ type: "RUN_FINISHED" }));
+      expect(avatar()).toHaveAttribute("data-busy", "false");
+      expect(avatar()).toHaveClass("bg-action");
+      expect(avatar()?.querySelector(".pg-hex-spin")).toBeNull();
+    });
+
+    it("closes when the turn ends", async () => {
+      const turn = liveTurn();
+      stubTurns([turn.response]);
+      renderWithProviders(<AssistantPane projectId="p1" editor={EDITOR} />);
+      await ask("hi");
+      await turn.push(say("Done"));
+      await wait(1000);
+      await opened();
+      await turn.push(sse({ type: "RUN_FINISHED" }));
+      await closes();
+      await wait(5000);
+      expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
+    });
   });
 });
