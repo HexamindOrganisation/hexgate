@@ -24,6 +24,7 @@ from hexgate.manifest.models import (
     AttributeType,
     _truncate,
 )
+from hexgate.security.constraints import _IDENT_RE as CTX_KEY_RE
 
 AttributesSchemaSource = type[BaseModel] | Mapping[str, object] | AttributesSchema
 
@@ -60,8 +61,9 @@ class _Entry(NamedTuple):
 def normalize_attributes_schema(source: AttributesSchemaSource) -> AttributesSchema:
     """Turn a model, a ``dict[str, type]`` or a schema into an :class:`AttributesSchema`.
 
-    Raises ``TypeError`` on a type ``ctx.*`` cannot carry and ``ValueError`` past
-    :data:`MAX_CONTEXT_ATTRIBUTES` keys. Keys are field names, never aliases.
+    Raises ``TypeError`` on a type ``ctx.*`` cannot carry, ``ValueError`` on a
+    key no ``ctx.<key>`` reference can name or past :data:`MAX_CONTEXT_ATTRIBUTES`
+    keys. Keys are field names, never aliases.
     """
     if isinstance(source, AttributesSchema):
         return source
@@ -71,6 +73,8 @@ def normalize_attributes_schema(source: AttributesSchemaSource) -> AttributesSch
             f"attributes_schema: {len(entries)} attributes exceeds the "
             f"{MAX_CONTEXT_ATTRIBUTES} cap"
         )
+    for entry in entries:
+        _check_key(entry.key)
     return AttributesSchema(attributes={e.key: _to_spec(e) for e in entries})
 
 
@@ -88,7 +92,7 @@ def _entries_of(source: object) -> list[_Entry]:
     if isinstance(source, Mapping):
         return [
             _Entry(
-                key=str(key),
+                key=_mapping_key(key),
                 annotation=annotation,
                 has_default=False,
                 description=None,
@@ -99,6 +103,22 @@ def _entries_of(source: object) -> list[_Entry]:
         "attributes_schema must be a pydantic model class, a dict of types or an "
         f"AttributesSchema, not {type(source).__name__}"
     )
+
+
+def _mapping_key(key: object) -> str:
+    if not isinstance(key, str):
+        raise TypeError(
+            f"attributes_schema: key {key!r} is {type(key).__name__}; keys must be str"
+        )
+    return key
+
+
+def _check_key(key: str) -> None:
+    if not CTX_KEY_RE.match(key):
+        raise ValueError(
+            f"attributes_schema: {key!r} cannot be referenced as ctx.<key>; a key "
+            "must be a letter or underscore followed by letters, digits or underscores"
+        )
 
 
 def _to_spec(entry: _Entry) -> AttributeSpec:

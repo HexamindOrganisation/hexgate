@@ -222,6 +222,23 @@ def test_unwrapping_still_rejects_the_underlying_type(annotation: Any) -> None:
         normalize_attributes_schema({"score": annotation})
 
 
+@pytest.mark.parametrize("key", ["org-unit", "1st", "dept.name", ""])
+def test_key_a_ctx_reference_cannot_name_raises(key: str) -> None:
+    with pytest.raises(ValueError, match=repr(key)):
+        normalize_attributes_schema({key: str})
+
+
+def test_non_ascii_model_field_name_raises() -> None:
+    model = create_model("M", **{"café": (str, ...)})
+    with pytest.raises(ValueError, match="café"):
+        normalize_attributes_schema(model)
+
+
+def test_non_string_mapping_key_raises_type_error() -> None:
+    with pytest.raises(TypeError, match="keys must be str"):
+        normalize_attributes_schema({1: int})
+
+
 class _Nested(BaseModel):
     x: str
 
