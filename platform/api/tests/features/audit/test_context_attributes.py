@@ -172,7 +172,7 @@ def test_keys_cap_sets_keys_truncated() -> None:
 
 
 def test_a_value_where_a_type_belongs_fails_validation() -> None:
-    """G7, structural side: a SQL regression returning a value can't be sent."""
+    """A SQL regression returning a value where a type belongs can't be sent."""
     fake = MagicMock()
     _queue(
         fake,
@@ -408,18 +408,18 @@ def test_real_clickhouse_keys_types_and_runs(real_project: tuple[object, str]) -
 def test_real_clickhouse_never_returns_a_value(
     real_project: tuple[object, str],
 ) -> None:
-    """G7: no stored value, nor the truncation preview, reaches the response."""
+    """No stored value, nor the truncation preview, reaches the response."""
     clickhouse_client, project_id = real_project
     _insert(
         clickhouse_client,
         project_id,
-        _decision(run_id=uuid.uuid4(), attributes={"department": "G7-CANARY-VALUE"}),
+        _decision(run_id=uuid.uuid4(), attributes={"department": "CANARY-VALUE"}),
         _decision(
             run_id=uuid.uuid4(),
             attributes={
                 "_truncated": True,
                 "original_bytes": 9000,
-                "preview": '{"ssn": "G7-CANARY-PREVIEW"',
+                "preview": '{"ssn": "CANARY-PREVIEW"',
             },
         ),
     )
@@ -432,8 +432,8 @@ def test_real_clickhouse_never_returns_a_value(
     finally:
         app.dependency_overrides.clear()
     assert r.status_code == 200, r.text
-    assert "G7-CANARY-VALUE" not in r.text
-    assert "G7-CANARY-PREVIEW" not in r.text
+    assert "CANARY-VALUE" not in r.text
+    assert "CANARY-PREVIEW" not in r.text
     body = r.json()
     assert body["unparsable_rows"] == 1
     assert body["runs_total"] == 1
