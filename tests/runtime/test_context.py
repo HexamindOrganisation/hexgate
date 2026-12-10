@@ -19,7 +19,7 @@ from typing import Literal
 
 import pytest
 from biscuit_auth import BiscuitBuilder, KeyPair
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hexgate.agents import factory
 from hexgate.cloud.client import HexgateClient, HexgateConfig
@@ -381,6 +381,17 @@ def test_model_bag_uses_field_names_not_aliases() -> None:
         department: str = Field(alias="dept")
 
     ctx = HexgateContext(user_id="a", attributes=Aliased(dept="finance"))
+    assert ctx.attributes == {"department": "finance"}
+
+
+def test_model_bag_ignores_serialize_by_alias_config() -> None:
+    """A model configured to serialize by alias still sends its field names."""
+
+    class AliasSerialized(BaseModel):
+        model_config = ConfigDict(serialize_by_alias=True, validate_by_name=True)
+        department: str = Field(alias="dept")
+
+    ctx = HexgateContext(user_id="a", attributes=AliasSerialized(dept="finance"))
     assert ctx.attributes == {"department": "finance"}
 
 

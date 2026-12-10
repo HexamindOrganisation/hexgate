@@ -128,7 +128,7 @@ class HexgateContext(BaseModel):
     def _dump_attributes_model(cls, value: Any) -> Any:
         """A model bag is reduced to the dict a plain bag would give; unset optionals drop out."""
         if isinstance(value, BaseModel):
-            return value.model_dump(exclude_none=True)
+            return value.model_dump(by_alias=False, exclude_none=True)
         return value
 
     # Stack of shadowed values (supports nested scopes). We save/restore via
