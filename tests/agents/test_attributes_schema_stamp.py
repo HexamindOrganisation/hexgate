@@ -1,4 +1,8 @@
-"""``create_agent(attributes_schema=...)`` stamps the contract, and rebuilds keep it (G4)."""
+"""``create_agent(attributes_schema=...)`` stamps the contract, and rebuilds keep it.
+
+A rebuild that dropped the stamp would register a policy-bound agent without
+the contract it declared.
+"""
 
 from __future__ import annotations
 

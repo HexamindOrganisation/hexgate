@@ -766,7 +766,10 @@ async def test_manifest_endpoint_round_trips_declared_guards(
 async def test_manifest_endpoint_round_trips_the_attributes_schema(
     client: TestClient, session_factory
 ) -> None:
-    """A declared ``ctx.*`` contract survives parse → store → view (F8)."""
+    """A declared ``ctx.*`` contract survives parse → store → view.
+
+    Registration parses with this mirror, so a missing field drops the contract.
+    """
     from hexgate_api.schemas import AgentManifest
     from hexgate_api.features.agents.service import register_manifest
 
@@ -1822,7 +1825,11 @@ def test_manifest_hash_is_unchanged_by_the_new_field(field: str) -> None:
 
 
 def test_sdk_manifest_with_a_contract_survives_the_mirror() -> None:
-    """The mirror parses what the SDK posts without dropping the contract (F8, G1)."""
+    """The mirror parses what the SDK posts without dropping the contract.
+
+    Pins the mirror to the SDK model, so the next SDK field that forgets the
+    mirror fails here.
+    """
     from hexgate.manifest.attributes import normalize_attributes_schema
     from hexgate.manifest.models import AgentManifest as SdkAgentManifest
 

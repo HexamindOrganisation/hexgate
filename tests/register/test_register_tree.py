@@ -268,7 +268,7 @@ def test_register_agent_passes_the_override(monkeypatch: pytest.MonkeyPatch) -> 
 def test_tree_override_applies_to_the_root_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each sub-agent declares its own contract (decision 3)."""
+    """Each sub-agent declares its own contract; the override never leaks to it."""
     from hexgate.manifest.attributes import (
         attach_attributes_schema,
         normalize_attributes_schema,

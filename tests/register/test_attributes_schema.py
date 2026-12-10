@@ -26,7 +26,7 @@ from hexgate.manifest.models import (
     AttributesSchema,
 )
 
-G2_PINNED_DIGEST = "4d000f2067750c1299f7a03ee6a794bebf8edb7e4d6f70bc3d6d4621e855e912"
+NO_CONTRACT_DIGEST = "4d000f2067750c1299f7a03ee6a794bebf8edb7e4d6f70bc3d6d4621e855e912"
 
 
 class CallerAttributes(BaseModel):
@@ -388,12 +388,15 @@ def test_override_wins_over_the_stamp_with_a_warning(
 
 
 def test_manifest_hash_unchanged_without_a_contract() -> None:
-    """G2: an agent with no contract hashes exactly as it did before the field."""
-    assert _digest(_pinned_manifest()) == G2_PINNED_DIGEST
+    """An agent with no contract hashes exactly as it did before the field existed.
+
+    If not, every registered agent mints a new version on SDK upgrade.
+    """
+    assert _digest(_pinned_manifest()) == NO_CONTRACT_DIGEST
 
 
 def test_a_declared_contract_changes_the_hash() -> None:
     """Adopting a contract mints one new agent version, by design."""
     manifest = _pinned_manifest()
     manifest.attributes_schema = normalize_attributes_schema(CallerAttributes)
-    assert _digest(manifest) != G2_PINNED_DIGEST
+    assert _digest(manifest) != NO_CONTRACT_DIGEST
