@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from hexgate_api.core import keystore as keystore_mod
-from hexgate_api.core.clickhouse import ZERO_RUN_ID
+from hexgate_api.core.clickhouse import ZERO_RUN_ID, get_clickhouse
 from hexgate_api.core.db import get_session
 from hexgate_api.core.keystore import FileKeyStore
 from hexgate_api.deps.clickhouse import require_clickhouse
@@ -38,7 +38,6 @@ _AGENT = "example_agent"
 _PATH = f"/v1/projects/{_PROJECT}/agents/{_AGENT}/context-attributes"
 _COUNTS, _KEYS, _RECENT = 0, 1, 2
 _SHARED_PARAMS = ("pid", "since", "agent", "zero_run", "trunc_flag", "trunc_size")
-_TRUNCATION_MARKER_KEYS = ("_truncated", "original_bytes", "preview")
 
 
 def _now() -> datetime:
@@ -70,9 +69,9 @@ def _call(fake: MagicMock, index: int) -> tuple[str, dict]:
     return call.args[0], call.kwargs["parameters"]
 
 
-def _seen(fake: MagicMock, *, limit: int = 20) -> dict:
+def _seen(client: object, *, project_id: str = _PROJECT, limit: int = 20) -> dict:
     return context_attributes_seen(
-        fake, project_id=_PROJECT, agent=_AGENT, since_hours=24, limit=limit
+        client, project_id=project_id, agent=_AGENT, since_hours=24, limit=limit
     )
 
 
@@ -81,21 +80,25 @@ def _seen(fake: MagicMock, *, limit: int = 20) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_scope_is_bound_once_and_shared() -> None:
+@pytest.fixture
+def issued() -> list[tuple[str, dict]]:
+    """The (sql, params) of the three queries one empty read issues, in order."""
     fake = MagicMock()
     _queue(fake)
     _seen(fake)
-    params = [_call(fake, i)[1] for i in (_COUNTS, _KEYS, _RECENT)]
+    return [_call(fake, i) for i in (_COUNTS, _KEYS, _RECENT)]
+
+
+def test_scope_is_bound_once_and_shared(issued: list[tuple[str, dict]]) -> None:
+    counts, keys, recent = (params for _, params in issued)
     for name in _SHARED_PARAMS:
-        assert params[0][name] == params[1][name] == params[2][name], name
+        assert counts[name] == keys[name] == recent[name], name
 
 
-def test_every_query_filters_by_agent_and_non_empty_bag() -> None:
-    fake = MagicMock()
-    _queue(fake)
-    _seen(fake)
-    for index in (_COUNTS, _KEYS, _RECENT):
-        sql, params = _call(fake, index)
+def test_every_query_filters_by_agent_and_non_empty_bag(
+    issued: list[tuple[str, dict]],
+) -> None:
+    for sql, params in issued:
         assert "agent_name = {agent:String}" in sql
         assert "attributes != ''" in sql
         assert params["agent"] == _AGENT
@@ -112,33 +115,30 @@ def _strip_value_safe_sql(sql: str) -> str:
     return stripped
 
 
-def test_no_query_selects_a_raw_bag() -> None:
-    fake = MagicMock()
-    _queue(fake)
-    _seen(fake)
-    for index in (_KEYS, _RECENT):
-        leftover = _strip_value_safe_sql(_call(fake, index)[0])
+def test_no_query_selects_a_raw_bag(issued: list[tuple[str, dict]]) -> None:
+    for sql, _ in issued[_KEYS:]:
+        leftover = _strip_value_safe_sql(sql)
         assert not re.search(r"\b(bag|attributes)\b", leftover), leftover
 
 
-def test_truncation_marker_keys_bind_from_constants() -> None:
-    fake = MagicMock()
-    _queue(fake)
-    _seen(fake)
-    counts_sql, params = _call(fake, _COUNTS)
+def test_truncation_marker_keys_bind_from_constants(
+    issued: list[tuple[str, dict]],
+) -> None:
+    """The SDK's marker names (hexgate/audit.py), pinned as literals."""
+    params = issued[_COUNTS][1]
     assert params["trunc_flag"] == "_truncated"
     assert params["trunc_size"] == "original_bytes"
-    assert audit._READABLE_BAG_SQL in counts_sql
-    for index in (_KEYS, _RECENT):
-        assert audit._READABLE_BAG_SQL in _call(fake, index)[0]
+    for sql, _ in issued:
+        assert audit._READABLE_BAG_SQL in sql
 
 
 def test_share_divides_by_runs_total() -> None:
     fake = MagicMock()
-    _queue(fake, counts=(4, 1), keys=[("dept", ["string"], 3, datetime(2026, 1, 1))])
+    row = ("dept", ["string"], 3, datetime(2026, 1, 1))
+    _queue(fake, counts=(4, 1), keys=[row])
     assert _seen(fake)["keys"][0]["share"] == 0.75
 
-    _queue(fake, counts=(0, 0), keys=[("dept", ["string"], 3, datetime(2026, 1, 1))])
+    _queue(fake, counts=(0, 0), keys=[row])
     assert _seen(fake)["keys"][0]["share"] == 0.0
 
 
@@ -152,7 +152,6 @@ def test_keys_cap_sets_keys_truncated() -> None:
     assert data["keys_truncated"] is True
     assert _call(fake, _KEYS)[1]["lim"] == OBSERVED_KEYS_MAX + 1
 
-    fake.reset_mock()
     _queue(fake, counts=(1, 0), keys=[row] * OBSERVED_KEYS_MAX)
     assert _seen(fake)["keys_truncated"] is False
 
@@ -308,6 +307,20 @@ def test_agent_name_with_reserved_characters_round_trips(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def real_project() -> tuple[object, str]:
+    """A real ClickHouse client and a throwaway project, deleted afterwards."""
+    clickhouse_client = get_clickhouse()
+    project_id = f"test_proj_{uuid.uuid4().hex[:8]}"
+    try:
+        yield clickhouse_client, project_id
+    finally:
+        clickhouse_client.command(
+            "ALTER TABLE policy_decision DELETE WHERE project_id = {pid:String}",
+            parameters={"pid": project_id},
+        )
+
+
 def _decision(
     agent: str = _AGENT, run_id: uuid.UUID | None = None, **overrides: object
 ) -> DecisionEvent:
@@ -322,19 +335,6 @@ def _decision(
     )
 
 
-def _delete_project(clickhouse_client: object, project_id: str) -> None:
-    clickhouse_client.command(
-        "ALTER TABLE policy_decision DELETE WHERE project_id = {pid:String}",
-        parameters={"pid": project_id},
-    )
-
-
-def _real_clickhouse() -> object:
-    from hexgate_api.core.clickhouse import get_clickhouse
-
-    return get_clickhouse()
-
-
 def _insert(clickhouse_client: object, project_id: str, *events: DecisionEvent) -> None:
     for event in events:
         audit.insert_decision(
@@ -346,9 +346,8 @@ def _insert(clickhouse_client: object, project_id: str, *events: DecisionEvent) 
 
 
 @pytest.mark.integration
-def test_real_clickhouse_keys_types_and_runs() -> None:
-    clickhouse_client = _real_clickhouse()
-    project_id = f"test_proj_{uuid.uuid4().hex[:8]}"
+def test_real_clickhouse_keys_types_and_runs(real_project: tuple[object, str]) -> None:
+    clickhouse_client, project_id = real_project
     run_a, run_b = uuid.uuid4(), uuid.uuid4()
     bag_a = {
         "department": "finance",
@@ -367,43 +366,35 @@ def test_real_clickhouse_keys_types_and_runs() -> None:
         _decision(attributes={"department": "ops"}),
         _decision(agent="other_agent", attributes={"other_agent_key": "x"}),
     )
-    try:
-        data = context_attributes_seen(
-            clickhouse_client,
-            project_id=project_id,
-            agent=_AGENT,
-            since_hours=24,
-            limit=20,
-        )
-        keys = {k["key"]: k for k in data["keys"]}
-        assert data["runs_total"] == 3
-        assert data["unparsable_rows"] == 0
-        assert keys["department"]["runs"] == 3
-        assert keys["department"]["types"] == ["string"]
-        assert keys["clearance_level"]["types"] == ["integer", "string"]
-        assert keys["clearance_level"]["runs"] == 2
-        assert keys["vip"]["types"] == ["boolean"]
-        assert keys["regions"]["types"] == ["array[string]"]
-        assert "other_agent_key" not in keys
-        assert len(data["recent"]) == 3
-        assert {r["run_id"] for r in data["recent"]} == {run_a, run_b, None}
-        by_run = {r["run_id"]: r["attributes"] for r in data["recent"]}
-        assert by_run[run_a] == {
-            "department": "string",
-            "clearance_level": "integer",
-            "vip": "boolean",
-            "regions": "array[string]",
-        }
-        ContextAttributesHistory(agent=_AGENT, window="24h", **data)
-    finally:
-        _delete_project(clickhouse_client, project_id)
+    data = _seen(clickhouse_client, project_id=project_id)
+    keys = {k["key"]: k for k in data["keys"]}
+    assert data["runs_total"] == 3
+    assert data["unparsable_rows"] == 0
+    assert keys["department"]["runs"] == 3
+    assert keys["department"]["types"] == ["string"]
+    assert keys["clearance_level"]["types"] == ["integer", "string"]
+    assert keys["clearance_level"]["runs"] == 2
+    assert keys["vip"]["types"] == ["boolean"]
+    assert keys["regions"]["types"] == ["array[string]"]
+    assert "other_agent_key" not in keys
+    assert len(data["recent"]) == 3
+    assert {r["run_id"] for r in data["recent"]} == {run_a, run_b, None}
+    by_run = {r["run_id"]: r["attributes"] for r in data["recent"]}
+    assert by_run[run_a] == {
+        "department": "string",
+        "clearance_level": "integer",
+        "vip": "boolean",
+        "regions": "array[string]",
+    }
+    ContextAttributesHistory(agent=_AGENT, window="24h", **data)
 
 
 @pytest.mark.integration
-def test_real_clickhouse_never_returns_a_value() -> None:
+def test_real_clickhouse_never_returns_a_value(
+    real_project: tuple[object, str],
+) -> None:
     """G7: no stored value, nor the truncation preview, reaches the response."""
-    clickhouse_client = _real_clickhouse()
-    project_id = f"test_proj_{uuid.uuid4().hex[:8]}"
+    clickhouse_client, project_id = real_project
     _insert(
         clickhouse_client,
         project_id,
@@ -423,18 +414,16 @@ def test_real_clickhouse_never_returns_a_value() -> None:
         r = TestClient(app).get(
             f"/v1/projects/{project_id}/agents/{_AGENT}/context-attributes"
         )
-        assert r.status_code == 200, r.text
-        assert "G7-CANARY-VALUE" not in r.text
-        assert "G7-CANARY-PREVIEW" not in r.text
-        body = r.json()
-        assert body["unparsable_rows"] == 1
-        assert body["runs_total"] == 1
-        keys = {k["key"] for k in body["keys"]}
-        assert keys == {"department"}
-        assert not keys & {*_TRUNCATION_MARKER_KEYS, "ssn"}
     finally:
         app.dependency_overrides.clear()
-        _delete_project(clickhouse_client, project_id)
+    assert r.status_code == 200, r.text
+    assert "G7-CANARY-VALUE" not in r.text
+    assert "G7-CANARY-PREVIEW" not in r.text
+    body = r.json()
+    assert body["unparsable_rows"] == 1
+    assert body["runs_total"] == 1
+    # Neither the marker's keys nor anything inside its preview is a key.
+    assert {k["key"] for k in body["keys"]} == {"department"}
 
 
 def _raw_row(project_id: str, attributes: str, event: DecisionEvent) -> list:
@@ -445,40 +434,25 @@ def _raw_row(project_id: str, attributes: str, event: DecisionEvent) -> list:
 
 
 @pytest.mark.integration
-def test_real_clickhouse_odd_shapes_are_other_or_unparsable() -> None:
-    clickhouse_client = _real_clickhouse()
-    project_id = f"test_proj_{uuid.uuid4().hex[:8]}"
-    invalid = _decision(run_id=uuid.uuid4())
-    odd = _decision(run_id=uuid.uuid4())
-    rows = [
-        _raw_row(project_id, '{"a":', invalid),
-        # A retry of the same event: must not count twice.
-        _raw_row(project_id, '{"a":', invalid),
-        _raw_row(project_id, "[1,2]", _decision(run_id=uuid.uuid4())),
-        _raw_row(
-            project_id, '{"f": 2.5, "n": null, "o": {"x": 1}, "mixed": ["a", 1]}', odd
-        ),
-        _raw_row(
-            project_id, '{"f": 2.5, "n": null, "o": {"x": 1}, "mixed": ["a", 1]}', odd
-        ),
-    ]
+def test_real_clickhouse_odd_shapes_are_other_or_unparsable(
+    real_project: tuple[object, str],
+) -> None:
+    clickhouse_client, project_id = real_project
+    invalid = _raw_row(project_id, '{"a":', _decision(run_id=uuid.uuid4()))
+    odd_bag = '{"f": 2.5, "n": null, "o": {"x": 1}, "mixed": ["a", 1]}'
+    odd = _raw_row(project_id, odd_bag, _decision(run_id=uuid.uuid4()))
+    not_an_object = _raw_row(project_id, "[1,2]", _decision(run_id=uuid.uuid4()))
+    # invalid and odd are each stored twice, as a retry would: neither counts twice.
     clickhouse_client.insert(
-        audit.DECISION_TABLE, rows, column_names=audit._DECISION_COLUMNS
+        audit.DECISION_TABLE,
+        [invalid, invalid, not_an_object, odd, odd],
+        column_names=audit._DECISION_COLUMNS,
     )
-    try:
-        data = context_attributes_seen(
-            clickhouse_client,
-            project_id=project_id,
-            agent=_AGENT,
-            since_hours=24,
-            limit=20,
-        )
-        assert data["unparsable_rows"] == 2
-        assert data["runs_total"] == 1
-        keys = {k["key"]: k for k in data["keys"]}
-        assert set(keys) == {"f", "n", "o", "mixed"}
-        for key in keys.values():
-            assert key["types"] == ["other"]
-            assert key["runs"] == 1
-    finally:
-        _delete_project(clickhouse_client, project_id)
+    data = _seen(clickhouse_client, project_id=project_id)
+    assert data["unparsable_rows"] == 2
+    assert data["runs_total"] == 1
+    keys = {k["key"]: k for k in data["keys"]}
+    assert set(keys) == {"f", "n", "o", "mixed"}
+    for key in keys.values():
+        assert key["types"] == ["other"]
+        assert key["runs"] == 1

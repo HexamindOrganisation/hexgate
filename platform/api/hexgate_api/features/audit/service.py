@@ -826,11 +826,11 @@ _READABLE_BAG_SQL = (
 OBSERVED_KEYS_MAX = 200
 
 
-def _observed_type_sql(bag: str, key: str) -> str:
-    """SQL mapping ``JSONType(bag, key)`` onto an ``ObservedAttributeType`` name."""
-    kind = f"JSONType({bag}, {key})"
+def _observed_type_sql(raw_value: str) -> str:
+    """SQL mapping one raw JSON value onto an ``ObservedAttributeType`` name."""
+    kind = f"JSONType({raw_value})"
     string_array = (
-        f"arrayAll(x -> JSONType(x) = 'String', JSONExtractArrayRaw({bag}, {key}))"
+        f"arrayAll(x -> JSONType(x) = 'String', JSONExtractArrayRaw({raw_value}))"
     )
     return (
         f"multiIf({kind} = 'String', 'string', "
@@ -872,9 +872,10 @@ def _keys_sql(where_sql: str) -> str:
         "SELECT attr_key, groupUniqArray(observed) AS types, "
         "uniqExact(run_key) AS runs, max(last_at) AS last_seen "
         "FROM ("
-        "SELECT run_key, last_at, arrayJoin(JSONExtractKeys(bag)) AS attr_key, "
-        f"{_observed_type_sql('bag', 'attr_key')} AS observed "
-        f"FROM ({_runs_sql(where_sql)})"
+        "SELECT run_key, last_at, attr.1 AS attr_key, "
+        f"{_observed_type_sql('attr.2')} AS observed "
+        f"FROM ({_runs_sql(where_sql)}) "
+        "ARRAY JOIN JSONExtractKeysAndValuesRaw(bag) AS attr"
         ") "
         "GROUP BY attr_key "
         "ORDER BY runs DESC, attr_key ASC "
@@ -885,8 +886,8 @@ def _keys_sql(where_sql: str) -> str:
 def _recent_sql(where_sql: str) -> str:
     return (
         "SELECT run_ref, last_at, "
-        f"arrayMap(k -> (k, {_observed_type_sql('bag', 'k')}), JSONExtractKeys(bag)) "
-        "AS key_types "
+        f"arrayMap(kv -> (kv.1, {_observed_type_sql('kv.2')}), "
+        "JSONExtractKeysAndValuesRaw(bag)) AS key_types "
         f"FROM ({_runs_sql(where_sql)}) "
         "ORDER BY last_at DESC, run_key DESC "
         "LIMIT {lim:UInt32}"
