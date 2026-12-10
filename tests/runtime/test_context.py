@@ -361,7 +361,11 @@ CALLER_DICT: dict[str, str | int | bool | list[str]] = {
 
 
 def test_model_bag_equals_equivalent_dict_bag() -> None:
-    """G6: a model bag is stored as exactly the dict the plain bag gives."""
+    """A model bag is stored as exactly the dict the plain bag gives.
+
+    If not, passing a model would change policy decisions behind a feature with
+    no runtime effect.
+    """
     from_model = HexgateContext(user_id="a", attributes=CALLER_MODEL)
     from_dict = HexgateContext(user_id="a", attributes=CALLER_DICT)
     assert from_model.attributes == from_dict.attributes
@@ -375,7 +379,7 @@ def test_model_bag_omits_unset_optional_fields() -> None:
 
 
 def test_model_bag_uses_field_names_not_aliases() -> None:
-    """Keys are field names: the contract (C1) must key by field name too."""
+    """Keys are field names, the same keys an agent's declared attributes contract uses."""
 
     class Aliased(BaseModel):
         department: str = Field(alias="dept")
@@ -459,7 +463,7 @@ class _RecordingEngine:
 
 @pytest.mark.asyncio
 async def test_enforcer_sees_dict_from_model_bag() -> None:
-    """G6 at the enforcer seam: nothing downstream receives a ``BaseModel``."""
+    """At the enforcer seam, nothing downstream receives a ``BaseModel``."""
     from hexgate.security.enforcer import PolicyEnforcer
 
     engine = _RecordingEngine()
