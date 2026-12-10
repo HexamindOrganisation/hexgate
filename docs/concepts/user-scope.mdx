@@ -52,7 +52,8 @@ async with HexgateContext(
 
 The bag can also be a Pydantic model. It's dumped to the same dict on construction, so
 policies see no difference, and the model's own validation catches a wrong type before
-the agent runs. Fields left at `None` are omitted, and keys are the field names:
+the agent runs. Fields left at `None` are omitted, keys are the field names, and only
+declared fields are sent (computed fields and `extra` keys are not):
 
 ```python
 class CallerAttributes(BaseModel):

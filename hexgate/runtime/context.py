@@ -126,9 +126,14 @@ class HexgateContext(BaseModel):
     @field_validator("attributes", mode="before")
     @classmethod
     def _dump_attributes_model(cls, value: Any) -> Any:
-        """A model bag is reduced to the dict a plain bag would give; unset optionals drop out."""
+        """A model bag is reduced to the dict a plain bag would give: declared fields only,
+        keyed by field name, with unset optionals dropped."""
         if isinstance(value, BaseModel):
-            return value.model_dump(by_alias=False, exclude_none=True)
+            return value.model_dump(
+                by_alias=False,
+                exclude_none=True,
+                include=set(type(value).model_fields),
+            )
         return value
 
     # Stack of shadowed values (supports nested scopes). We save/restore via

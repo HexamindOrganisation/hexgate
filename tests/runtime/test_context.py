@@ -19,7 +19,7 @@ from typing import Literal
 
 import pytest
 from biscuit_auth import BiscuitBuilder, KeyPair
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, computed_field
 
 from hexgate.agents import factory
 from hexgate.cloud.client import HexgateClient, HexgateConfig
@@ -393,6 +393,29 @@ def test_model_bag_ignores_serialize_by_alias_config() -> None:
 
     ctx = HexgateContext(user_id="a", attributes=AliasSerialized(dept="finance"))
     assert ctx.attributes == {"department": "finance"}
+
+
+def test_model_bag_sends_declared_fields_only() -> None:
+    """Computed fields and ``extra='allow'`` keys stay out: the contract lists declared fields."""
+
+    class Computed(BaseModel):
+        department: str
+
+        @computed_field  # type: ignore[prop-decorator]
+        @property
+        def department_upper(self) -> str:
+            return self.department.upper()
+
+    class WithExtras(BaseModel):
+        model_config = ConfigDict(extra="allow")
+        department: str
+
+    computed = HexgateContext(user_id="a", attributes=Computed(department="finance"))
+    extras = HexgateContext(
+        user_id="a", attributes=WithExtras(department="finance", region="eu")
+    )
+    assert computed.attributes == {"department": "finance"}
+    assert extras.attributes == {"department": "finance"}
 
 
 def test_model_bag_with_unsupported_value_raises() -> None:
