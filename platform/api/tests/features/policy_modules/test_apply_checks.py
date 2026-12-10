@@ -486,8 +486,8 @@ async def _analyzer_errors(session, header: str, bad: str, **roles: str) -> list
 @pytest.mark.parametrize(
     ("header", "bad", "code"),
     [
-        ("", _BAD, "unknown-root"),  # analyzer.py:1373
-        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py:1460
+        ("", _BAD, "unknown-root"),  # analyzer.py, _carried
+        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py, _carried
     ],
 )
 @pytest.mark.parametrize(
@@ -507,6 +507,9 @@ async def test_strip_roles_happy_path(session, header, bad, code, carriers) -> N
     assert some.message != every.message  # the clause is there to strip
     assert _strip_roles(some.message) == every.message
     assert _defect(some) == _defect(every)
+    # The tool's clause stays: it is part of the defect.
+    assert some.tool == every.tool == "refund"
+    assert " on tool 'refund' " in _strip_roles(some.message)
 
 
 # A negated condition on an argument the tool does not take: an error
@@ -691,14 +694,13 @@ async def test_when_an_agent_errs_where_the_generic_view_warns_then_lints_fails(
     )
 
 
-async def test_known_limit_when_a_new_rule_repeats_a_saved_dead_path_then_lints_only_warns(
+async def test_when_a_new_rule_repeats_a_saved_dead_path_on_another_tool_then_lints_fails(
     session,
 ) -> None:
-    """Known limit, pinned so its fix shows up. ``unknown-root`` carries no
-    tool and the compose source is always ``policy.yaml``, so a new rule on
-    another tool reading the same unset path is the saved defect: ``warn``
-    today. This flips to ``fail`` when the SDK puts the tool (and location)
-    into these lints (a follow-up SDK change); that change updates this test."""
+    """The SDK names the tool on ``unknown-root``, so a new rule on another
+    tool reading the same unset path is a new defect, not the saved one. Here
+    the new rule always allows ``delete_account`` (the path is never set, so
+    the ``not`` holds): the check must refuse it."""
     saved = "tools:\n  view: { mode: allow, constraint: 'not (user.department == \"contractor\")' }\n"
     drafted = saved + (
         "  delete_account: { mode: allow, constraint: 'not (user.department == \"intern\")' }\n"
@@ -707,9 +709,38 @@ async def test_known_limit_when_a_new_rule_repeats_a_saved_dead_path_then_lints_
         session, {"policy.yaml": _bot(support="support.yaml"), "support.yaml": saved}
     )
     check = await _lints_of_files(session, {"support.yaml": drafted})
+    assert check.status == "fail"
+    new = [(i["code"], i.get("tool")) for i in check.items if i.get("new")]
+    assert new == [("unknown-root", "delete_account")]
+    # The saved defect, on view, is still only reported.
+    assert [
+        i.get("tool")
+        for i in check.items
+        if i["code"] == "unknown-root" and not i.get("new")
+    ] == ["view"]
+
+
+async def test_known_limit_when_a_saved_defect_spreads_to_another_role_then_lints_only_warns(
+    session,
+) -> None:
+    """Known limit, pinned so its fix shows up. The defect key leaves the
+    roles out (a draft that removes a role only moves a defect), so the same
+    dead path on the same tool, now in another role too, is the saved defect:
+    ``warn``."""
+    rule = "tools:\n  view: { mode: allow, constraint: 'not (user.department == \"x\")' }\n"
+    await _store(
+        session,
+        {
+            "policy.yaml": _bot(support="support.yaml", admin="ok.yaml"),
+            "support.yaml": rule,
+            "ok.yaml": _OK,
+        },
+    )
+    check = await _lints_of_files(session, {"ok.yaml": rule})
     assert check.status == "warn"
-    errors = [i["code"] for i in check.items if i["severity"] == "error"]
-    assert errors == ["unknown-root"]
+    assert [
+        (i["code"], i.get("tool")) for i in check.items if i["severity"] == "error"
+    ] == [("unknown-root", "view")]
     assert not any(i.get("new") for i in check.items)
 
 
