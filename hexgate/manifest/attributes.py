@@ -116,11 +116,20 @@ def _to_spec(entry: _Entry) -> AttributeSpec:
 
 
 def _shape_of(key: str, annotation: object) -> _Shape:
-    if get_origin(annotation) is Annotated:
-        annotation = get_args(annotation)[0]
-    base, nullable = _strip_none(key, annotation)
-    attribute_type, enum = _base_type(key, base)
+    base, nullable = _strip_none(key, _unwrap(annotation))
+    attribute_type, enum = _base_type(key, _unwrap(base))
     return _Shape(type=attribute_type, enum=enum, nullable=nullable)
+
+
+def _unwrap(annotation: object) -> object:
+    """Strip ``Annotated`` metadata and PEP 695 aliases, which Pydantic leaves nested."""
+    while True:
+        if isinstance(annotation, typing.TypeAliasType):
+            annotation = annotation.__value__
+        elif get_origin(annotation) is Annotated:
+            annotation = get_args(annotation)[0]
+        else:
+            return annotation
 
 
 def _strip_none(key: str, annotation: object) -> tuple[object, bool]:
@@ -137,7 +146,7 @@ def _base_type(key: str, annotation: object) -> tuple[AttributeType, list[str] |
         return _SCALAR_TYPES[annotation], None
     origin = get_origin(annotation)
     args = get_args(annotation)
-    if origin is list and args == (str,):
+    if origin is list and len(args) == 1 and _unwrap(args[0]) is str:
         return _STRING_ARRAY, None
     if origin is Literal and all(isinstance(value, str) for value in args):
         return _STRING_ENUM, list(args)

@@ -8,7 +8,7 @@ import logging
 from typing import Annotated, Any, Literal, Optional
 
 import pytest
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, StringConstraints, create_model
 
 from hexgate.manifest import create_manifest
 from hexgate.manifest.attributes import (
@@ -169,6 +169,57 @@ def test_mapping_form_matches_the_model_form() -> None:
     )
     assert from_mapping == normalize_attributes_schema(M)
     assert all(spec.description is None for spec in from_mapping.attributes.values())
+
+
+type _Department = Literal["finance", "hr"]
+type _Name = str
+_NonEmpty = Annotated[str, StringConstraints(min_length=1)]
+
+
+@pytest.mark.parametrize(
+    ("annotation", "expected"),
+    [
+        (_NonEmpty | None, AttributeSpec(type="string", required=False)),
+        (Optional[_NonEmpty], AttributeSpec(type="string", required=False)),  # noqa: UP045
+        (list[_NonEmpty], AttributeSpec(type="array[string]", required=True)),
+        (_Name, AttributeSpec(type="string", required=True)),
+        (
+            _Department,
+            AttributeSpec(type="string", required=True, enum=["finance", "hr"]),
+        ),
+        (
+            _Department | None,
+            AttributeSpec(type="string", required=False, enum=["finance", "hr"]),
+        ),
+    ],
+    ids=[
+        "annotated-or-none",
+        "optional-annotated",
+        "list-of-annotated",
+        "type-alias",
+        "literal-alias",
+        "literal-alias-or-none",
+    ],
+)
+@pytest.mark.parametrize("form", ["model", "mapping"])
+def test_nested_annotated_and_type_aliases_are_unwrapped(
+    annotation: Any, expected: AttributeSpec, form: str
+) -> None:
+    source = (
+        create_model("M", value=(annotation, ...))
+        if form == "model"
+        else {"value": annotation}
+    )
+    assert normalize_attributes_schema(source).attributes["value"] == expected
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [Annotated[float, "x"] | None, list[Annotated[int, "x"]]],
+)
+def test_unwrapping_still_rejects_the_underlying_type(annotation: Any) -> None:
+    with pytest.raises(TypeError, match="'score'"):
+        normalize_attributes_schema({"score": annotation})
 
 
 class _Nested(BaseModel):
