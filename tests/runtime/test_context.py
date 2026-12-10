@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+from typing import Literal
 
 import pytest
 from biscuit_auth import BiscuitBuilder, KeyPair
+from pydantic import BaseModel, Field, ValidationError
 
 from hexgate.agents import factory
 from hexgate.cloud.client import HexgateClient, HexgateConfig
@@ -337,6 +339,102 @@ def test_attributes_default_empty_and_roundtrip() -> None:
         "clearance_level": 3,
         "on_call": True,
     }
+
+
+class CallerAttributes(BaseModel):
+    department: Literal["finance", "hr", "ops"]
+    clearance_level: int
+    on_call: bool
+    groups: list[str]
+    region: str | None = None
+
+
+CALLER_MODEL = CallerAttributes(
+    department="finance", clearance_level=3, on_call=True, groups=["eu", "billing"]
+)
+CALLER_DICT: dict[str, str | int | bool | list[str]] = {
+    "department": "finance",
+    "clearance_level": 3,
+    "on_call": True,
+    "groups": ["eu", "billing"],
+}
+
+
+def test_model_bag_equals_equivalent_dict_bag() -> None:
+    """G6: a model bag is stored as exactly the dict the plain bag gives."""
+    from_model = HexgateContext(user_id="a", attributes=CALLER_MODEL)
+    from_dict = HexgateContext(user_id="a", attributes=CALLER_DICT)
+    assert from_model.attributes == from_dict.attributes
+    assert type(from_model.attributes) is dict
+
+
+def test_model_bag_omits_unset_optional_fields() -> None:
+    """An optional left at ``None`` is an absent key, so policies fail closed on it."""
+    ctx = HexgateContext(user_id="a", attributes=CALLER_MODEL)
+    assert "region" not in ctx.attributes
+
+
+def test_model_bag_uses_field_names_not_aliases() -> None:
+    """Keys are field names: the contract (C1) must key by field name too."""
+
+    class Aliased(BaseModel):
+        department: str = Field(alias="dept")
+
+    ctx = HexgateContext(user_id="a", attributes=Aliased(dept="finance"))
+    assert ctx.attributes == {"department": "finance"}
+
+
+def test_model_bag_with_unsupported_value_raises() -> None:
+    """Values outside the four bag shapes fail as they do in a dict bag."""
+
+    class Ratio(BaseModel):
+        ratio: float
+
+    class Nested(BaseModel):
+        caller: Ratio
+
+    with pytest.raises(ValidationError):
+        HexgateContext(user_id="a", attributes=Ratio(ratio=2.5))
+    with pytest.raises(ValidationError):
+        HexgateContext(user_id="a", attributes=Nested(caller=Ratio(ratio=1)))
+
+
+def test_model_bag_is_isolated_from_later_mutation() -> None:
+    model = CALLER_MODEL.model_copy(deep=True)
+    ctx = HexgateContext(user_id="a", attributes=model)
+    model.groups.append("admin")
+    assert ctx.attributes["groups"] == ["eu", "billing"]
+
+
+class _AttributesRecordingEngine:
+    """Records every ``attributes`` bag the enforcer forwards."""
+
+    def __init__(self) -> None:
+        from hexgate.security import DecisionOutcome, Verdict
+
+        self.seen_attributes: list[object] = []
+        self._verdict = Verdict(outcome=DecisionOutcome.DENY, reason="recorded")
+
+    def evaluate(self, *, role, tool, args, attributes=None, run=None, usage=NO_USAGE):  # type: ignore[no-untyped-def]
+        self.seen_attributes.append(attributes)
+        return self._verdict
+
+
+@pytest.mark.asyncio
+async def test_enforcer_sees_dict_from_model_bag() -> None:
+    """G6 at the enforcer seam: nothing downstream receives a ``BaseModel``."""
+    from hexgate.security.enforcer import PolicyEnforcer
+
+    engine = _AttributesRecordingEngine()
+    enforcer = PolicyEnforcer(engine, agent_name="a")
+    async with HexgateContext(user_id="alice", attributes=CALLER_DICT):
+        enforcer.decide("read_file", {})
+    async with HexgateContext(user_id="alice", attributes=CALLER_MODEL):
+        enforcer.decide("read_file", {})
+    from_dict, from_model = engine.seen_attributes
+    assert from_model == from_dict
+    assert type(from_dict) is dict
+    assert type(from_model) is dict
 
 
 class _RoleRecordingEngine:

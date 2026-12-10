@@ -10,8 +10,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
+from typing import Any
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from hexgate.runtime.workspace import Workspace
 
@@ -74,10 +75,10 @@ class HexgateContext(BaseModel):
     * policy selection     -> ``user_roles`` (every role is evaluated; access is
       granted iff any of them grants it)
     * token lifetime       -> ``ttl_seconds`` (feeds attenuation, never policy)
-    * ABAC filter surface  -> ``attributes`` (feeds the ``ctx.*`` constraint
-      namespace; untrusted/spoofable — same trust tier as ``user_roles``, since
-      both are read from this contextvar rather than a verified token. A future
-      signed tier will let declared keys be token-verified.)
+    * ABAC filter surface  -> ``attributes`` (a dict, or a Pydantic model dumped to
+      one; feeds the ``ctx.*`` constraint namespace; untrusted/spoofable — same trust
+      tier as ``user_roles``, since both are read from this contextvar rather than a
+      verified token. A future signed tier will let declared keys be token-verified.)
 
     Two invocation styles, same machinery underneath:
 
@@ -116,10 +117,19 @@ class HexgateContext(BaseModel):
     attributes: dict[str, ContextAttributeValue] = Field(
         default_factory=dict,
         description=(
-            "Caller attributes for ABAC ctx.* filtering. Untrusted (spoofable, "
-            "same tier as user_roles) until the signed tier verifies them."
+            "Caller attributes for ABAC ctx.* filtering: a dict, or a Pydantic model "
+            "dumped to one on construction. Untrusted (spoofable, same tier as "
+            "user_roles) until the signed tier verifies them."
         ),
     )
+
+    @field_validator("attributes", mode="before")
+    @classmethod
+    def _dump_attributes_model(cls, value: Any) -> Any:
+        """A model bag is reduced to the dict a plain bag would give; unset optionals drop out."""
+        if isinstance(value, BaseModel):
+            return value.model_dump(exclude_none=True)
+        return value
 
     # Stack of shadowed values (supports nested scopes). We save/restore via
     # set() rather than reset(token): async-generator finalizers run __aexit__
