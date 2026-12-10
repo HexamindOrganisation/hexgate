@@ -406,16 +406,19 @@ def test_model_bag_is_isolated_from_later_mutation() -> None:
     assert ctx.attributes["groups"] == ["eu", "billing"]
 
 
-class _AttributesRecordingEngine:
-    """Records every ``attributes`` bag the enforcer forwards."""
+class _RecordingEngine:
+    """Records every ``role`` and ``attributes`` bag the enforcer forwards. Denies,
+    so the union never short-circuits and the whole sequence is observable."""
 
     def __init__(self) -> None:
         from hexgate.security import DecisionOutcome, Verdict
 
+        self.seen_roles: list[str | None] = []
         self.seen_attributes: list[object] = []
         self._verdict = Verdict(outcome=DecisionOutcome.DENY, reason="recorded")
 
     def evaluate(self, *, role, tool, args, attributes=None, run=None, usage=NO_USAGE):  # type: ignore[no-untyped-def]
+        self.seen_roles.append(role)
         self.seen_attributes.append(attributes)
         return self._verdict
 
@@ -425,7 +428,7 @@ async def test_enforcer_sees_dict_from_model_bag() -> None:
     """G6 at the enforcer seam: nothing downstream receives a ``BaseModel``."""
     from hexgate.security.enforcer import PolicyEnforcer
 
-    engine = _AttributesRecordingEngine()
+    engine = _RecordingEngine()
     enforcer = PolicyEnforcer(engine, agent_name="a")
     async with HexgateContext(user_id="alice", attributes=CALLER_DICT):
         enforcer.decide("read_file", {})
@@ -437,27 +440,12 @@ async def test_enforcer_sees_dict_from_model_bag() -> None:
     assert type(from_model) is dict
 
 
-class _RoleRecordingEngine:
-    """Records every ``role`` the enforcer forwards. Denies, so the union never
-    short-circuits and the whole sequence is observable."""
-
-    def __init__(self) -> None:
-        from hexgate.security import DecisionOutcome, Verdict
-
-        self.seen_roles: list[str | None] = []
-        self._verdict = Verdict(outcome=DecisionOutcome.DENY, reason="recorded")
-
-    def evaluate(self, *, role, tool, args, attributes=None, run=None, usage=NO_USAGE):  # type: ignore[no-untyped-def]
-        self.seen_roles.append(role)
-        return self._verdict
-
-
 @pytest.mark.asyncio
 async def test_enforcer_forwards_every_role_from_active_context() -> None:
     """Every role reaches the engine, in caller order."""
     from hexgate.security.enforcer import PolicyEnforcer
 
-    engine = _RoleRecordingEngine()
+    engine = _RecordingEngine()
     enforcer = PolicyEnforcer(engine, agent_name="a")
     async with HexgateContext(user_id="alice", user_roles=["billing", "support"]):
         enforcer.decide("read_file", {})
@@ -472,7 +460,7 @@ async def test_enforcer_forwards_none_for_empty_roles() -> None:
     """
     from hexgate.security.enforcer import PolicyEnforcer
 
-    engine = _RoleRecordingEngine()
+    engine = _RecordingEngine()
     enforcer = PolicyEnforcer(engine, agent_name="a")
     async with HexgateContext(user_id="alice"):
         enforcer.decide("read_file", {})
