@@ -27,6 +27,7 @@ from hexgate.manifest import (
     AgentManifest,
     SkillDefinition,
     SkillResources,
+    attach_attributes_schema,
     create_manifest,
 )
 from hexgate.runtime import (
@@ -78,6 +79,7 @@ __all__ = [
     "Workspace",
     "after_tool",
     "agent_tool",
+    "attach_attributes_schema",
     "attach_guards",
     "before_tool",
     "bash",

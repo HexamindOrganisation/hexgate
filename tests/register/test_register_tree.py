@@ -251,3 +251,38 @@ def test_as_tool_child_keeps_declaring_its_stamped_guards(
     register_tree(parent)
 
     assert [gm.name for gm in (posted["billing_bot"].guards or [])] == ["g"]
+
+
+def test_register_agent_passes_the_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hexgate.cli.register.register import register_agent
+    from hexgate.manifest.attributes import normalize_attributes_schema
+
+    posted = _capture_manifests(monkeypatch)
+    register_agent(_hg("solo"), attributes_schema={"tenant": str})
+
+    assert posted["solo"].attributes_schema == normalize_attributes_schema(
+        {"tenant": str}
+    )
+
+
+def test_tree_override_applies_to_the_root_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each sub-agent declares its own contract (decision 3)."""
+    from hexgate.manifest.attributes import (
+        attach_attributes_schema,
+        normalize_attributes_schema,
+    )
+
+    child = attach_attributes_schema(_hg("child"), {"child_key": str})
+    root = _hg("root", subs=[child])
+    posted = _capture_manifests(monkeypatch)
+
+    register_tree(root, attributes_schema={"root_key": int})
+
+    assert posted["root"].attributes_schema == normalize_attributes_schema(
+        {"root_key": int}
+    )
+    assert posted["child"].attributes_schema == normalize_attributes_schema(
+        {"child_key": str}
+    )

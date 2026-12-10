@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     # eventually import from this module).
     from hexgate.cloud.client import HexgateClient
     from hexgate.guards.types import Guard, GuardObserver
+    from hexgate.manifest.attributes import AttributesSchemaSource
     from hexgate.security.agent_gate import AgentGate
     from hexgate.security.bans import BanGate
     from hexgate.security.binding import PolicyBinding
@@ -343,6 +344,7 @@ class HexgateAgent:
         hexgate_client: HexgateClient | None = None,
         ban_gate: BanGate | None = None,
         agent_gate: AgentGate | None = None,
+        attributes_schema: AttributesSchemaSource | None = None,
     ) -> None:
         # Private: run only via ainvoke/astream_events, which apply policy
         # refresh + the ban gate. Reaching self._graph directly skips both.
@@ -387,6 +389,10 @@ class HexgateAgent:
             agent_name=canonical_name(name)
         )
         self.hexgate_client = hexgate_client
+        # The stamp is the one storage, so create_manifest reads it like any agent's.
+        from hexgate.manifest.attributes import attach_attributes_schema
+
+        attach_attributes_schema(self, attributes_schema)
 
     @property
     def hexgate_client(self) -> HexgateClient | None:
@@ -572,6 +578,8 @@ class HexgateAgent:
             name=self.name,
             cache=self.cache,
         )
+        from hexgate.manifest.attributes import read_attributes_schema
+
         # Thread the binding + client through the rebuild so refresh and
         # lazy user attenuation keep working after with_tools.
         rebuilt = type(self)(
@@ -595,6 +603,7 @@ class HexgateAgent:
             hexgate_client=self.hexgate_client,
             ban_gate=self._ban_gate,
             agent_gate=self._agent_gate,
+            attributes_schema=read_attributes_schema(self),
         )
         # create_agent stamps only the object it returns, so carry the guard stamp
         # across every rebuild (with_tools underlies enforce_policy/refresh) — otherwise
@@ -974,6 +983,7 @@ def create_agent(
     approval_handler: ApprovalHandler | None = None,
     guards: "Sequence[Guard] | None" = None,
     guard_observer: "GuardObserver | None" = None,
+    attributes_schema: "AttributesSchemaSource | None" = None,
 ) -> tuple[AgentGraph, CallbackHandler]:
     """Create a hexgate agent as a thin wrapper over LangChain.
 
@@ -991,6 +1001,11 @@ def create_agent(
     guards-only when it does not. ``guard_observer`` receives a provenance
     ``GuardEvent`` when a guard acts.
 
+    ``attributes_schema`` declares the caller attributes (``ctx.*`` keys) this
+    agent is sent, as a Pydantic model or a ``dict[str, type]``, so its manifest
+    carries them. It has no runtime effect and is unrelated to ``context_schema``
+    (LangGraph's runtime context). See ``docs/sdk/index.mdx#declaring-caller-attributes``.
+
     **Sub-agents (agent-as-tool):** put ``child.as_tool()`` in ``tools=[...]``. The
     child runs and control *returns* to the caller; the delegation tool decides
     ``agent.tool:<child>`` under this agent's policy, then runs the child's own
@@ -1005,6 +1020,13 @@ def create_agent(
             "create_agent(bind_policy=True) requires name=... — the agent "
             "name is the policy lookup key on the platform."
         )
+    from hexgate.manifest.attributes import normalize_attributes_schema
+
+    schema = (
+        normalize_attributes_schema(attributes_schema)
+        if attributes_schema is not None
+        else None
+    )
     resolved_system_prompt = (
         system_prompt
         if isinstance(system_prompt, SystemMessage)
@@ -1048,6 +1070,7 @@ def create_agent(
         name=name,
         cache=cache,
         workspace=workspace,
+        attributes_schema=schema,
     )
     if _should_bind_policy(bind_policy, name):
         agent = _bind_policy(  # type: ignore[arg-type]
