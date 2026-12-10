@@ -20,15 +20,19 @@ import {
   lastChangeTo,
   shownChange,
   useAssistantChanges,
+  useAssistantConfig,
+  useAssistantStarted,
   useClosedChangeBars,
 } from "@/lib/assistant";
 import { useEmptyFolders } from "@/lib/empty_folders";
+import { useOrgs } from "@/lib/orgs";
 import { composeAgentNames, referencesImport } from "@/lib/imports";
 import { baseName, ENTRY_FILE, isModular } from "@/lib/file_tree";
 import { useFocusShortcuts } from "@/lib/focus_mode";
 import { cn } from "@/lib/utils";
 import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { NoProjectEmptyState } from "@/components/NoProjectEmptyState";
+import { Collapse } from "@/components/Collapse";
 import { DocsLink } from "@/components/DocsLink";
 import { DOC_PATHS } from "@/lib/docs";
 import {
@@ -40,6 +44,8 @@ import { EditorPane } from "@/components/policy_files/EditorPane";
 import { InspectorTabs } from "@/components/policy_files/InspectorTabs";
 import { PolicyPanes } from "@/components/policy_files/PolicyPanes";
 import { AssistantChangeBar } from "@/components/assistant/AssistantChangeBar";
+import { AssistantPane } from "@/components/assistant/AssistantPane";
+import { FirstPolicyPrompt } from "@/components/assistant/FirstPolicyPrompt";
 
 const MAX_TABS = 6;
 
@@ -332,11 +338,34 @@ export function PoliciesPage() {
 
   useFocusShortcuts(projectId);
 
+  // A project with no policy file and no file being written talks to the
+  // assistant in the page itself, the inspector hidden: one centred box at
+  // first, then, from the first message, a big chat whose composer has gone
+  // down to the bottom. The first file (the assistant's, or one written by
+  // hand) brings the usual three panes back, the chat moving to the
+  // Assistant tab.
+  const assistantConfig = useAssistantConfig(projectId);
+  const orgs = useOrgs();
+  const chatStarted = useAssistantStarted(projectId);
+  const noFile = files.length === 0 && activeTabs.length === 0;
+  // The assistant can answer only when the platform runs it and the
+  // organization hasn't turned it off: otherwise the usual page, as before.
+  const assistantOn =
+    (assistantConfig.data?.enabled ?? false) &&
+    assistantConfig.data?.mode !== "off";
+  const blankAssistant =
+    !filesQuery.isLoading && noFile && canManage && assistantOn;
+  // With no file, which page to show waits on whether the assistant is on
+  // and the user may edit: until both are known, the page keeps loading
+  // rather than flash the usual panes ("No file open.") it would undo.
+  const decidingBlank = noFile && (assistantConfig.isPending || orgs.isPending);
+  const editorState = { open_file: active, unsaved: [...dirtyKeys] };
+
   if (scope.status === "no-project") {
     return <NoProjectEmptyState resource="policies" />;
   }
 
-  const loading = filesQuery.isLoading;
+  const loading = filesQuery.isLoading || decidingBlank;
 
   return (
     // Recessed page ground with a floating, softly-rounded editor card. Panes
@@ -345,13 +374,17 @@ export function PoliciesPage() {
     <div className={cn(FULL_BLEED_PAGE, "overflow-hidden bg-muted/20 p-3")}>
       <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm">
         {/* Classic projects need the CTA up top; compose-active ones get a
-            quiet status strip at the bottom instead (see below). */}
-        {!loading && !modular && (
-          <ClassicProjectBanner
-            trailing={
-              <DocsLink path={DOC_PATHS.policies} label="Policy docs" />
-            }
-          />
+            quiet status strip at the bottom instead (see below). Each folds
+            away or unfolds when a project changes kind (a blank project's
+            first file), so the panes slide rather than jump. */}
+        {!loading && (
+          <Collapse open={!modular}>
+            <ClassicProjectBanner
+              trailing={
+                <DocsLink path={DOC_PATHS.policies} label="Policy docs" />
+              }
+            />
+          </Collapse>
         )}
 
         {loading || !projectId ? (
@@ -381,7 +414,14 @@ export function PoliciesPage() {
               }
               editor={
                 <>
-                  <div className="scrollbar-hover flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1">
+                  <div
+                    className={cn(
+                      "scrollbar-hover flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1",
+                      // No tab can open in a blank project: the big chat
+                      // starts at the top, level with the panel it hands to.
+                      blankAssistant && "hidden",
+                    )}
+                  >
                     {activeTabs.map((tab) => {
                       const isActive = active === tab;
                       const isDirty = dirtyKeys.has(tab);
@@ -432,7 +472,21 @@ export function PoliciesPage() {
                     onDismiss={closedBars.close}
                   />
                   <div className="flex-1 overflow-hidden">
-                    {active === null ? (
+                    {blankAssistant && chatStarted ? (
+                      <AssistantPane
+                        // A draft belongs to its project: another starts empty.
+                        key={projectId}
+                        projectId={projectId}
+                        editor={editorState}
+                        layout="wide"
+                      />
+                    ) : blankAssistant ? (
+                      <FirstPolicyPrompt
+                        projectId={projectId}
+                        editor={editorState}
+                        onWriteByHand={() => onNewFile(ENTRY_FILE)}
+                      />
+                    ) : active === null ? (
                       <div className="h-full grid place-items-center px-6 text-center">
                         <p className="text-xs text-muted-foreground">
                           No file open. Add a{" "}
@@ -462,6 +516,7 @@ export function PoliciesPage() {
                   </div>
                 </>
               }
+              hideInspector={blankAssistant}
               inspector={
                 <InspectorTabs
                   projectId={projectId}
@@ -475,11 +530,11 @@ export function PoliciesPage() {
                   agentNames={agentNames}
                   inspectAgent={inspectAgent}
                   onInspectAgentChange={setInspectAgent}
-                  editor={{ open_file: active, unsaved: [...dirtyKeys] }}
+                  editor={editorState}
                 />
               }
             />
-            {modular && (
+            <Collapse open={modular}>
               <ComposeStatusBar
                 trailing={
                   <DocsLink
@@ -489,7 +544,7 @@ export function PoliciesPage() {
                   />
                 }
               />
-            )}
+            </Collapse>
           </>
         )}
       </div>

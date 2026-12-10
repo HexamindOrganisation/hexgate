@@ -9,6 +9,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
+import { composerLanded, composerTakingOff } from "@/lib/first_prompt_handoff";
 import { EDITOR_MIN_WIDTH, INSPECTOR_WIDTH, TREE_WIDTH, useUi } from "@/lib/ui";
 import { PolicyPanes } from "./PolicyPanes";
 
@@ -73,6 +74,107 @@ describe("PolicyPanes", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("drops the inspector's column and handle when told to hide it", () => {
+    render(
+      <PolicyPanes
+        tree={<p>tree</p>}
+        editor={<p>editor</p>}
+        inspector={<p>inspector</p>}
+        hideInspector
+      />,
+    );
+    expect(screen.queryByText("inspector")).toBeNull();
+    expect(
+      screen.queryByRole("separator", { name: "Resize inspector" }),
+    ).toBeNull();
+    // The tree keeps its own handle.
+    expect(treeHandle()).not.toBeNull();
+    // Kept at 0px, so showing it is a width the transition can animate.
+    expect(inspectorColumn().split(" ").at(-1)).toBe("0px");
+  });
+
+  describe("revealing the inspector", () => {
+    const panes = (hideInspector: boolean) => (
+      <PolicyPanes
+        tree={<p>tree</p>}
+        editor={<p>editor</p>}
+        inspector={<p>inspector</p>}
+        hideInspector={hideInspector}
+      />
+    );
+    const gridOf = () =>
+      screen
+        .getByText("tree")
+        .closest<HTMLElement>("[style*='grid-template-columns']")!;
+
+    afterEach(() => vi.useRealTimers());
+
+    const contentOf = () => screen.getByText("inspector").parentElement!;
+
+    it("starts as wide as the big chat and narrows to its width", () => {
+      vi.useFakeTimers();
+      layoutAt(1400);
+      const { rerender } = render(panes(true));
+      const [tree] = inspectorColumn().split(" ");
+      const room = 1400 - parseInt(tree, 10);
+      rerender(panes(false));
+      // Where the big chat was: everything right of the tree, the editor at 0.
+      expect(inspectorColumn()).toBe(`${tree} 0px ${room}px`);
+      expect(gridOf().className).not.toContain("transition-");
+      // The tab bar the big chat had not unfolds as it narrows.
+      expect(contentOf().className).toContain("inspector-entering");
+      // Against the tree, its border lies on the tree's, not beside it.
+      const column = () => contentOf().parentElement!.className;
+      expect(column()).toContain("-ml-px");
+      // Laid out, it narrows to its width, the editor taking the rest.
+      act(() => vi.advanceTimersByTime(50));
+      const width = INSPECTOR_WIDTH.default;
+      expect(inspectorColumn()).toBe(`${tree} ${room - width}px ${width}px`);
+      // Moving, its border comes out of the tree's.
+      expect(column()).not.toContain("-ml-px");
+      expect(gridOf().className).toContain(
+        "transition-[grid-template-columns]",
+      );
+      // Once there, a resize follows the pointer again: no transition.
+      act(() => vi.advanceTimersByTime(700));
+      expect(inspectorColumn()).toBe(`${tree} minmax(0,1fr) ${width}px`);
+      expect(gridOf().className).not.toContain("transition-");
+      expect(contentOf().className).not.toContain("inspector-entering");
+    });
+
+    it("narrows only once the panel's composer has landed", () => {
+      vi.useFakeTimers();
+      layoutAt(1400);
+      const { rerender } = render(panes(true));
+      const [tree] = inspectorColumn().split(" ");
+      const room = 1400 - parseInt(tree, 10);
+      // The panel's composer flies down from the centred prompt.
+      composerTakingOff();
+      rerender(panes(false));
+      act(() => vi.advanceTimersByTime(200));
+      expect(inspectorColumn()).toBe(`${tree} 0px ${room}px`);
+      act(() => composerLanded());
+      expect(inspectorColumn()).toBe(
+        `${tree} ${room - INSPECTOR_WIDTH.default}px ${INSPECTOR_WIDTH.default}px`,
+      );
+    });
+
+    it("drops back to 0px, with no entrance, when hidden again", () => {
+      layoutAt(1400);
+      const { rerender } = render(panes(false));
+      rerender(panes(true));
+      expect(inspectorColumn().split(" ").at(-1)).toBe("0px");
+      expect(gridOf().className).not.toContain("transition-");
+      expect(screen.queryByText("inspector")).toBeNull();
+    });
+
+    it("doesn't animate an inspector shown from the start", () => {
+      render(panes(false));
+      expect(gridOf().className).not.toContain("transition-");
+      expect(contentOf().className).not.toContain("inspector-entering");
+    });
   });
 
   it("shows a stored max width restored in a narrow window at the floor-derived max, keeping the stored value", () => {

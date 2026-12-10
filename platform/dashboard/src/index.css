@@ -492,6 +492,35 @@
   }
 }
 
+/* ── Policies inspector reveal ───────────────────────────────────────────
+   A blank project's first file brings the inspector in: its column starts
+   as wide as the big chat it takes over and narrows to its width (a
+   transition in PolicyPanes), its left edge sliding over from the tree's
+   border. Its tab bar, which the big chat had not, unfolds meanwhile so the
+   chat below it slides down rather than jumps. Base styles are the end
+   state: with reduced motion the animation drops and the bar simply shows. */
+.inspector-entering [data-inspector-tabs] {
+  overflow: hidden;
+  animation: inspector-tabs-unfold 0.6s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+@keyframes inspector-tabs-unfold {
+  from {
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    opacity: 0;
+  }
+  to {
+    max-height: 3rem;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inspector-entering [data-inspector-tabs] {
+    animation: none;
+  }
+}
+
 /* ── Quickstart dialog scenes ────────────────────────────────────────────
    Each scene is remounted (React key) when its step shows or replays, so
    these one-shot animations run from the top. Base styles are the END

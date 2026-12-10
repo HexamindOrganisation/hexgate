@@ -1,0 +1,119 @@
+/**
+ * FirstPolicyPrompt: leaving without a message (a first file made by hand),
+ * it hands its composer over, for the inspector panel's to fly down from
+ * there, and passes the focus only if it had it.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { resetAssistant } from "@/lib/assistant";
+import { takeComposerFocus } from "@/lib/composer_focus";
+import { takeComposerHandoff } from "@/lib/first_prompt_handoff";
+import { renderWithProviders } from "@/test/render";
+import { FirstPolicyPrompt } from "./FirstPolicyPrompt";
+
+const EDITOR = { open_file: null, unsaved: [] };
+
+function renderPrompt() {
+  return renderWithProviders(
+    <FirstPolicyPrompt
+      projectId="p1"
+      editor={EDITOR}
+      onWriteByHand={() => {}}
+    />,
+  );
+}
+
+describe("FirstPolicyPrompt leaving without a message", () => {
+  afterEach(() => {
+    takeComposerHandoff();
+    resetAssistant();
+  });
+
+  it("hands its composer over, and the focus when it had it", async () => {
+    const { unmount } = renderPrompt();
+    screen.getByLabelText("Message the agent").focus();
+    unmount();
+    expect(
+      takeComposerHandoff()?.look.querySelector("textarea"),
+    ).not.toBeNull();
+    expect(takeComposerFocus()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  it("keeps the focus where it is when it didn't have it", async () => {
+    const { unmount } = renderPrompt();
+    unmount();
+    expect(takeComposerHandoff()).not.toBeNull();
+    expect(takeComposerFocus()).toBe(false);
+  });
+});
+
+describe("FirstPolicyPrompt sending its first message", () => {
+  // The previous test's prompt, unmounted after it, hands its composer over.
+  beforeEach(() => {
+    takeComposerHandoff();
+  });
+
+  afterEach(() => {
+    takeComposerHandoff();
+    resetAssistant();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  /** The token route refuses: the assistant is off for the organization. */
+  function refuse() {
+    vi.spyOn(window, "fetch").mockResolvedValue(
+      Response.json({ detail: { code: "assistant_off" } }, { status: 403 }),
+    );
+  }
+
+  it("comes back whole, and keeps the focus, when the message is refused", async () => {
+    refuse();
+    renderPrompt();
+    await userEvent.type(
+      screen.getByLabelText("Message the agent"),
+      "hi{Enter}",
+    );
+    // The rest faded as the message left, and shows again.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Write your first policy" })
+          .className,
+      ).not.toContain("opacity-0"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The focus handed to the big chat is taken back: nothing takes it later.
+    expect(takeComposerFocus()).toBe(false);
+  });
+
+  it("hands nothing over when it leaves while its message is on its way", async () => {
+    refuse();
+    const { unmount } = renderPrompt();
+    await userEvent.type(
+      screen.getByLabelText("Message the agent"),
+      "hi{Enter}",
+    );
+    // Gone during the fade, before it could record where it stood.
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(takeComposerHandoff()).toBeNull();
+  });
+
+  it("hands nothing to fly with reduced motion", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      () => ({ matches: true }) as unknown as MediaQueryList,
+    );
+    refuse();
+    renderPrompt();
+    await userEvent.type(
+      screen.getByLabelText("Message the agent"),
+      "hi{Enter}",
+    );
+    await waitFor(() => expect(vi.mocked(window.fetch)).toHaveBeenCalled());
+    expect(takeComposerHandoff()).toBeNull();
+  });
+});
