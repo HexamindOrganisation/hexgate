@@ -654,13 +654,15 @@ def _sample_manifest(
         "framework": "hexgate",
         "model": model,
         "system_prompt": system_prompt,
-        **({"skills": skills} if skills is not None else {}),
-        **({"guards": guards} if guards is not None else {}),
-        **(
-            {"attributes_schema": attributes_schema}
-            if attributes_schema is not None
-            else {}
-        ),
+        **{
+            key: value
+            for key, value in {
+                "skills": skills,
+                "guards": guards,
+                "attributes_schema": attributes_schema,
+            }.items()
+            if value is not None
+        },
         "tools": [
             {
                 "name": "echo",
@@ -1799,11 +1801,12 @@ def test_register_endpoint_accepts_manifest_without_skills_key(
     assert _skills_of_sync(session_factory, version_id) == []
 
 
-def test_manifest_hash_is_unchanged_by_the_new_field() -> None:
-    """Adding ``skills`` mints no version for agents without any.
+@pytest.mark.parametrize("field", ["skills", "attributes_schema"])
+def test_manifest_hash_is_unchanged_by_the_new_field(field: str) -> None:
+    """Adding an optional field mints no version for agents without it.
 
-    ``compute_manifest_hash`` excludes None, so a pre-skills payload and the
-    same payload carrying an explicit ``skills: null`` hash identically — an
+    ``compute_manifest_hash`` excludes None, so a payload without the field and
+    the same payload carrying it as an explicit null hash identically — an
     old SDK re-registering against the new platform matches its existing
     version rather than duplicating it.
     """
@@ -1813,20 +1816,7 @@ def test_manifest_hash_is_unchanged_by_the_new_field() -> None:
     payload = _sample_manifest("hash_stability")
     before = compute_manifest_hash(AgentManifest.model_validate(payload))
     after = compute_manifest_hash(
-        AgentManifest.model_validate({**payload, "skills": None})
-    )
-    assert before == after
-
-
-def test_manifest_hash_is_unchanged_by_the_attributes_schema_field() -> None:
-    """An agent without a ``ctx.*`` contract mints no new version (G2)."""
-    from hexgate_api.schemas import AgentManifest
-    from hexgate_api.features.agents.service import compute_manifest_hash
-
-    payload = _sample_manifest("hash_stability")
-    before = compute_manifest_hash(AgentManifest.model_validate(payload))
-    after = compute_manifest_hash(
-        AgentManifest.model_validate({**payload, "attributes_schema": None})
+        AgentManifest.model_validate({**payload, field: None})
     )
     assert before == after
 

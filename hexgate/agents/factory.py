@@ -1022,6 +1022,8 @@ def create_agent(
         )
     from hexgate.manifest.attributes import normalize_attributes_schema
 
+    # Normalized here, not only when HexgateAgent stamps it, so a bad type
+    # raises before the graph build.
     schema = (
         normalize_attributes_schema(attributes_schema)
         if attributes_schema is not None
