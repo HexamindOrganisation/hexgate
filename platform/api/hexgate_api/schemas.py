@@ -1512,6 +1512,48 @@ class BanEnforcementPage(BaseModel):
     offset: int
 
 
+# The four contract types plus "other" for anything a direct API caller stored
+# that no contract can declare (float, null, object, mixed array).
+ObservedAttributeType = Literal[
+    "string", "integer", "boolean", "array[string]", "other"
+]
+
+
+class ObservedAttributeKey(BaseModel):
+    """One ``ctx.*`` key across the window: its types, how many runs sent it, when last."""
+
+    key: str
+    types: list[ObservedAttributeType]
+    runs: int
+    share: float
+    last_seen: datetime
+
+
+class ObservedAttributeRun(BaseModel):
+    """One run's latest bag, reduced to key → type. Values never leave ClickHouse."""
+
+    # None for a decision made outside a run: it counts as its own run.
+    run_id: Optional[UUID] = None
+    occurred_at: datetime
+    attributes: dict[str, ObservedAttributeType]
+
+
+class ContextAttributesHistory(BaseModel):
+    """Observed ``ctx.*`` keys for one agent, read from ``policy_decision``.
+
+    ``runs_total`` counts runs whose bag was readable; ``share`` divides by it.
+    ``unparsable_rows`` counts decision rows whose bag was skipped (truncated by
+    the SDK, not JSON, or not an object)."""
+
+    agent: str
+    window: AuditWindow
+    runs_total: int
+    unparsable_rows: int
+    keys: list[ObservedAttributeKey]
+    keys_truncated: bool
+    recent: list[ObservedAttributeRun]
+
+
 class AnomalySeverity(StrEnum):
     HIGH = "high"
     MEDIUM = "medium"

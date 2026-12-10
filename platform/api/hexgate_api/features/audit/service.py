@@ -804,6 +804,157 @@ def list_ban_enforcements(
     return {"rows": rows, "total": total, "limit": limit, "offset": offset}
 
 
+# --- Read path: observed ctx.* attributes (keys and types, never values) ---
+
+# The SDK and the span-enricher replace an over-cap bag with this marker
+# (hexgate/audit.py _truncate_json, jobs/enricher/enforcement.py). Its
+# ``preview`` holds raw values, so a marker bag is counted, never read.
+_TRUNCATION_FLAG_KEY = "_truncated"
+_TRUNCATION_SIZE_KEY = "original_bytes"
+
+# A run's identity; a decision outside any run (the zero UUID) is its own run.
+_RUN_KEY_SQL = "if(run_id = {zero_run:UUID}, event_id, run_id)"
+
+_READABLE_BAG_SQL = (
+    "isValidJSON(attributes) AND JSONType(attributes) = 'Object' "
+    "AND NOT (JSONExtractBool(attributes, {trunc_flag:String}) "
+    "AND JSONHas(attributes, {trunc_size:String}))"
+)
+
+# Key names are caller-controlled: an integration writing ids as keys would
+# otherwise return one row per id.
+OBSERVED_KEYS_MAX = 200
+
+
+def _observed_type_sql(bag: str, key: str) -> str:
+    """SQL mapping ``JSONType(bag, key)`` onto an ``ObservedAttributeType`` name."""
+    kind = f"JSONType({bag}, {key})"
+    string_array = (
+        f"arrayAll(x -> JSONType(x) = 'String', JSONExtractArrayRaw({bag}, {key}))"
+    )
+    return (
+        f"multiIf({kind} = 'String', 'string', "
+        f"{kind} IN ('Int64', 'UInt64'), 'integer', "
+        f"{kind} = 'Bool', 'boolean', "
+        f"{kind} = 'Array' AND {string_array}, 'array[string]', "
+        "'other')"
+    )
+
+
+def _runs_sql(where_sql: str) -> str:
+    """One row per run: its latest readable bag. Values stay inside ``bag``.
+
+    ``run_ref``, not ``run_id``: ClickHouse substitutes a SELECT alias into
+    the same SELECT's expressions, so shadowing ``run_id`` would nest an
+    aggregate inside ``run_key``. The readability filter runs before
+    ``argMax`` so a trailing truncated bag doesn't hide an earlier readable one."""
+    return (
+        f"SELECT {_RUN_KEY_SQL} AS run_key, "
+        "argMax(attributes, occurred_at) AS bag, "
+        "max(occurred_at) AS last_at, "
+        "any(run_id) AS run_ref "
+        "FROM policy_decision "
+        f"WHERE {where_sql} AND attributes != '' AND {_READABLE_BAG_SQL} "
+        "GROUP BY run_key"
+    )
+
+
+def _counts_sql(where_sql: str) -> str:
+    return (
+        f"SELECT uniqExactIf({_RUN_KEY_SQL}, {_READABLE_BAG_SQL}) AS runs_total, "
+        f"uniqExactIf(event_id, NOT ({_READABLE_BAG_SQL})) AS unparsable_rows "
+        f"FROM policy_decision WHERE {where_sql} AND attributes != ''"
+    )
+
+
+def _keys_sql(where_sql: str) -> str:
+    return (
+        "SELECT attr_key, groupUniqArray(observed) AS types, "
+        "uniqExact(run_key) AS runs, max(last_at) AS last_seen "
+        "FROM ("
+        "SELECT run_key, last_at, arrayJoin(JSONExtractKeys(bag)) AS attr_key, "
+        f"{_observed_type_sql('bag', 'attr_key')} AS observed "
+        f"FROM ({_runs_sql(where_sql)})"
+        ") "
+        "GROUP BY attr_key "
+        "ORDER BY runs DESC, attr_key ASC "
+        "LIMIT {lim:UInt32}"
+    )
+
+
+def _recent_sql(where_sql: str) -> str:
+    return (
+        "SELECT run_ref, last_at, "
+        f"arrayMap(k -> (k, {_observed_type_sql('bag', 'k')}), JSONExtractKeys(bag)) "
+        "AS key_types "
+        f"FROM ({_runs_sql(where_sql)}) "
+        "ORDER BY last_at DESC, run_key DESC "
+        "LIMIT {lim:UInt32}"
+    )
+
+
+def _observed_key(row: tuple, runs_total: int) -> dict:
+    key, types, runs, last_seen = row
+    return {
+        "key": key,
+        "types": sorted(types),
+        "runs": int(runs),
+        "share": int(runs) / runs_total if runs_total else 0.0,
+        "last_seen": as_utc(last_seen),
+    }
+
+
+def _observed_run(row: tuple) -> dict:
+    run_ref, last_at, key_types = row
+    return {
+        "run_id": None if run_ref == ZERO_RUN_ID else run_ref,
+        "occurred_at": as_utc(last_at),
+        "attributes": dict(key_types),
+    }
+
+
+def context_attributes_seen(
+    client: Client,
+    *,
+    project_id: str,
+    agent: str,
+    since_hours: int,
+    limit: int,
+) -> dict:
+    """Keys and types the agent's callers sent, over the window. Never values.
+
+    Returns ``{runs_total, unparsable_rows, keys, keys_truncated, recent}``;
+    ``keys`` is sorted by run count, then key, and capped at OBSERVED_KEYS_MAX."""
+    # One scope for all three queries, so they share one bound window.
+    where, params = _scope(project_id, since_hours, agent=agent)
+    where_sql = " AND ".join(where)
+    params = {
+        **params,
+        "zero_run": ZERO_RUN_ID,
+        "trunc_flag": _TRUNCATION_FLAG_KEY,
+        "trunc_size": _TRUNCATION_SIZE_KEY,
+    }
+
+    runs_total, unparsable_rows = client.query(
+        _counts_sql(where_sql), parameters=params
+    ).result_rows[0]
+    runs_total = int(runs_total)
+    key_rows = client.query(
+        _keys_sql(where_sql), parameters={**params, "lim": OBSERVED_KEYS_MAX + 1}
+    ).result_rows
+    recent_rows = client.query(
+        _recent_sql(where_sql), parameters={**params, "lim": limit}
+    ).result_rows
+
+    return {
+        "runs_total": runs_total,
+        "unparsable_rows": int(unparsable_rows),
+        "keys": [_observed_key(r, runs_total) for r in key_rows[:OBSERVED_KEYS_MAX]],
+        "keys_truncated": len(key_rows) > OBSERVED_KEYS_MAX,
+        "recent": [_observed_run(r) for r in recent_rows],
+    }
+
+
 def _sliding_window_anomalies(
     rows: list[tuple],
 ) -> list[AuditAnomaly]:
