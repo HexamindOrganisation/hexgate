@@ -37,7 +37,15 @@ _PROJECT = "proj_test"
 _AGENT = "example_agent"
 _PATH = f"/v1/projects/{_PROJECT}/agents/{_AGENT}/context-attributes"
 _COUNTS, _KEYS, _RECENT = 0, 1, 2
-_SHARED_PARAMS = ("pid", "since", "agent", "zero_run", "trunc_flag", "trunc_size")
+_SHARED_PARAMS = (
+    "pid",
+    "since",
+    "snapshot_ms",
+    "agent",
+    "zero_run",
+    "trunc_flag",
+    "trunc_size",
+)
 
 
 def _now() -> datetime:
@@ -102,6 +110,13 @@ def test_every_query_filters_by_agent_and_non_empty_bag(
         assert "agent_name = {agent:String}" in sql
         assert "attributes != ''" in sql
         assert params["agent"] == _AGENT
+
+
+def test_every_query_reads_the_same_snapshot(issued: list[tuple[str, dict]]) -> None:
+    """A row landing between the queries can't reach one and miss another, so a
+    key's runs never exceed runs_total."""
+    for sql, _ in issued:
+        assert audit._SNAPSHOT_SQL in sql
 
 
 def _strip_value_safe_sql(sql: str) -> str:
@@ -456,3 +471,22 @@ def test_real_clickhouse_odd_shapes_are_other_or_unparsable(
     for key in keys.values():
         assert key["types"] == ["other"]
         assert key["runs"] == 1
+
+
+@pytest.mark.integration
+def test_real_clickhouse_rows_received_after_the_snapshot_are_left_out(
+    real_project: tuple[object, str],
+) -> None:
+    """Stands in for a row arriving mid-read: received_at past the snapshot."""
+    clickhouse_client, project_id = real_project
+    _insert(clickhouse_client, project_id, _decision(attributes={"seen": "x"}))
+    late = _raw_row(project_id, '{"late": "x"}', _decision(run_id=uuid.uuid4()))
+    clickhouse_client.insert(
+        audit.DECISION_TABLE,
+        [[*late, _now() + timedelta(hours=1)]],
+        column_names=[*audit._DECISION_COLUMNS, "received_at"],
+    )
+    data = _seen(clickhouse_client, project_id=project_id)
+    assert data["runs_total"] == 1
+    assert [k["key"] for k in data["keys"]] == ["seen"]
+    assert len(data["recent"]) == 1

@@ -821,6 +821,15 @@ _READABLE_BAG_SQL = (
     "AND JSONHas(attributes, {trunc_size:String}))"
 )
 
+# The window only binds its start, and the reads run one after another, so a
+# row arriving between them would reach one query and not the next (a key's
+# runs above runs_total). occurred_at can't close that: the SDK ships decisions
+# late with a past occurred_at. received_at is server-stamped at insert.
+# Bound as epoch milliseconds: the driver renders a datetime parameter to the
+# whole second even for DateTime64, which would drop the current second's rows.
+_SNAPSHOT_SQL = "received_at <= fromUnixTimestamp64Milli({snapshot_ms:Int64}, 'UTC')"
+_MILLIS_PER_SECOND = 1000
+
 # Key names are caller-controlled: an integration writing ids as keys would
 # otherwise return one row per id.
 OBSERVED_KEYS_MAX = 200
@@ -928,9 +937,11 @@ def context_attributes_seen(
     ``keys`` is sorted by run count, then key, and capped at OBSERVED_KEYS_MAX."""
     # One scope for all three queries, so they share one bound window.
     where, params = _scope(project_id, since_hours, agent=agent)
+    where.append(_SNAPSHOT_SQL)
     where_sql = " AND ".join(where)
     params = {
         **params,
+        "snapshot_ms": int(datetime.now(timezone.utc).timestamp() * _MILLIS_PER_SECOND),
         "zero_run": ZERO_RUN_ID,
         "trunc_flag": _TRUNCATION_FLAG_KEY,
         "trunc_size": _TRUNCATION_SIZE_KEY,
