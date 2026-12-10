@@ -1355,27 +1355,50 @@ def _unknown_roots(policy_set: PolicySet, *, source: str | None) -> list[PolicyL
     ``role.name``: the constraint loads, then the path is always missing.
 
     Every constraint that runs is checked: policy-level, ``default_policy``'s and
-    each rule's, a deny's excepted. Each path is reported once, at its worst
-    severity (see :func:`_missing_refs`), naming the roles that carry it -- or
-    none when every role does, as :func:`_shared_constraint_drift` does."""
+    each rule's, a deny's excepted. Each path is reported once per tool whose
+    rule reads it (once with no tool for the policy-level and
+    ``default_policy`` constraints), at its worst severity (see
+    :func:`_missing_refs`), naming that tool and the roles that carry it -- or
+    no role when every role does, as :func:`_shared_constraint_drift` does."""
     roles = _reported_roles(policy_set)
-    worst: dict[str, Severity] = {}
-    carriers: dict[str, list[str]] = {}
+    worst: dict[tuple[str, str | None], Severity] = {}
+    carriers: dict[tuple[str, str | None], list[str]] = {}
     for role in roles:
-        live = _live_constraints(policy_set.policy_for(role))
-        for path, severity in _unset_paths([(live, False)]).items():
-            _keep_worst(worst, path, severity)
-            carriers.setdefault(path, []).append(role)
+        for tool, constraints in _live_constraints_by_tool(policy_set.policy_for(role)):
+            for path, severity in _unset_paths([(constraints, False)]).items():
+                _keep_worst(worst, (path, tool), severity)
+                carriers.setdefault((path, tool), []).append(role)
     out: list[PolicyLint] = []
-    for path, severity in sorted(worst.items()):
-        named = carriers[path]
-        everywhere = len(named) == len(roles)
-        where = "" if everywhere else " in " + ", ".join(f"role {r!r}" for r in named)
-        role = named[0] if len(named) == 1 and not everywhere else None
+    for (path, tool), severity in sorted(worst.items(), key=_path_tool_order):
+        where, role = _carried(tool, carriers[(path, tool)], roles)
         out.append(
-            _unknown_root_lint(path, severity, where=where, role=role, source=source)
+            _unknown_root_lint(
+                path, severity, where=where, role=role, tool=tool, source=source
+            )
         )
     return out
+
+
+def _path_tool_order(item: tuple[tuple[str, str | None], object]) -> tuple[str, str]:
+    """Sorts ``((path, tool), _)`` by path, then tool, the policy-wide one
+    (no tool) first."""
+    (path, tool), _ = item
+    return (path, tool or "")
+
+
+def _carried(
+    tool: str | None, named: list[str], roles: list[str]
+) -> tuple[str, str | None]:
+    """The ``where`` clause of a constraint lint, and the role it names when
+    only one carries it: the tool whose rule the constraint is on, then the
+    roles carrying it, unless every role does (:func:`_strip_roles` in the
+    platform's apply checks drops that role clause)."""
+    everywhere = len(named) == len(roles)
+    where = f" on tool {tool!r}" if tool else ""
+    if not everywhere:
+        where += " in " + ", ".join(f"role {r!r}" for r in named)
+    role = named[0] if len(named) == 1 and not everywhere else None
+    return where, role
 
 
 def _module_unknown_roots(
@@ -1415,6 +1438,7 @@ def _unknown_root_lint(
     source: str | None,
     where: str = "",
     role: str | None = None,
+    tool: str | None = None,
     tier: LayerKind | None = None,
 ) -> PolicyLint:
     """One ``unknown-root``. A ``consts.<name>`` path is valid as a comparison
@@ -1437,6 +1461,7 @@ def _unknown_root_lint(
         source=source,
         tier=tier,
         role=role,
+        tool=tool,
     )
 
 
@@ -1444,24 +1469,23 @@ def _negated_usage_caps(
     policy_set: PolicySet, *, source: str | None
 ) -> list[PolicyLint]:
     """``agent_usage.*`` or ``user_usage.*`` paths under an odd number of
-    ``not``, as errors. Only under ``on_unavailable: deny``: under ``allow``
-    every known path holds a ledger value, so nothing is missing."""
+    ``not``, as errors, once per tool whose rule reads them, as
+    :func:`_unknown_roots` reports. Only under ``on_unavailable: deny``: under
+    ``allow`` every known path holds a ledger value, so nothing is missing."""
     if policy_set.usage_on_unavailable() is not OnUnavailable.DENY:
         return []
     roles = _reported_roles(policy_set)
-    carriers: dict[str, list[str]] = {}
+    carriers: dict[tuple[str, str | None], list[str]] = {}
     for role in roles:
-        live = _live_constraints(policy_set.policy_for(role))
-        for path in _negated_usage_paths([(live, False)]):
-            carriers.setdefault(path, []).append(role)
+        for tool, constraints in _live_constraints_by_tool(policy_set.policy_for(role)):
+            for path in _negated_usage_paths([(constraints, False)]):
+                carriers.setdefault((path, tool), []).append(role)
     out: list[PolicyLint] = []
-    for path, named in sorted(carriers.items()):
-        everywhere = len(named) == len(roles)
-        where = "" if everywhere else " in " + ", ".join(f"role {r!r}" for r in named)
-        role = named[0] if len(named) == 1 and not everywhere else None
+    for (path, tool), named in sorted(carriers.items(), key=_path_tool_order):
+        where, role = _carried(tool, named, roles)
         out.append(
             _negated_usage_cap_lint(
-                path, "error", where=where, role=role, source=source
+                path, "error", where=where, role=role, tool=tool, source=source
             )
         )
     return out
@@ -1511,6 +1535,7 @@ def _negated_usage_cap_lint(
     source: str | None,
     where: str = "",
     role: str | None = None,
+    tool: str | None = None,
     tier: LayerKind | None = None,
 ) -> PolicyLint:
     """One ``negated-usage-cap``."""
@@ -1526,15 +1551,32 @@ def _negated_usage_cap_lint(
         source=source,
         tier=tier,
         role=role,
+        tool=tool,
     )
 
 
-def _live_constraints(policy: AgentPolicy) -> list[str]:
-    """The constraints that can run: policy-level, and every rule's but a deny's."""
-    rules = [policy.default_policy, *policy.effective_tools.values()]
-    return policy.constraints + [
-        c for rule in rules if rule.mode != "deny" for c in rule.constraints
+def _live_constraints_by_tool(
+    policy: AgentPolicy,
+) -> list[tuple[str | None, list[str]]]:
+    """The constraints that can run (policy-level, and every rule's but a
+    deny's), by the tool whose rule carries them: None for the policy-level
+    ones and ``default_policy``'s, which no single tool owns. A constraint
+    lint names that tool, so the same defect repeated on another tool is a
+    finding of its own (the platform's apply checks key on it)."""
+    default = policy.default_policy
+    out: list[tuple[str | None, list[str]]] = [
+        (
+            None,
+            policy.constraints
+            + (default.constraints if default.mode != "deny" else []),
+        )
     ]
+    out += [
+        (name, rule.constraints)
+        for name, rule in sorted(policy.effective_tools.items())
+        if rule.mode != "deny"
+    ]
+    return out
 
 
 def _unset_path(path: tuple[str, ...]) -> str | None:

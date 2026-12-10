@@ -1258,7 +1258,7 @@ def test_when_a_constraint_path_has_no_root_then_unknown_root(constraint, path):
     assert _unknown_roots_of(doc) == [
         (
             "warning",
-            f"a constraint reads {path}: no call sets it. A path starts with "
+            f"a constraint on tool 'refund' reads {path}: no call sets it. A path starts with "
             "args., ctx., run., agent_usage. or user_usage., and role and tool are "
             "plain strings",
         )
@@ -1422,7 +1422,8 @@ def test_a_negated_user_usage_cap_under_deny_is_an_error():
     assert _negated_usage_caps(analyze_policy(ps)) == [
         (
             "error",
-            "a constraint reads user_usage.invocations_1h under an odd number of not "
+            "a constraint on tool 'refund' reads user_usage.invocations_1h under an "
+            "odd number of not "
             "(a boundary deny counts as one): under usage.on_unavailable: deny a "
             "missing value makes it true and the call passes; write the cap as a "
             "plain comparison, such as user_usage.invocations_1h < N",
@@ -1483,7 +1484,7 @@ def test_when_a_collection_is_a_lone_identifier_then_only_a_root_or_fact_is_set(
     doc = {"tools": {"refund": {"mode": "allow", "constraints": [constraint]}}}
     ps = load_policy_set_from_dict(doc)
     lints = analyze_policy(ps, manifest=_manifest(("refund", ["amount"])))
-    assert [lint.message.split()[3].rstrip(":") for lint in lints] == unset
+    assert [lint.message.split(" reads ")[1].split(":")[0] for lint in lints] == unset
 
 
 def test_when_the_manifest_skills_hit_the_cap_then_no_unknown_skill():
@@ -1530,6 +1531,88 @@ def test_when_one_role_carries_an_unknown_root_then_the_lint_names_it():
     ]
 
 
+def test_when_two_tools_read_the_same_unset_path_then_one_lint_per_tool():
+    # The same defect on another tool is a finding of its own: the platform's
+    # apply checks tell a new one from a saved one by the tool.
+    doc = {
+        "constraints": ['not (user.department == "x")'],
+        "tools": {
+            "view": {"mode": "allow", "constraints": ['not (user.department == "y")']},
+            "delete_account": {
+                "mode": "allow",
+                "constraints": ['not (user.department == "z")'],
+            },
+            # A deny's constraints never run.
+            "purge": {"mode": "deny", "constraints": ["user.department == 1"]},
+        },
+    }
+    lints = analyze_policy(load_policy_set_from_dict(doc))
+    assert [
+        (lint.tool, lint.severity, lint.message.split(": ")[0])
+        for lint in lints
+        if lint.code == "unknown-root"
+    ] == [
+        (None, "error", "a constraint reads user.department"),
+        (
+            "delete_account",
+            "error",
+            "a constraint on tool 'delete_account' reads user.department",
+        ),
+        ("view", "error", "a constraint on tool 'view' reads user.department"),
+    ]
+
+
+@pytest.mark.parametrize(("mode", "tools"), [("allow", [None]), ("deny", [])])
+def test_when_the_default_policy_reads_an_unset_path_then_no_tool_unless_it_denies(
+    mode, tools
+):
+    # default_policy is no single tool's; a deny's constraints never run.
+    doc = {"default_policy": {"mode": mode, "constraints": ["user.x == 1"]}}
+    lints = analyze_policy(load_policy_set_from_dict(doc))
+    assert [lint.tool for lint in lints if lint.code == "unknown-root"] == tools
+
+
+def test_when_one_role_carries_a_tools_unknown_root_then_the_tool_comes_first():
+    doc = {
+        "roles": {
+            "default": {"tools": {"refund": {"mode": "allow"}}},
+            "admin": {
+                "tools": {"refund": {"mode": "allow", "constraints": ["caller.x == 1"]}}
+            },
+        },
+    }
+    lints = analyze_policy(load_policy_set_from_dict(doc))
+    assert [
+        (lint.message.split(": ")[0], lint.tool, lint.role)
+        for lint in lints
+        if lint.code == "unknown-root"
+    ] == [
+        (
+            "a constraint on tool 'refund' in role 'admin' reads caller.x",
+            "refund",
+            "admin",
+        )
+    ]
+
+
+def test_when_two_tools_negate_the_same_usage_cap_then_one_lint_per_tool():
+    doc = {
+        "usage": {"on_unavailable": "deny"},
+        "tools": {
+            name: {
+                "mode": "allow",
+                "constraints": ["not (agent_usage.invocations_1h >= 50)"],
+            }
+            for name in ("refund", "view")
+        },
+    }
+    lints = analyze_policy(load_policy_set_from_dict(doc))
+    assert [lint.tool for lint in lints if lint.code == "negated-usage-cap"] == [
+        "refund",
+        "view",
+    ]
+
+
 @pytest.mark.parametrize(
     "constraint", ["count(consts.xs) > 0", "any(consts.xs, . == 1)"]
 )
@@ -1541,7 +1624,7 @@ def test_when_a_collection_is_a_constant_then_the_message_says_so(constraint):
     assert _unknown_roots_of(doc) == [
         (
             "warning",
-            "a constraint reads consts.xs: count(), every() and any() read a "
+            "a constraint on tool 'refund' reads consts.xs: count(), every() and any() read a "
             "field path, not a constant; compare against the constant instead, "
             "or inline its list",
         )
