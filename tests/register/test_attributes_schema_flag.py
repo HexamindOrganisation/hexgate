@@ -136,8 +136,12 @@ def test_register_bad_attributes_schema_exits_cleanly(
 
 def test_serve_main_bad_attributes_schema_exits_cleanly(
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """An unsupported contract exits 1 before serve registers anything."""
+    """An unsupported contract exits 1 before serve registers anything.
+
+    The message names types like ``list[str]``; Rich must not read them as markup.
+    """
     built: list[bool] = []
     monkeypatch.setattr(serve, "bootstrap", lambda: None)
     monkeypatch.setattr(serve, "load_spec", lambda spec: object())
@@ -154,6 +158,9 @@ def test_serve_main_bad_attributes_schema_exits_cleanly(
 
     assert serve.main(args) == 1
     assert built == []
+    out = capsys.readouterr().out
+    assert BAD_SCHEMA_SPEC in out
+    assert "list[str]" in out
 
 
 @pytest.mark.parametrize(

@@ -36,6 +36,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
@@ -730,7 +731,7 @@ def main(args: argparse.Namespace) -> int:
     except HexgateError as exc:
         # Token + handshake + registration errors all bubble through
         # HexgateError; surface the message and exit cleanly.
-        console.print(f"[red]✗[/] {exc}")
+        console.print(f"[red]✗[/] {escape(str(exc))}")
         return 1
 
     asyncio.run(run_serve(runtime, approval_handler=approval_handler))
