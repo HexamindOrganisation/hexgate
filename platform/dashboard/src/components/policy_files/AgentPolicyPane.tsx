@@ -40,7 +40,7 @@ export function AgentPolicyPane({
         <Bot className="mt-0.5 size-3.5 shrink-0" />
         <p className="min-w-0 flex-1">
           <span className="font-medium text-foreground">{name}</span>
-          &apos;s own policy, read only.
+          &apos;s generated policy, read only.
           {enforced === true && (
             <>
               {" "}

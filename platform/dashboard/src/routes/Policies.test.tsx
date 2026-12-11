@@ -433,7 +433,7 @@ describe("PoliciesPage on a classic project", () => {
     const editor = screen.getByLabelText("policy editor");
     expect(editor).toHaveValue(OWN);
     expect(editor).toHaveAttribute("readonly");
-    expect(screen.getByText(/own policy, read only/)).toBeInTheDocument();
+    expect(screen.getByText(/generated policy, read only/)).toBeInTheDocument();
     // Its tab is named after the agent (the tree's row says the same on
     // hover), never by its internal key, with no file's Save.
     const tab = screen

@@ -107,7 +107,9 @@ describe("AgentPolicyPane", () => {
         enforced={null}
       />,
     );
-    expect(screen.getByText(/own policy, read only\.$/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/generated policy, read only\.$/),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/enforces it|Not enforced/)).toBeNull();
     expect(screen.queryByRole("img")).toBeNull();
   });
