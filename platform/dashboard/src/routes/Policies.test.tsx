@@ -878,3 +878,64 @@ describe("PoliciesPage after the assistant saves a change", () => {
     expect(screen.queryByText("Changed by the assistant")).toBeNull();
   });
 });
+
+describe("PoliciesPage lints while the file is edited", () => {
+  const SAVED_LINT = "the saved version's lint";
+  const PREVIEW_LINT = "the draft's lint";
+
+  function lint(message: string) {
+    return {
+      code: "unknown-tool",
+      severity: "info",
+      message,
+      source: "policy.yaml",
+      tier: null,
+      tool: null,
+      role: null,
+    };
+  }
+
+  beforeEach(() => {
+    act(() => {
+      useActive.setState({ activeOrgId: ORG.id, activeProjectId: PID });
+    });
+    stubFetch({
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy/check`]: {
+        ok: true,
+        lints: [lint(SAVED_LINT)],
+      },
+      [`/v1/projects/${PID}/policy/preview`]: {
+        resolved: { default: { tools: {} } },
+        matrix: null,
+        lints: [lint(PREVIEW_LINT)],
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows the saved version's lints with no edit, the preview's after", async () => {
+    renderWithProviders(<PoliciesPage />);
+    expect(await screen.findByText(SAVED_LINT)).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("policy editor"), {
+      target: { value: "import: [ caps.yaml ]\n# edited\n" },
+    });
+    expect(
+      await screen.findByText(PREVIEW_LINT, {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(SAVED_LINT)).toBeNull();
+  });
+
+  it("shows only the parse error while the draft doesn't parse", async () => {
+    renderWithProviders(<PoliciesPage />);
+    expect(await screen.findByText(SAVED_LINT)).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("policy editor"), {
+      target: { value: "import: [ caps.yaml\n" },
+    });
+    await waitFor(() => expect(screen.queryByText(SAVED_LINT)).toBeNull());
+    expect(screen.queryByText(PREVIEW_LINT)).toBeNull();
+  });
+});
