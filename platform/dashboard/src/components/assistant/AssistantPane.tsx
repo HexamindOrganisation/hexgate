@@ -1,10 +1,10 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { defaultRehypePlugins, Streamdown } from "streamdown";
-import { Hexagon, RotateCcw } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 
 import { ChangeCard } from "@/components/assistant/ChangeCard";
 import { Composer } from "@/components/chat/Composer";
-import { ThinkingGoo } from "@/components/chat/ThinkingGoo";
+import { GooFilter, ThinkingGoo } from "@/components/chat/ThinkingGoo";
 import {
   useAssistant,
   type AssistantEditor,
@@ -85,6 +85,8 @@ export function AssistantPane({
 
   return (
     <div className="h-full flex flex-col" hidden={!active}>
+      {/* The thinking dots' filter: only the playground declared it. */}
+      <GooFilter />
       <div
         ref={transcriptRef}
         onScroll={(e) => {
@@ -197,10 +199,9 @@ const Message = memo(function Message({
   const turn = message.turn;
   return (
     <div className="flex items-start gap-2">
-      <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg bg-action text-action-foreground">
-        <Hexagon className="size-3" />
-      </span>
-      <div className="min-w-0 flex-1 space-y-2">
+      <AssistantAvatar busy={!!turn?.streaming} />
+      {/* pt-1: the first line (16px) centres on the 24px avatar. */}
+      <div className="min-w-0 flex-1 space-y-2 pt-1">
         {turn?.tools.map((t) => (
           <ToolStep key={t.id} call={t} />
         ))}
@@ -219,12 +220,136 @@ const Message = memo(function Message({
         {turn?.change && (
           <ChangeCard projectId={projectId} change={turn.change} />
         )}
-        {turn?.streaming && !message.content && <ThinkingGoo />}
+        {turn && (
+          <Pause
+            streaming={turn.streaming}
+            since={turn.activeAt}
+            started={!!message.content}
+            below={!!message.content || turn.tools.length > 0 || !!turn.change}
+          />
+        )}
         {turn?.error && <p className="text-xs text-deny">{turn.error}</p>}
       </div>
     </div>
   );
 });
+
+/** Lucide's hexagon, drawn by hand so a segment can run along it. */
+const HEXAGON =
+  "M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z";
+
+/** The assistant's avatar. While its turn runs it takes the theme's accent,
+ * and a segment runs round the hexagon, a spinner of its shape, over the
+ * hexagon dimmed as its track. */
+function AssistantAvatar({ busy }: { busy: boolean }) {
+  return (
+    <span
+      className={cn(
+        "grid size-6 shrink-0 place-items-center rounded-lg transition-colors duration-500",
+        busy
+          ? "bg-primary text-primary-foreground"
+          : "bg-action text-action-foreground",
+      )}
+      data-busy={busy}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        className="size-3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden
+      >
+        <path
+          d={HEXAGON}
+          className={cn(
+            "transition-opacity duration-500",
+            busy && "opacity-30",
+          )}
+        />
+        {busy && <path d={HEXAGON} pathLength={100} className="pg-hex-spin" />}
+      </svg>
+    </span>
+  );
+}
+
+/** How long a running turn may show nothing new, once it has started
+ * answering, before "Thinking…" comes back under its text. */
+const PAUSE_MS = 1000;
+/** How long "Thinking…" takes to open or close (`.pg-reveal` in index.css). */
+const REVEAL_MS = 280;
+
+/** "7s", then "1m 05s". */
+function formatElapsed(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
+/** "Thinking…" and how long the turn has shown nothing new: from the start
+ * until its first words, then again after each pause of `PAUSE_MS` (a tool
+ * that runs, the model thinking between two sentences). It opens and closes
+ * smoothly, so it stays mounted while it closes, its time frozen. `below`:
+ * under something already shown, so it brings its own gap, inside what
+ * opens. A component of its own, so its clock re-renders only itself. */
+function Pause({
+  streaming,
+  since,
+  started,
+  below,
+}: {
+  streaming: boolean;
+  since: number;
+  started: boolean;
+  below: boolean;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!streaming) return;
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [streaming]);
+  const quiet = Math.max(0, now - since);
+  const want = streaming && (!started || quiet >= PAUSE_MS);
+
+  // Mounted from the moment it is wanted until it has finished closing; the
+  // time it shows is the last one while wanted.
+  const [mounted, setMounted] = useState(want);
+  const [shown, setShown] = useState(quiet);
+  if (want && !mounted) setMounted(true);
+  if (want && shown !== quiet) setShown(quiet);
+
+  // Opens a frame after mounting, so it starts closed and eases open.
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (want) {
+      let inner = 0;
+      const outer = requestAnimationFrame(() => {
+        inner = requestAnimationFrame(() => setOpen(true));
+      });
+      return () => {
+        cancelAnimationFrame(outer);
+        cancelAnimationFrame(inner);
+      };
+    }
+    const closing = setTimeout(() => {
+      setOpen(false);
+      setMounted(false);
+    }, REVEAL_MS);
+    return () => clearTimeout(closing);
+  }, [want]);
+
+  if (!mounted) return null;
+  return (
+    <div className="pg-reveal mt-0!" data-open={want && open}>
+      <div className={cn(below && "pt-1")}>
+        <ThinkingGoo elapsed={formatElapsed(shown)} small />
+      </div>
+    </div>
+  );
+}
 
 const STATE_LABEL: Record<AssistantToolCall["state"], string> = {
   started: "running",

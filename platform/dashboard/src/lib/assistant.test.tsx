@@ -522,7 +522,13 @@ function turnWith(c?: AssistantChange): AssistantMessage {
     id: c?.change_id ?? "m",
     role: "assistant",
     content: "",
-    turn: { streaming: false, reasoning: "", tools: [], change: c },
+    turn: {
+      streaming: false,
+      reasoning: "",
+      tools: [],
+      change: c,
+      activeAt: 0,
+    },
   };
 }
 

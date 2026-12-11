@@ -369,17 +369,30 @@
    #pg-goo SVG filter), a shimmering status label, and a blinking stream caret.
    Ported from the hexkit agent UI, retargeted to this app's theme tokens. */
 .pg-goo {
+  /* A dot's size, the step between two dots, and the room above and
+     below them (they grow by a third as they pulse). */
+  --goo-dot: 14px;
+  --goo-step: 19px;
+  --goo-pad: 5px;
   position: relative;
-  width: 52px;
-  height: 24px;
+  width: calc(2 * var(--goo-step) + var(--goo-dot));
+  height: calc(var(--goo-dot) + 2 * var(--goo-pad));
   overflow: visible;
   filter: url(#pg-goo);
 }
+/* The compact one, under the assistant's text: its blur scaled down with it,
+   or the dots would melt away. */
+.pg-goo-sm {
+  --goo-dot: 8px;
+  --goo-step: 11px;
+  --goo-pad: 2px;
+  filter: url(#pg-goo-sm);
+}
 .pg-goo span {
   position: absolute;
-  top: 5px;
-  width: 14px;
-  height: 14px;
+  top: var(--goo-pad);
+  width: var(--goo-dot);
+  height: var(--goo-dot);
   border-radius: 50%;
   background: hsl(var(--primary));
 }
@@ -388,11 +401,11 @@
   animation: pg-goo-a 1.7s ease-in-out infinite;
 }
 .pg-goo .d2 {
-  left: 19px;
+  left: var(--goo-step);
   animation: pg-goo-b 1.7s ease-in-out infinite;
 }
 .pg-goo .d3 {
-  left: 38px;
+  left: calc(2 * var(--goo-step));
   animation: pg-goo-c 1.7s ease-in-out infinite;
 }
 @keyframes pg-goo-a {
@@ -401,7 +414,7 @@
     transform: translateX(0) scale(0.88);
   }
   50% {
-    transform: translateX(19px) scale(1.12);
+    transform: translateX(var(--goo-step)) scale(1.12);
   }
 }
 @keyframes pg-goo-b {
@@ -419,29 +432,87 @@
     transform: translateX(0) scale(0.88);
   }
   50% {
-    transform: translateX(-19px) scale(1.12);
+    transform: translateX(calc(-1 * var(--goo-step))) scale(1.12);
   }
 }
 
+/* Something that opens and closes in place: its height (a one-row grid going
+   from 0fr to 1fr) and its opacity ease together, so the text above never
+   jumps. `data-open` drives it; the first frame starts closed. */
+.pg-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 280ms ease-out,
+    opacity 280ms ease-out;
+}
+.pg-reveal[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.pg-reveal > * {
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-reveal {
+    transition: none;
+  }
+}
+
+/* A band of light sweeping across the text, seamlessly: the gradient is a
+   tile twice the text's width, repeated, and one cycle moves it by exactly
+   one tile (a 200% tile at 100% → -100% sits at -1 → +1 text width), so the
+   loop's end matches its start. Any other pair of numbers makes the band jump
+   on every loop. */
 .pg-shimmer {
   background: linear-gradient(
     90deg,
-    hsl(var(--muted-foreground) / 0.45) 0%,
+    hsl(var(--muted-foreground) / 0.5) 0%,
+    hsl(var(--muted-foreground) / 0.5) 30%,
     hsl(var(--foreground)) 50%,
-    hsl(var(--muted-foreground) / 0.45) 100%
+    hsl(var(--muted-foreground) / 0.5) 70%,
+    hsl(var(--muted-foreground) / 0.5) 100%
   );
-  background-size: 220% 100%;
+  background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: pg-shimmer 1.6s linear infinite;
+  animation: pg-shimmer 2s linear infinite;
 }
 @keyframes pg-shimmer {
   from {
-    background-position: 120% 0;
+    background-position: 100% 0;
   }
   to {
-    background-position: -120% 0;
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-shimmer {
+    animation: none;
+  }
+}
+
+/* A segment running clockwise round a path, like a round spinner's arc: the
+   path has pathLength="100", so the dash is a quarter of it, and one cycle
+   shifts it by the whole length, which loops seamlessly. */
+.pg-hex-spin {
+  stroke-dasharray: 25 75;
+  animation: pg-hex-spin 1.2s linear infinite;
+}
+@keyframes pg-hex-spin {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 100;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-hex-spin {
+    animation: none;
   }
 }
 
