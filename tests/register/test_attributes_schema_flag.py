@@ -168,6 +168,38 @@ def test_serve_main_bad_attributes_schema_exits_cleanly(
     assert "list[int]" in out
 
 
+def test_serve_main_threads_attributes_schema_to_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``serve --attributes-schema`` hands the loaded contract to the runtime build."""
+    built: dict[str, Any] = {}
+
+    def fake_build(*args: Any, **kwargs: Any) -> object:
+        built.update(kwargs)
+        return SERVE_RUNTIME
+
+    async def fake_run_serve(runtime: object, **kwargs: Any) -> None:
+        built["served"] = runtime
+
+    monkeypatch.setattr(serve, "bootstrap", lambda: None)
+    monkeypatch.setattr(serve, "load_spec", lambda spec: object())
+    monkeypatch.setattr(serve, "build_runtime_from_local_agent", fake_build)
+    monkeypatch.setattr(serve, "run_serve", fake_run_serve)
+    args = argparse.Namespace(
+        agent_spec="x:y",
+        description=None,
+        approval_mode="auto-deny",
+        no_auto_register=False,
+        attributes_schema=SCHEMA_SPEC,
+    )
+
+    assert serve.main(args) == 0
+    schema = built["attributes_schema"]
+    assert isinstance(schema, AttributesSchema)
+    assert set(schema.attributes) == EXPECTED_KEYS
+    assert built["served"] is SERVE_RUNTIME
+
+
 @pytest.mark.parametrize(
     "argv",
     [["serve", "x:y"], ["register", "--agent", "x:y"]],

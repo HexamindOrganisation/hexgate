@@ -1092,6 +1092,7 @@ def test_build_runtime_register_tree_reuses_root_manifest_with_schema(
         "hexgate.cli.register.register.register_tree", fake_register_tree
     )
 
+    schema = AttributesSchema(attributes={})
     build_runtime_from_local_agent(
         _stub_settings(),
         agent_obj=object(),
@@ -1099,10 +1100,11 @@ def test_build_runtime_register_tree_reuses_root_manifest_with_schema(
         approval_handler=None,
         auto_register=True,
         auto_register_subagents=True,
-        attributes_schema=AttributesSchema(attributes={}),
+        attributes_schema=schema,
         console=Console(),
     )
 
+    assert captured["attributes_schema"] is schema
     kwargs = captured["register_tree_kwargs"]
     assert "manifest" in kwargs
     assert "attributes_schema" not in kwargs
