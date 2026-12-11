@@ -1544,7 +1544,9 @@ class ContextAttributesHistory(BaseModel):
     ``runs_total`` counts every run in the window; ``share`` divides by it.
     ``runs_without_attributes`` counts runs that sent no attributes at all.
     ``unparsable_rows`` counts decision rows whose bag was skipped (truncated by
-    the SDK, not JSON, or not an object)."""
+    the SDK, not JSON, or not an object). Keys matching the SDK's
+    ``hexgate.audit.SENSITIVE_ATTR_KEY_RE`` (``token``, ``password``...) are
+    stored redacted, so they read as ``string`` whatever type was sent."""
 
     # Validated as one tree, so this also covers the nested key and run models:
     # a value caught in a type slot must not reach the API log in the traceback.
