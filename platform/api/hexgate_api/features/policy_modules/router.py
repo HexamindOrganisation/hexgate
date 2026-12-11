@@ -11,21 +11,30 @@ docs/adr/R-POL-002).
 from __future__ import annotations
 
 import json
-import logging
-from dataclasses import asdict
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from hexgate_api.constants import OAUTH_SCOPE_KEY
+from hexgate_api.constants import ASSISTANT_CLIENT_ID, OAUTH_SCOPE_KEY
 from hexgate_api.core.db import get_session
 from hexgate_api.core.locks import project_lock
+from hexgate_api.deps.identity import oauth_client_id
 from hexgate_api.deps.org import require_org_member
 from hexgate_api.deps.project import require_project_admin
-from hexgate_api.features.policy_modules import coverage, diff, service, similar
-from hexgate_api.models import OrganizationMember, PolicyFile, PolicyModule, User
+from hexgate_api.features.assistant.service import mode_lets_write
+from hexgate_api.features.policy_modules import apply, coverage, diff, service, similar
+from hexgate_api.models import (
+    Organization,
+    OrganizationMember,
+    PolicyFile,
+    PolicyModule,
+    User,
+)
 from hexgate_api.schemas import (
+    ChangeRead,
+    PolicyApplyRequest,
+    PolicyApplyResponse,
     PolicyCheckRequest,
     PolicyCheckResponse,
     PolicyCoverageResponse,
@@ -52,16 +61,7 @@ from hexgate_api.schemas import (
 if TYPE_CHECKING:  # the SDK is imported lazily at run time
     from hexgate.security import PolicyLint
 
-# SDK Verdict.outcome enum name → the wire string the editor expects.
-_OUTCOME_WIRE = {
-    "ALLOW": "allow",
-    "DENY": "deny",
-    "NEEDS_APPROVAL": "approval_required",
-}
-
 router = APIRouter()
-
-logger = logging.getLogger("hexgate.platform.policy_modules")
 
 
 def _norm(roles: dict[str, dict[str, list[str]]]) -> dict[str, dict[str, list[str]]]:
@@ -92,42 +92,6 @@ def _file_read(row: PolicyFile) -> PolicyFileRead:
         text_hash=service.text_hash(row.content),
         updated_at=row.updated_at,
     )
-
-
-async def _recompile_project_agents(session: AsyncSession, project_id: str) -> None:
-    """Recompile the project's agent bundles after a policy change.
-
-    Best-effort and never fatal to the write: the store row is the source of
-    truth, the bundle is a derived artifact. A resolve failure leaves live
-    bundles untouched (handled in the service); any other failure (opa, signing,
-    a DB hiccup on the agent commit) is logged and swallowed so the policy edit
-    still returns success. ``check`` surfaces an unresolvable state. R-POL-002.
-    """
-    from hexgate_api.core.keystore import keystore
-    from hexgate_api.features.agents.service import recompile_project
-
-    try:
-        await recompile_project(session, project_id, keystore.sign)
-    except Exception:  # noqa: BLE001 — bundles are derived + fail-safe
-        logger.exception(
-            "recompile after policy change failed for project %s", project_id
-        )
-
-
-async def _rebuild_or_none(session: AsyncSession, project_id: str) -> bool:
-    """Recompile and report whether a bundle was built (or there was nothing to
-    build) vs. no bundle could be built. Used by the classic→modular flip, which
-    rolls back on a False; ``None`` from ``recompile_project`` means "couldn't
-    build", ``0``/``>0`` means "nothing to do / built" — both are fine."""
-    from hexgate_api.core.keystore import keystore
-    from hexgate_api.features.agents.service import recompile_project
-
-    try:
-        built = await recompile_project(session, project_id, keystore.sign)
-    except Exception:  # noqa: BLE001 — any compile failure is "can't build"
-        logger.exception("modular flip recompile failed for project %s", project_id)
-        return False
-    return built is not None
 
 
 # --- module CRUD -------------------------------------------------------------
@@ -206,7 +170,7 @@ async def api_put_policy_module(
         # modular: a byte-identical re-PUT, or any edit to a classic library,
         # changes no agent, so don't pay a resolve + opa compile for it.
         if modular and row.content_hash != prev_hash:
-            await _recompile_project_agents(session, project_id)
+            await service.rebuild_bundles(session, project_id)
     return _module_read(row)
 
 
@@ -245,7 +209,7 @@ async def api_delete_policy_module(
         if not deleted:
             raise HTTPException(status_code=404, detail="module not found")
         if await service.is_modular(session, project_id):
-            await _recompile_project_agents(session, project_id)
+            await service.rebuild_bundles(session, project_id)
     return Response(status_code=204)
 
 
@@ -315,17 +279,7 @@ async def api_set_policy_roles(
             # bundles that are now wrong. Require a freshly-built modular bundle;
             # if none can be built (e.g. opa unavailable) roll back rather than
             # leave is_modular True with stale classic WASM in force.
-            from hexgate_api.core.keystore import keystore
-            from hexgate_api.features.agents.service import recompile_project
-
-            try:
-                built = await recompile_project(session, project_id, keystore.sign)
-            except Exception:  # noqa: BLE001 — any compile failure is "can't build"
-                logger.exception(
-                    "modular flip recompile failed for project %s", project_id
-                )
-                built = None
-            if built is None:
+            if await service.rebuild_bundles(session, project_id) is None:
                 # The restore is still this caller's write, not a
                 # resurrection of whoever wrote `before`.
                 await service.set_roles(
@@ -345,7 +299,7 @@ async def api_set_policy_roles(
             # Already modular (module/role tweak) or dropped back to classic —
             # the existing best-effort fail-safe applies (keep live bundles on a
             # transient failure; the store row is the source of truth).
-            await _recompile_project_agents(session, project_id)
+            await service.rebuild_bundles(session, project_id)
 
     return RoleBindingsRead(roles=roles)
 
@@ -431,7 +385,7 @@ async def api_put_policy_file(
             # is_modular True with stale classic WASM in force.
             now_modular = name == service.ENTRY_FILE and not was_modular
             if now_modular:
-                if not await _rebuild_or_none(session, project_id):
+                if await service.rebuild_bundles(session, project_id) is None:
                     await service.delete_file(session, project_id=project_id, name=name)
                     raise HTTPException(
                         status_code=409,
@@ -441,7 +395,7 @@ async def api_put_policy_file(
                         ),
                     )
             else:
-                await _recompile_project_agents(session, project_id)
+                await service.rebuild_bundles(session, project_id)
     return _file_read(row)
 
 
@@ -479,18 +433,8 @@ async def api_delete_policy_file(
                     detail=f"file {name!r} is still imported; not deleted ({exc})",
                 ) from exc
         await service.delete_file(session, project_id=project_id, name=name)
-        await _recompile_project_agents(session, project_id)
+        await service.rebuild_bundles(session, project_id)
     return Response(status_code=204)
-
-
-def _lint_out(lint: PolicyLint) -> PolicyLintOut:
-    """An SDK ``PolicyLint`` as its wire model. A named agent's lint also names
-    it in the message, which is what the dashboard shows, unless the message
-    names it already (a column's ``link-error`` from ``resolve_role_map``)."""
-    out = PolicyLintOut(**asdict(lint))
-    if lint.agent is not None and f"agent {lint.agent!r}" not in lint.message:
-        out.message = f"agent {lint.agent!r}: {lint.message}"
-    return out
 
 
 @router.post(
@@ -513,7 +457,7 @@ async def api_preview_policy(
     return PolicyPreviewResponse(
         resolved=resolved,
         matrix=PolicyMatrixResponse(**matrix) if matrix else None,
-        lints=[_lint_out(x) for x in lints],
+        lints=[PolicyLintOut.from_lint(x) for x in lints],
     )
 
 
@@ -604,7 +548,7 @@ async def api_check_policy_drafts(
 
 
 def _check_response(lints: list[PolicyLint]) -> PolicyCheckResponse:
-    out = [_lint_out(x) for x in lints]
+    out = [PolicyLintOut.from_lint(x) for x in lints]
     ok = not any(lint.severity == "error" for lint in out)
     return PolicyCheckResponse(ok=ok, lints=out)
 
@@ -750,13 +694,79 @@ async def api_diff_policy(
     differs, agent-wide guard and usage changes, and the admission / reach /
     tool_reach / skills checks the drafts switch on or off (a switch changes
     every role at once, so it may have no per-tool row). A side that does not compose
-    shows as ``composes`` false (/policy/check says why); 422 when no entry file
-    is stored, since there is then no saved policy file to compare against."""
+    shows as ``composes`` false (/policy/check says why); with no entry file
+    stored, ``composes.before`` is null and nothing is listed. 422 when neither
+    the project nor the drafts hold an entry file."""
     try:
         out = await diff.diff_project(session, project_id, body.drafts)
-    except service.InvalidModuleError as exc:
+    except service.DraftWithoutEntryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return PolicyDiffResponse(**out)
+
+
+@router.post(
+    "/projects/{project_id}/policy/apply",
+    openapi_extra={OAUTH_SCOPE_KEY: "policy:apply"},
+    tags=["policy"],
+)
+async def api_apply_policy(
+    project_id: str,
+    body: PolicyApplyRequest,
+    request: Request,
+    membership: tuple[User, OrganizationMember] = Depends(require_project_admin),
+    session: AsyncSession = Depends(get_session),
+) -> PolicyApplyResponse:
+    """Check a change to the project's policy files and, when every check
+    passes, save it with its record and the agents' rebuilt bundles at once.
+    A failed check is a 200 with ``applied`` false and nothing saved. 409
+    ``{"code": "stale", "files": [...]}`` when a file changed since the caller
+    read it; 403 ``{"code": "assistant_mode"}`` when the dashboard's
+    assistant calls in an org that does not let it write."""
+    caller, member = membership
+    client_id = oauth_client_id(request)
+    # Read before the apply: a refused change rolls the session back, which
+    # expires every object loaded in it, the caller included.
+    actor = caller.id
+    if client_id == ASSISTANT_CLIENT_ID:
+        await _require_assistant_may_write(session, member.org_id)
+    try:
+        return await apply.apply_change(session, project_id, body, actor, client_id)
+    except service.StaleBaseError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "stale", "files": exc.files}
+        ) from exc
+
+
+async def _require_assistant_may_write(session: AsyncSession, org_id: str) -> None:
+    """403 unless the org lets its assistant write. Read now, not at mint time:
+    a token minted before the org's mode changed still carries the scope.
+    Every other client keeps the scope its user granted it."""
+    org = await session.get(Organization, org_id)
+    if not mode_lets_write(org.assistant_mode):
+        raise HTTPException(status_code=403, detail={"code": "assistant_mode"})
+
+
+@router.get(
+    "/projects/{project_id}/policy/changes/{change_id}",
+    openapi_extra={OAUTH_SCOPE_KEY: "policy:read"},
+    tags=["policy"],
+)
+async def api_read_policy_change(
+    project_id: str,
+    change_id: str,
+    _user: User = Depends(require_org_member),
+    session: AsyncSession = Depends(get_session),
+) -> ChangeRead:
+    """One applied policy change: its files before and after, the checks it
+    passed and its effect per role. 404 for an unknown id and for a change of
+    another project alike (``service.get_change``)."""
+    try:
+        change = await service.get_change(
+            session, project_id=project_id, change_id=change_id
+        )
+    except service.ChangeNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="change not found") from exc
+    return ChangeRead.model_validate(change, from_attributes=True)
 
 
 @router.post(
@@ -791,22 +801,12 @@ async def api_test_policy(
         ) from exc
     except service.DraftWithoutEntryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except service.UndeclaredAgentError as exc:
-        role, agent, declared = exc.args
-        raise HTTPException(
-            status_code=404,
-            detail=f"agent {agent!r} is not declared in the policy (declared: "
-            f"{declared}), so role {role!r} was looked up under the generic "
-            '"*" view, which does not define it',
-        ) from exc
     except service.UnknownRoleError as exc:
-        raise HTTPException(
-            status_code=404, detail=f"role {exc.args[0]!r} not defined"
-        ) from exc
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     verdict = dry_run.verdict
     return PolicyTestResponse(
-        outcome=_OUTCOME_WIRE.get(verdict.outcome.name, verdict.outcome.name.lower()),
+        outcome=service.verdict_outcome(verdict),
         reason=verdict.reason,
         violations=[str(v) for v in (verdict.violations or [])],
         # Verdict.hint is a machine-readable dict (file-scope path hint); the wire

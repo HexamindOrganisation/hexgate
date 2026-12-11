@@ -12,13 +12,22 @@ import {
   usePolicyFiles,
   usePolicyMatrix,
   usePolicyPreview,
+  useRefetchOnChange,
   useRenameFile,
   useResolvedPolicy,
 } from "@/lib/policy_files";
+import {
+  lastChangeTo,
+  shownChange,
+  useAssistantChanges,
+  useClosedChangeBars,
+} from "@/lib/assistant";
 import { useEmptyFolders } from "@/lib/empty_folders";
 import { composeAgentNames, referencesImport } from "@/lib/imports";
 import { baseName, ENTRY_FILE, isModular } from "@/lib/file_tree";
+import { useFocusShortcuts } from "@/lib/focus_mode";
 import { cn } from "@/lib/utils";
+import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { NoProjectEmptyState } from "@/components/NoProjectEmptyState";
 import { DocsLink } from "@/components/DocsLink";
 import { DOC_PATHS } from "@/lib/docs";
@@ -29,6 +38,8 @@ import {
 import { FileTree } from "@/components/policy_files/FileTree";
 import { EditorPane } from "@/components/policy_files/EditorPane";
 import { InspectorTabs } from "@/components/policy_files/InspectorTabs";
+import { PolicyPanes } from "@/components/policy_files/PolicyPanes";
+import { AssistantChangeBar } from "@/components/assistant/AssistantChangeBar";
 
 const MAX_TABS = 6;
 
@@ -57,6 +68,8 @@ export function PoliciesPage() {
   const [selection, setSelection] = useState<string | null>(null);
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // New files the user has not typed into yet (an empty "untitled" buffer).
+  const [untouchedNew, setUntouchedNew] = useState<string[]>([]);
   const dirtyKeys = useMemo(() => new Set(Object.keys(drafts)), [drafts]);
 
   // Default the open file once files load: the entry file, else the first one.
@@ -89,6 +102,7 @@ export function PoliciesPage() {
   // A deleted file must leave no phantom tab/selection/draft — otherwise its
   // stale buffer could be Saved and re-create the file.
   const onFileDeleted = useCallback((name: string) => {
+    setUntouchedNew((prev) => prev.filter((n) => n !== name));
     setOpenTabs((prev) => prev.filter((t) => t !== name));
     setSelection((sel) => (sel === name ? null : sel));
     setDrafts((prev) => {
@@ -102,10 +116,28 @@ export function PoliciesPage() {
   const onNewFile = useCallback(
     (name: string) => {
       setDrafts((prev) => ({ ...prev, [name]: prev[name] ?? "" }));
+      // Reopening a new file that already has a draft keeps it the user's.
+      if (drafts[name] === undefined) {
+        setUntouchedNew((prev) => [...prev.filter((n) => n !== name), name]);
+      }
       openFile(name);
     },
-    [openFile],
+    [openFile, drafts],
   );
+
+  // A new file the user has not typed into stops being a draft once a file
+  // of that name is stored, saved elsewhere (by the assistant): else its tab
+  // would show the empty buffer, unsaved, over the stored file. Render-phase,
+  // like the project reset.
+  const storedNew = untouchedNew.filter((n) => files.some((f) => f.name === n));
+  if (storedNew.length) {
+    setUntouchedNew((prev) => prev.filter((n) => !storedNew.includes(n)));
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const n of storedNew) delete next[n];
+      return next;
+    });
+  }
 
   // Empty folders live per-device (localStorage); creating a file under a
   // prefix reconciles it out of the cache automatically (see useEmptyFolders).
@@ -164,6 +196,10 @@ export function PoliciesPage() {
   );
 
   const onPersist = useCallback((key: string, text: string, dirty: boolean) => {
+    // An edit or a Save: the buffer is the user's from now on.
+    setUntouchedNew((prev) =>
+      prev.includes(key) ? prev.filter((n) => n !== key) : prev,
+    );
     setDrafts((prev) => {
       if (dirty) return { ...prev, [key]: text };
       if (!(key in prev)) return prev;
@@ -203,11 +239,29 @@ export function PoliciesPage() {
     setSelection(null);
     setOpenTabs([]);
     setDrafts({});
+    setUntouchedNew([]);
     // The first project to resolve keeps the hub link's agent.
     setInspectAgent(scopedProject == null ? params.get("agent") || "*" : "*");
     setDraft(null);
     setDraftParses(true);
   }
+
+  // A change the assistant saved rewrites stored files: refetch them, and a
+  // clean buffer shows the new text. One with unsaved edits keeps them.
+  const assistantChanges = useAssistantChanges(projectId);
+  useRefetchOnChange(projectId, assistantChanges.at(-1)?.change_id ?? null);
+  const closedBars = useClosedChangeBars(projectId);
+  // The bar over the open file, and the lines its change wrote, show together.
+  const changeShown =
+    active === null
+      ? null
+      : shownChange({
+          last: lastChangeTo(assistantChanges, active),
+          file: active,
+          storedHash: files.find((f) => f.name === active)?.text_hash,
+          dirty: dirtyKeys.has(active),
+          closed: closedBars.closed,
+        });
 
   const debouncedDraft = useDebouncedValue(draft, 600);
   const draftActive = draft !== null;
@@ -239,11 +293,15 @@ export function PoliciesPage() {
     : storedMatrix.isError
       ? null
       : storedMatrix.data;
-  const lints = useMemo(
-    () =>
-      usePreviewData ? (preview.data?.lints ?? []) : (check.data?.lints ?? []),
-    [usePreviewData, preview.data, check.data],
-  );
+  // While the open file has unsaved edits, its lints are the preview's (kept
+  // from the last one while the next computes). A draft that doesn't parse
+  // gets no preview: it shows its parse error alone, never the saved
+  // version's lints, which describe text no longer there.
+  const activeDirty = active !== null && dirtyKeys.has(active);
+  const lints = useMemo(() => {
+    if (activeDirty && !draftParses) return [];
+    return (usePreviewData ? preview.data : check.data)?.lints ?? [];
+  }, [activeDirty, draftParses, usePreviewData, preview.data, check.data]);
   // Only a link error means the policy doesn't compose. Other error-severity
   // findings (a guard typo) still leave a composed policy to inspect and test.
   const resolves = lints.every((l) => l.code !== "link-error");
@@ -276,6 +334,8 @@ export function PoliciesPage() {
         : EMPTY_AGENTS;
   if (nextAgents !== agentNames) setAgentNames(nextAgents);
 
+  useFocusShortcuts(projectId);
+
   if (scope.status === "no-project") {
     return <NoProjectEmptyState resource="policies" />;
   }
@@ -286,7 +346,7 @@ export function PoliciesPage() {
     // Recessed page ground with a floating, softly-rounded editor card. Panes
     // are separated by background shade, not hard border lines (the VSCode
     // "shades, not rules" feel).
-    <div className="-mx-8 -my-6 h-screen overflow-hidden bg-muted/20 p-3">
+    <div className={cn(FULL_BLEED_PAGE, "overflow-hidden bg-muted/20 p-3")}>
       <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm">
         {/* Classic projects need the CTA up top; compose-active ones get a
             quiet status strip at the bottom instead (see below). */}
@@ -306,8 +366,8 @@ export function PoliciesPage() {
           </div>
         ) : (
           <>
-            <div className="flex-1 grid grid-cols-[240px_minmax(0,1fr)_minmax(320px,380px)] overflow-hidden">
-              <div className="overflow-hidden border-r border-border bg-editor">
+            <PolicyPanes
+              tree={
                 <FileTree
                   files={files}
                   emptyFolders={emptyFolders}
@@ -322,83 +382,91 @@ export function PoliciesPage() {
                   canManage={canManage}
                   dirtyKeys={dirtyKeys}
                 />
-              </div>
-              <div className="flex flex-col overflow-hidden bg-editor">
-                <div className="scrollbar-hover flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1">
-                  {activeTabs.map((tab) => {
-                    const isActive = active === tab;
-                    const isDirty = dirtyKeys.has(tab);
-                    return (
-                      <div
-                        key={tab}
-                        onClick={() => setSelection(tab)}
-                        title={tab}
-                        className={cn(
-                          // Only the active tab carries a rounded border;
-                          // inactive tabs are borderless and muted.
-                          // shrink-0 keeps tabs at their natural width so the
-                          // row overflows (and scrolls) instead of squishing.
-                          "group flex max-w-[180px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors",
-                          isActive
-                            ? "border-border text-foreground"
-                            : "border-transparent text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <span className="truncate">{baseName(tab)}</span>
-                        {isDirty && (
-                          <span
-                            className="size-1.5 shrink-0 rounded-full bg-approval group-hover:hidden"
-                            title="Unsaved changes"
-                          />
-                        )}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            closeTab(tab);
-                          }}
-                          title="Close tab"
+              }
+              editor={
+                <>
+                  <div className="scrollbar-hover flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1">
+                    {activeTabs.map((tab) => {
+                      const isActive = active === tab;
+                      const isDirty = dirtyKeys.has(tab);
+                      return (
+                        <div
+                          key={tab}
+                          onClick={() => setSelection(tab)}
+                          title={tab}
                           className={cn(
-                            "shrink-0 rounded p-0.5 hover:bg-accent",
-                            isDirty
-                              ? "hidden group-hover:block"
-                              : "opacity-0 group-hover:opacity-100",
+                            // Only the active tab carries a rounded border;
+                            // inactive tabs are borderless and muted.
+                            // shrink-0 keeps tabs at their natural width so the
+                            // row overflows (and scrolls) instead of squishing.
+                            "group flex max-w-[180px] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors",
+                            isActive
+                              ? "border-border text-foreground"
+                              : "border-transparent text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          <X className="size-3" />
-                        </button>
+                          <span className="truncate">{baseName(tab)}</span>
+                          {isDirty && (
+                            <span
+                              className="size-1.5 shrink-0 rounded-full bg-approval group-hover:hidden"
+                              title="Unsaved changes"
+                            />
+                          )}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              closeTab(tab);
+                            }}
+                            title="Close tab"
+                            className={cn(
+                              "shrink-0 rounded p-0.5 hover:bg-accent",
+                              isDirty
+                                ? "hidden group-hover:block"
+                                : "opacity-0 group-hover:opacity-100",
+                            )}
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <AssistantChangeBar
+                    shown={changeShown}
+                    onDismiss={closedBars.close}
+                  />
+                  <div className="flex-1 overflow-hidden">
+                    {active === null ? (
+                      <div className="h-full grid place-items-center px-6 text-center">
+                        <p className="text-xs text-muted-foreground">
+                          No file open. Add a{" "}
+                          <span className="font-mono">{ENTRY_FILE}</span> to
+                          start the compose policy.
+                        </p>
                       </div>
-                    );
-                  })}
-                </div>
-                <div className="flex-1 overflow-hidden">
-                  {active === null ? (
-                    <div className="h-full grid place-items-center px-6 text-center">
-                      <p className="text-xs text-muted-foreground">
-                        No file open. Add a{" "}
-                        <span className="font-mono">{ENTRY_FILE}</span> to start
-                        the compose policy.
-                      </p>
-                    </div>
-                  ) : (
-                    <EditorPane
-                      // Remount on a project switch so no dirty buffer from the
-                      // previous project survives into this one (a same-name entry
-                      // file wouldn't otherwise reset the pane, and Save would then
-                      // write project A's text into project B).
-                      key={projectId}
-                      projectId={projectId}
-                      name={active}
-                      files={files}
-                      lints={lints}
-                      canManage={canManage}
-                      onDraftChange={onDraftChange}
-                      drafts={drafts}
-                      onPersist={onPersist}
-                    />
-                  )}
-                </div>
-              </div>
-              <div className="overflow-hidden border-l border-border bg-editor">
+                    ) : (
+                      <EditorPane
+                        // Remount on a project switch so no dirty buffer from the
+                        // previous project survives into this one (a same-name entry
+                        // file wouldn't otherwise reset the pane, and Save would then
+                        // write project A's text into project B).
+                        key={projectId}
+                        projectId={projectId}
+                        name={active}
+                        files={files}
+                        lints={lints}
+                        canManage={canManage}
+                        onDraftChange={onDraftChange}
+                        drafts={drafts}
+                        onPersist={onPersist}
+                        assistantChange={changeShown?.change.change_id ?? null}
+                        onOpenFile={openFile}
+                      />
+                    )}
+                  </div>
+                </>
+              }
+              inspector={
                 <InspectorTabs
                   projectId={projectId}
                   resolved={resolved}
@@ -411,10 +479,10 @@ export function PoliciesPage() {
                   agentNames={agentNames}
                   inspectAgent={inspectAgent}
                   onInspectAgentChange={setInspectAgent}
-                  unsaved={dirtyKeys.size > 0}
+                  editor={{ open_file: active, unsaved: [...dirtyKeys] }}
                 />
-              </div>
-            </div>
+              }
+            />
             {modular && (
               <ComposeStatusBar
                 trailing={

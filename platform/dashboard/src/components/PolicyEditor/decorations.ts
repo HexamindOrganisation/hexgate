@@ -18,11 +18,16 @@
  * and the inline-flow form still has `mode: deny` on a key-value pair
  * the regex matches inside the braces).
  */
-import { RangeSetBuilder } from "@codemirror/state";
+import {
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  type Text,
+} from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
-  type EditorView,
+  EditorView,
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
@@ -75,3 +80,40 @@ export const policyModeDecorations = ViewPlugin.fromClass(
     decorations: (instance) => instance.decorations,
   },
 );
+
+/** Replaces the assistant's marked lines (1-based, ascending); an empty list
+ * clears them. */
+export const setAssistantLines = StateEffect.define<readonly number[]>();
+
+const assistantLine = Decoration.line({ class: "cm-assistant-line" });
+
+/** The given lines that exist in `doc`, as line decorations. */
+function paint(lines: readonly number[], doc: Text): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>();
+  for (const n of lines) {
+    if (n < 1 || n > doc.lines) continue;
+    const { from } = doc.line(n);
+    builder.add(from, from, assistantLine);
+  }
+  return builder.finish();
+}
+
+/** The lines the assistant's latest change wrote, painted until the next
+ * `setAssistantLines`. The paint follows the line numbers, not the text: the
+ * editor may take a new document before or after the numbers for it arrive
+ * (it holds back an outside update while the user is typing), and either way
+ * the numbers end up painted on the text they were computed for. The page
+ * clears them on the first edit, with the change bar. */
+export const assistantLineMarks = StateField.define<readonly number[]>({
+  create: () => [],
+  update(lines, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setAssistantLines)) lines = effect.value;
+    }
+    return lines;
+  },
+  provide: (field) =>
+    EditorView.decorations.compute(["doc", field], (state) =>
+      paint(state.field(field), state.doc),
+    ),
+});

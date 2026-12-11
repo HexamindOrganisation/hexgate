@@ -71,7 +71,7 @@ export const authRedirect = {
  * turns every other non-2xx into an ``ApiError``. Returns the raw Response so
  * the JSON callers and the binary ones (the AI Act annex / PDF downloads)
  * go through one auth and error path. */
-async function send(
+export async function send(
   path: string,
   init?: RequestInit,
   redirectOn401 = true,
@@ -296,6 +296,8 @@ export interface PolicyValidationError {
   tool: string | null;
   line: number | null;
   message: string;
+  /** How bad it is; an error when left out (a parse or validation failure). */
+  severity?: "error" | "warning" | "info";
 }
 
 export interface ValidatePolicyResponse {
@@ -330,6 +332,11 @@ export interface PolicyLint {
   tier: string | null;
   tool: string | null;
   role: string | null;
+  /** The 1-based line the server places it at, when it can. */
+  line?: number | null;
+  /** The named agent it fired in; null for a project-wide lint and the
+   * generic `"*"` view. */
+  agent?: string | null;
 }
 
 /** The effective policy for one role: a tool map plus the catch-all default.
@@ -1077,6 +1084,11 @@ export const api = {
       `/v1/projects/${projectId}/policy/graph${qs({ role })}`,
     ),
 
+  getPolicyChange: (projectId: string, changeId: string) =>
+    request<ChangeRead>(
+      `/v1/projects/${projectId}/policy/changes/${encodeURIComponent(changeId)}`,
+    ),
+
   previewPolicy: (projectId: string, draft: PolicyFileDraft, agent?: string) =>
     request<PolicyPreviewResponse>(`/v1/projects/${projectId}/policy/preview`, {
       method: "POST",
@@ -1168,4 +1180,124 @@ export const oauthApi = {
       },
       false,
     ),
+};
+
+/** Mirror of platform/api schemas.py:AssistantConfig. */
+export interface AssistantConfig {
+  /** False hides the Assistant tab. */
+  enabled: boolean;
+  mode: "off" | "read_only" | "read_write";
+  /** Admin or owner, and the org's mode is read_write. */
+  can_write: boolean;
+  verified: boolean;
+}
+
+/** Mirror of platform/api schemas.py:AssistantToken. A bearer credential for
+ * one message: held only for the request it authorizes, never stored. */
+export interface AssistantToken {
+  token: string;
+  expires_at: string;
+  can_write: boolean;
+}
+
+/** The platform checks an applied change passed. Mirror of
+ * platform/api apply_checks.py's `CheckId` and `Status`. */
+export type ChangeCheckId =
+  | "yaml"
+  | "composes"
+  | "lints"
+  | "dry_runs"
+  | "boundary"
+  | "bundle";
+export type ChangeCheckStatus = "pass" | "warn" | "fail" | "skipped";
+
+/** One platform check of an applied change, as the api reports it. */
+export interface ChangeCheck {
+  id: ChangeCheckId;
+  status: ChangeCheckStatus;
+  detail?: string | null;
+}
+
+/** One file of an applied change; `before_content` is null for a file the
+ * change created. Mirror of platform/api schemas.py:ChangeFileOut. */
+export interface ChangeFile {
+  name: string;
+  before_content: string | null;
+  before_hash: string | null;
+  after_content: string;
+  after_hash: string;
+}
+
+/** What one role may do with one tool. Mirror of schemas.py:PolicyGrantOut. */
+export interface PolicyGrant {
+  mode: string;
+  constraints?: string[];
+}
+
+/** One (agent, role, tool) whose grant a change moves; null = not reachable.
+ * Mirror of schemas.py:PolicyChangeOut. */
+export interface PolicyChange {
+  agent: string;
+  role: string;
+  tool: string;
+  before: PolicyGrant | null;
+  after: PolicyGrant | null;
+  constraints_added?: string[];
+  constraints_removed?: string[];
+}
+
+/** An agent-level field (`guards` or `usage`) a change moves. Mirror of
+ * schemas.py:PolicyAgentChangeOut. */
+export interface PolicyAgentChange {
+  agent: string;
+  key: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
+/** An opt-in gate a change switches on or off. Mirror of
+ * schemas.py:PolicyGateChangeOut. */
+export interface PolicyGateChange {
+  agent: string;
+  gate: string;
+  before: boolean;
+  after: boolean;
+}
+
+/** What a change does to the policy. Mirror of schemas.py:PolicyDiffResponse.
+ * Stored rows are kept for the project's lifetime and a field added to the
+ * api later only gets a default, so every list may be missing from an older
+ * row. */
+export interface PolicyDiff {
+  changes?: PolicyChange[];
+  agent_changes?: PolicyAgentChange[];
+  gate_changes?: PolicyGateChange[];
+  agents_affected?: string[];
+  // before is null when no policy.yaml was saved: nothing was compared.
+  composes?: { before: boolean | null; after: boolean };
+}
+
+/** One applied policy change, as stored: the fields of schemas.py:ChangeRead
+ * the dashboard reads. `effect` is the diff computed before the save. */
+export interface ChangeRead {
+  id: string;
+  project_id: string;
+  session_id: string | null;
+  summary: string;
+  created_at: string;
+  files: ChangeFile[];
+  checks: ChangeCheck[];
+  effect: PolicyDiff;
+}
+
+/** The api's assistant routes: both take the session cookie, so a 401 is an
+ * expired dashboard session and redirects to sign-in like any other call. */
+export const assistantApi = {
+  config: (projectId: string) =>
+    request<AssistantConfig>(`/v1/projects/${projectId}/assistant/config`),
+
+  token: (projectId: string) =>
+    request<AssistantToken>(`/v1/projects/${projectId}/assistant/token`, {
+      method: "POST",
+    }),
 };

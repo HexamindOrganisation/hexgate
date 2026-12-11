@@ -7,13 +7,13 @@ Both sides are resolved from ``policy.yaml`` and its imports the way
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping
 
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.features.policy_modules.service import (
     ENTRY_FILE,
-    InvalidModuleError,
     _files_map,
     _resolution_for,
     _resolve_all_agents_files,
@@ -220,10 +220,13 @@ def _diff_agent_tools(agent: str, a, b, gates: tuple[dict, dict]) -> list[dict]:
 def diff_files(saved: Mapping[str, str], drafted: Mapping[str, str]) -> dict:
     """Compare the saved project with the drafted one. When either side does not
     resolve there is nothing to compare: ``changes`` is empty and ``composes``
-    says which side failed (``/policy/check`` reports why)."""
+    says which side failed (``/policy/check`` reports why). With no
+    ``policy.yaml`` saved, ``composes.before`` is None: the saved side is what
+    each agent enforces today, which no file describes, so it was not compared."""
     old = _resolve(saved)
     new = old if drafted == saved else _resolve(drafted)
-    composes = {"before": old is not None, "after": new is not None}
+    before = old is not None if ENTRY_FILE in saved else None
+    composes = {"before": before, "after": new is not None}
     if old is None or new is None or new is old:
         return _response([], [], [], composes)
     changes, agent_changes, gate_changes = [], [], []
@@ -251,17 +254,20 @@ def _response(changes, agent_changes, gate_changes, composes) -> dict:
 async def diff_project(
     session: AsyncSession, project_id: str, drafts: Iterable[PolicyFileDraft]
 ) -> dict:
-    """:func:`diff_files` of the stored files against them with ``drafts`` applied.
-    Raises :class:`~service.InvalidModuleError` when no ``policy.yaml`` is stored
-    (so ``overlay_drafts`` never sees a project it would refuse):
-    such a project enforces from the module store or each agent's own policy, so
-    there is no saved side to compare, and a first ``policy.yaml`` replaces it."""
-    saved = await _files_map(session, project_id)
-    if ENTRY_FILE not in saved:
-        raise InvalidModuleError(
-            f"this project has no {ENTRY_FILE!r}, so it does not enforce from policy "
-            f"files and there is nothing to diff; saving a first {ENTRY_FILE!r} "
-            "would switch every agent onto the file store"
-        )
+    """:func:`diff_rows` of the stored files against them with ``drafts`` applied.
+    With no ``policy.yaml`` stored, a first one drafted lists nothing and
+    ``composes.before`` is None: the project enforces each agent's own policy
+    or its module store, which no file here describes. Drafts without one
+    raise :class:`~service.DraftWithoutEntryError` (``overlay_drafts``)."""
     # One read: both sides come from the same snapshot of the store.
-    return diff_files(saved, overlay_drafts(saved, drafts))
+    return await diff_rows(await _files_map(session, project_id), drafts)
+
+
+async def diff_rows(saved: dict[str, str], drafts: Iterable[PolicyFileDraft]) -> dict:
+    """:func:`diff_files` of ``saved`` (``{name: content}``) against it with
+    ``drafts`` applied. Both sides are built here and only the two plain maps go
+    to a worker thread: resolving a large project takes seconds, which would
+    otherwise block the event loop. A ``saved`` without ``policy.yaml`` does
+    not resolve: ``composes.before`` is None and nothing is listed."""
+    drafted = overlay_drafts(saved, drafts)
+    return await asyncio.to_thread(diff_files, saved, drafted)

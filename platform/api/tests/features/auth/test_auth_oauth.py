@@ -25,6 +25,7 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -39,6 +40,14 @@ from hexgate_api.core import keystore as keystore_mod
 from hexgate_api import main
 from hexgate_api.models import OAuthAccount, User
 from hexgate_api.seeds.defaults import ensure_default_project
+from hexgate_api.settings import get_settings
+
+# The library's own methods, kept before any fixture fakes them, for the
+# tests that need the real ones to run against a mocked Google.
+_REAL_GOOGLE_METHODS = {
+    "get_access_token": GoogleOAuth2.get_access_token,
+    "get_id_email": GoogleOAuth2.get_id_email,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -263,7 +272,8 @@ def test_callback_creates_new_user_and_oauth_link(
         params={"code": "fake-code", "state": state},
         follow_redirects=False,
     )
-    assert r_cb.status_code in (200, 204, 302, 307), r_cb.text
+    assert r_cb.status_code == 303, r_cb.text
+    assert r_cb.headers.get("location") == get_settings().dashboard_url
     assert "hexgate_session=" in r_cb.headers.get("set-cookie", "")
 
     # Verify the DB state — one User, one OAuthAccount linking them.
@@ -326,7 +336,8 @@ def test_callback_returning_user_reuses_existing_row(
             params={"code": "fake-code", "state": state},
             follow_redirects=False,
         )
-        assert r_cb.status_code in (200, 204, 302, 307), r_cb.text
+        assert r_cb.status_code == 303, r_cb.text
+        assert r_cb.headers.get("location") == get_settings().dashboard_url
         return r_cb.headers
 
     # First sign-in — creates the rows.
@@ -393,7 +404,8 @@ def test_callback_links_to_existing_email_user(
         params={"code": "fake-code", "state": state},
         follow_redirects=False,
     )
-    assert r_cb.status_code in (200, 204, 302, 307), r_cb.text
+    assert r_cb.status_code == 303, r_cb.text
+    assert r_cb.headers.get("location") == get_settings().dashboard_url
 
     async def _check():
         async with session_factory() as s:
@@ -419,7 +431,195 @@ def test_callback_links_to_existing_email_user(
     asyncio.get_event_loop().run_until_complete(_check())
 
 
-# A no-op reference to httpx so the import isn't flagged as unused — the
-# library is imported here as a hint to test maintainers about where the
-# OAuth client gets its HTTP transport from.
-_ = httpx
+# ---------------------------------------------------------------------------
+# Google failing mid-callback → logged, and the browser goes back to sign-in
+# ---------------------------------------------------------------------------
+
+_GOOGLE_ERROR_BODY = (
+    '{"error": {"code": 403, "status": "PERMISSION_DENIED", '
+    '"message": "People API has not been used in project 123 before or it is disabled."}}'
+)
+
+
+def _callback(oauth_client: TestClient):
+    """One /authorize → /callback round trip, the redirect not followed."""
+    r_auth = oauth_client.get(
+        "/v1/auth/google/authorize", params={"scopes": ["openid", "email"]}
+    )
+    state = _state_from_authorize_url(r_auth.json()["authorization_url"])
+    return oauth_client.get(
+        "/v1/auth/google/callback",
+        params={"code": "secret-auth-code", "state": state},
+        follow_redirects=False,
+    )
+
+
+def _assert_sent_back_to_sign_in(response) -> None:
+    assert response.status_code == 303, response.text
+    assert response.headers["location"] == (
+        f"{get_settings().dashboard_url}/sign-in?error=google_signin_failed"
+    )
+    assert "hexgate_session=" not in response.headers.get("set-cookie", "")
+
+
+def _google_warnings(caplog) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "hexgate.platform.auth" and r.levelname == "WARNING"
+    ]
+
+
+def _real_google(monkeypatch, method: str, handler) -> None:
+    """Undo the fixture's fake for ``method`` and have ``handler`` play Google.
+
+    Patched below the library's own methods, so the real ``get_access_token``
+    / ``get_id_email`` run and raise what they raise on staging.
+    """
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(GoogleOAuth2, method, _REAL_GOOGLE_METHODS[method])
+    monkeypatch.setattr(
+        GoogleOAuth2,
+        "get_httpx_client",
+        lambda self: httpx.AsyncClient(transport=transport),
+    )
+
+
+def _answer(status_code: int, body: str):
+    """A Google that answers every request with this status and body."""
+    return lambda request: httpx.Response(status_code, text=body, request=request)
+
+
+@pytest.mark.parametrize(
+    ("method", "status_code", "body", "logged"),
+    [
+        # Staging's 500 (#559): the token exchange works, the profile call 403s.
+        (
+            "get_id_email",
+            403,
+            _GOOGLE_ERROR_BODY,
+            "at profile: GetIdEmailError cause=GetProfileError",
+        ),
+        (
+            "get_access_token",
+            400,
+            '{"error": "invalid_grant", "error_description": "Bad Request"}',
+            "at token exchange: GetAccessTokenError cause=HTTPStatusError",
+        ),
+    ],
+)
+def test_when_google_call_fails_then_redirects_to_sign_in_and_logs(
+    oauth_client: TestClient, monkeypatch, caplog, method, status_code, body, logged
+) -> None:
+    _real_google(monkeypatch, method, _answer(status_code, body))
+
+    with caplog.at_level("WARNING", logger="hexgate.platform.auth"):
+        response = _callback(oauth_client)
+
+    _assert_sent_back_to_sign_in(response)
+    [line] = _google_warnings(caplog)
+    assert line.startswith(f"google sign-in failed {logged} message=")
+    assert line.endswith(f" status={status_code} body={body!r}")
+
+
+@pytest.mark.parametrize(
+    ("method", "secrets"),
+    [
+        ("get_access_token", ("secret-auth-code", "test-secret")),
+        ("get_id_email", ("fake-access-token", "test-secret")),
+    ],
+)
+def test_when_google_echoes_secrets_then_log_masks_them(
+    oauth_client: TestClient, monkeypatch, caplog, method, secrets
+) -> None:
+    """The secrets each call holds are masked if Google's error body repeats them."""
+    _real_google(monkeypatch, method, _answer(400, "echo: " + " ".join(secrets)))
+
+    with caplog.at_level("WARNING", logger="hexgate.platform.auth"):
+        _assert_sent_back_to_sign_in(_callback(oauth_client))
+
+    [line] = _google_warnings(caplog)
+    assert line.endswith("body='echo: [redacted] [redacted]'")
+
+
+def test_when_google_body_is_long_then_log_keeps_2kb_and_no_cut_secret(
+    oauth_client: TestClient, monkeypatch, caplog
+) -> None:
+    """A secret straddling the 2 KB cut is masked whole, not half-logged."""
+    body = "x" * 2040 + "fake-access-token" + "y" * 5000
+    _real_google(monkeypatch, "get_id_email", _answer(403, body))
+
+    with caplog.at_level("WARNING", logger="hexgate.platform.auth"):
+        _callback(oauth_client)
+
+    [line] = _google_warnings(caplog)
+    logged = ("x" * 2040 + "[redacted]" + "y" * 5000)[:2048]
+    assert line.endswith(f"body={logged!r}")
+    assert "fake-acc" not in line
+
+
+@pytest.mark.parametrize(
+    ("method", "error", "logged", "secrets"),
+    [
+        (
+            "get_access_token",
+            httpx.ConnectError,
+            "at token exchange: GetAccessTokenError cause=ConnectError",
+            ("secret-auth-code", "test-secret"),
+        ),
+        (
+            "get_id_email",
+            httpx.ConnectError,
+            "at profile: ConnectError cause=None",
+            ("fake-access-token", "test-secret"),
+        ),
+    ],
+)
+def test_when_google_is_unreachable_then_redirects_to_sign_in_and_logs_why(
+    oauth_client: TestClient, monkeypatch, caplog, method, error, logged, secrets
+) -> None:
+    """No response, so the error's class and message are the only reason:
+    both are logged, with the secrets that call holds masked."""
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise error("connection refused " + " ".join(secrets), request=request)
+
+    _real_google(monkeypatch, method, refuse)
+
+    with caplog.at_level("WARNING", logger="hexgate.platform.auth"):
+        response = _callback(oauth_client)
+
+    _assert_sent_back_to_sign_in(response)
+    [line] = _google_warnings(caplog)
+    assert line == (
+        f"google sign-in failed {logged} "
+        "message='connection refused [redacted] [redacted]' status=None body=''"
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "logged"),
+    [
+        (
+            "get_access_token",
+            "at token exchange: GetAccessTokenError cause=ReadTimeout",
+        ),
+        ("get_id_email", "at profile: ReadTimeout cause=None"),
+    ],
+)
+def test_when_google_times_out_then_log_names_the_timeout(
+    oauth_client: TestClient, monkeypatch, caplog, method, logged
+) -> None:
+    """httpx timeouts carry an empty message, and at the token exchange
+    httpx_oauth wraps them, so a class is the only trace of the timeout."""
+
+    def time_out(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("", request=request)
+
+    _real_google(monkeypatch, method, time_out)
+
+    with caplog.at_level("WARNING", logger="hexgate.platform.auth"):
+        _assert_sent_back_to_sign_in(_callback(oauth_client))
+
+    [line] = _google_warnings(caplog)
+    assert line == f"google sign-in failed {logged} message='' status=None body=''"

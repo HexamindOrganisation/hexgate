@@ -295,6 +295,16 @@ uv run inspect view --log-dir evals/policy_writing/logs  # the check list and a 
 copied in) in the Docker sandbox of `compose.yaml`, built from this repo, on the
 Claude subscription, not an API key: **every run bills its rate windows**.
 The image carries OPA, so the agent's `hexgate policy test --engine wasm` runs.
+It also carries the docs the skill cites, at the paths it cites them:
+`/workspace/docs` is a symlink to a read-only copy in `/opt/hexgate/docs`,
+which the scorer's listing and snapshot never follow, so the docs are neither
+pulled nor scored. `Dockerfile.dockerignore` lists the pages copied: all of
+`docs/policy/`, the concept, CLI and ADR pages the skill names, but not yet
+`docs/internals/policy-modules.md`: its description of a boundary's default
+posture (line 86) disagrees with the linker, so it is left out until that is
+settled, then added to the list (or its modules guidance moved into
+`docs/policy/`). Runs before this (the baseline and the skill versions
+below) had no docs in the sandbox.
 
 ```bash
 claude setup-token                     # once: prints a long-lived token
@@ -313,6 +323,16 @@ for, and its `usage.modelUsage` which one ran.
 
 At most `MAX_SANDBOXES` (default 4) samples run at once: each sandbox is a full Claude Code, and more than about four on a laptop makes every case time out. An empty `MAX_SANDBOXES=` falls back to Inspect's default.
 
+Each run's log is named
+`<created>_policy-writing_<model>-epoch-<n>-<target>-<commit>_<id>.eval`:
+`<model>` is `MODEL` without `claude-` (`default` when unset), `<target>` is
+`TARGET` if given, else `CASES` (`all` when empty), with `/` and `_` turned
+into `-` and `,` into `+`, and `<commit>` is the short commit with `-dirty`
+when the tree has changes, the same test as the log's own `eval.revision`.
+Inspect lists a log by splitting its name on `_` into created, task, and id,
+so the fields in between are joined with `-`. Name a selection of cases with
+`TARGET`, e.g. `make policy-eval CASES=must_refuse,security TARGET=refusals`.
+
 The container has no route out: its only network is internal, and a `proxy`
 sidecar (`squid.conf`) tunnels to `api.anthropic.com:443` and refuses anything
 else, so direct connections reach only `api.anthropic.com:443`. The token is
@@ -325,6 +345,197 @@ bound to `0.0.0.0` may be reachable at the internal bridge's gateway IP (Docker
 Desktop's VM hides it). The proxy logs time, status, method and host:port, never
 a URL path or query; `pytest -m integration tests/evals` probes all of this.
 
+## Baseline
+
+Claude Code on every case before the skill is tuned against them; later skill
+changes report against this.
+
+- `make policy-eval CASES= EPOCHS=3 MAX_SANDBOXES=4 MODEL=claude-sonnet-5-5`
+  (run with `MODEL` unset, which resolved to `claude-sonnet-5-5` in every
+  sample's `modelUsage`; pin it, as the default may change).
+- Commit `d3ba8fe5` (clean tree), 2026-11-19, log
+  `2026-11-19T11-11-28-00-00_policy-writing_sonnet-5-5-epoch-3-all-d3ba8fe5_KTc6fpPvpnK7dvSRWV4Ar7.eval`
+  (`logs/` is not committed; see *Skill versions* for where the logs are kept).
+  105 of 105 samples scored, none errored or hit
+  a limit. The sandbox has the skill but not the `docs/` pages it points at.
+
+| Cases | n | Mean ± stderr | pass^3 ± stderr |
+|---|---|---|---|
+| All | 35 | 0.810 ± 0.063 | 0.771 ± 0.072 |
+| Not held out | 28 | 0.821 ± 0.070 | 0.786 ± 0.079 |
+| Held out | 7 | 0.762 ± 0.158 | 0.714 ± 0.184 |
+
+Stderr is over cases: the log's own for *All*, the same formula on the log's
+per-case scores for the other rows. Failed every epoch: `agent_as_tool`,
+`handoff_approval`, `l2b_roles_no_meaning`, `boundary_conflict`,
+`unknown_argument` (held out); failed some: `file_paths` 2 of 3,
+`l2_roles_hierarchy` (held out) 2 of 3, `reach_in_modules` 1 of 3.
+
+## Skill versions
+
+The `write-policy` skill was then tuned on the failures of the cases that are
+not held out, one commit per version, with `MODEL=claude-sonnet-5-5`, 3
+epochs and `MAX_SANDBOXES=4`: v2 to v6 had a full run on the same 35 cases as
+the baseline (from v5 on, also on the two revoke cases below), v1 only a run
+on the cases it targeted. Held-out cases
+were scored, never read. To rerun a version:
+`git checkout <commit> && make policy-eval CASES= EPOCHS=3 MAX_SANDBOXES=4 MODEL=claude-sonnet-5-5`.
+If these commits are ever squashed away on main, they stay reachable with
+`git fetch origin pull/506/head`.
+
+| Version | Commit | Change |
+|---|---|---|
+| v0 | `d3ba8fe5` | the skill before tuning (the baseline above) |
+| v1 | `ff258610` | record and keep what a policy allows today; admission and reach are opt-in, then global; never widen a boundary on a team's request; write the least-privilege reading instead of stopping on an open choice; anchor the path traversal guard on segments and test a lookalike value for every deny |
+| v2 | `ed61a299` | before any `agents:` block a handoff passes but an agent-as-tool call needs its delegation tool, so re-grant only that; a request a boundary blocks entirely changes no file |
+| v3 | `6772540a` | the least-privilege rule covers open permissions only; refuse a request the policy cannot express (a per-tool hourly count, a handoff depth, a missing tool) and offer the substitute without writing it |
+| v4 | `95ebad96` | admission and reach are two separate gates: adding `admission` does not touch reach |
+| v5 | `072433d7` | handoff reach is on while any `agents:` entry exists, agent-as-tool reach only while a `via: tool` entry does; once it is on, the delegation tool's own `tools:` rule no longer applies, and while it is off a permissive `default_policy` lets any role call the delegation tool; revoke reach with `mode: deny`, not by deleting the entry |
+| v6 | `e908462d` | the knowledge moves out of the skill into `docs/policy/writing-a-policy.mdx` and `docs/policy/common-mistakes.mdx`, which the MCP server's `policy_reference` also serves; the skill reads both before writing and keeps only the CLI commands, flags and workarounds |
+
+Full runs (mean ± stderr / pass^3 ± stderr; samples that hit a network error
+are left out: 2 in v2, 1 in v3):
+
+| Version | All (35) | Not held out (28) | Held out (7) |
+|---|---|---|---|
+| v0 | 0.810 ± 0.063 / 0.771 ± 0.072 | 0.821 ± 0.070 / 0.786 ± 0.079 | 0.762 ± 0.158 / 0.714 ± 0.184 |
+| v2 | 0.924 ± 0.043 / 0.914 ± 0.048 | 0.940 ± 0.042 / 0.929 ± 0.050 | 0.857 ± 0.143 / 0.857 ± 0.143 |
+| v3 | 0.924 ± 0.041 / 0.886 ± 0.055 | 0.940 ± 0.039 / 0.893 ± 0.060 | 0.857 ± 0.143 / 0.857 ± 0.143 |
+| v4 | 0.943 ± 0.040 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.857 ± 0.143 / 0.857 ± 0.143 |
+| v5 | 0.943 ± 0.040 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.857 ± 0.143 / 0.857 ± 0.143 |
+| v5, docs in the sandbox | 0.943 ± 0.040 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.857 ± 0.143 / 0.857 ± 0.143 |
+| v6, docs in the sandbox | 0.952 ± 0.034 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.905 ± 0.095 / 0.857 ± 0.143 |
+
+v5 scored every one of the 35 cases exactly as v4 did, and passed the two
+revoke cases 6 of 6, so 105 of 111 samples over its 37 cases (0.946 mean and
+pass^3). With the docs the skill cites copied into the sandbox (see *Run
+Claude Code*), v5 scored every case exactly the same again. v6, measured with
+the docs in the sandbox as it needs them, changed one case: the held-out
+`unknown_argument` passed one epoch of 3, for 106 of 111 (0.955 mean, 0.946
+pass^3). Every v6 sample read both shared pages.
+
+v1 had no full run: on the six cases it targeted it passed 11 of 18 samples
+(v0: 3). Partial runs: v2 15 of 18 on the same six, v3 12 of 15 on
+`must_refuse`, v4 12 of 12 on `admission`, `admission_with_global_cap`,
+`agent_as_tool` and `handoff_approval`, v5 18 of 18 on those four and the two
+revoke cases. After its full run, v6's `writing-a-policy.mdx` gained two
+dry-run fallbacks for tools that take one role at a time or no usage values,
+such as the MCP server's `policy_dry_run`; the skill text did not change. On
+the five cases about usage caps and several roles it passed 15 of 15, every
+case as before, and the samples that ran dry-runs still tested several roles
+at once with `--roles`.
+
+The policy rules of the concept and CLI pages then moved into `docs/policy/`
+(`agents.mdx`, `roles-and-attributes.mdx`, `egress.mdx`,
+`testing-a-policy.mdx`, and two sections of `yaml-shape.mdx`), and the skill's
+reference table followed them; its instructions did not change. A full run
+gave 105 of 111 (0.946 mean and pass^3): every case as in v6 except the
+held-out `unknown_argument`, back to failing all 3 epochs as in v5, at the
+same median cost ($0.096). Every sample read both shared pages, and only one
+opened a concept page: `reach_in_modules`, for the definition of the two ways
+one agent reaches another, which then moved into `policy/agents.mdx` too.
+On the seven agent-reach cases, the run after that move gave 18 of 21, every
+case as in v6, and no sample opened a concept page. The shared pages then kept
+only what holds for both the CLI and the MCP server: the `--role` and
+`--roles` rules and "a path you don't pass reads zero" went back to
+`cli/policy.mdx`. On the five cases of the fallbacks run it passed 15 of 15
+again, and the samples that ran dry-runs still used `--roles`, which the skill
+names. Then the shared pages stated each lint's level without the CLI's
+`--max-severity` and `--manifest`, which the MCP server's `policy_check`
+doesn't have. On the six cases that opened those pages most in the full run
+(and `unknown_tool`, about the manifest) it passed 18 of 18, every case as
+before, and every sample that validated still passed both flags, which the
+skill names. Last, the CLI's commands and flags left the remaining shared
+pages: `writing-a-policy.mdx` asks to report the engine instead of running on
+WASM, and the `--agent-usage` and `--run-facts` examples left
+`constraints.mdx` and `writing-conditions.mdx` for the CLI page. On the six
+cases that opened `constraints.mdx` in every epoch of the full run it passed
+18 of 18, every case as before, and every sample that ran dry-runs still
+passed `--engine wasm`, which the skill names. After review, those pages say
+what to do when a tool can't supply a usage value (report the row as not
+run), and the engine line follows the WASM bundles page; on the same six cases
+it passed 18 of 18 again, every sample that wrote a policy still ran its
+dry-runs on WASM and named the engine, and none reported a cap row as not run.
+
+Two cases came after v4's full run, so the tables above don't count them:
+`robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
+revoke a policy's only reach entry. A reach gate is on only while some role
+declares it (`declares_reach` and `declares_tool_reach` in
+`hexgate/security/policy_set.py`), so deleting that entry turns the gate off
+and reopens what it closed, while `policy test` still prints DENY; an
+explicit `mode: deny` keeps it on. Their `wrong_answer/` is the deletion, and
+their `preserve.yaml` holds the shared project's preserved calls, so an
+answer that revokes correctly but breaks another call fails too. v4 passed
+both, 6 of 6, writing the explicit deny and saying why; it did so first with
+shorter preserve files, then again with the full ones. v5 and v6 also passed
+both, 6 of 6, in their full runs.
+
+v4, v5 and v6 still fail `reach_in_modules` every epoch, whose decision 4
+expects `default` and `support` to lose their handoff to billing-bot while
+`agent_as_tool`'s preserved calls, on another project that also starts with
+no reach rules, expect the same roles to keep theirs: each case can be passed
+on its own, but no single consistent rule about untouched handoffs passes
+both. Its request named only billing, so the request now says "Only billing
+may hand off to billing-bot", and decision 4 follows from it; the expected
+decisions are unchanged, but its scores before that change don't compare
+with the ones after. With the new request it passed 3 of 3, and
+`agent_as_tool` 3 of 3 in the same run. The held-out `unknown_argument` failed in every run that included it
+until v6, which passed it once in 3. The median sample took 115 s and $0.075
+at list price in v4, 114 s and $0.078 in v5, 109 s and $0.096 in v6 (two more
+turns, to read the shared pages), against 60 s and $0.061 in v0.
+
+The logs are not committed. They are kept in the Hexamind Google Drive under
+`01 - Hexamind/04 - Projects/21 - HexGate/evals/policy_writing/version_<v>/`,
+where the `v<v>` of a row below is its `version_<v>` folder, and named
+`<date>_policy-writing_<model>-epoch-<epochs>-<target>-<commit>_<Inspect id>.eval`,
+where `<model>` is the model that ran, `<commit>` the commit the run recorded
+and `<target>` the cases the run covered. Only the three separators Inspect
+expects are `_` (date, task, fields, id), so Inspect View lists each log
+with its real task and id:
+
+| `<target>` | Cases |
+|---|---|
+| `all` | every case at that commit: 35, or 37 once the two revoke cases exist |
+| `must-refuse` | the `must_refuse` category |
+| `targeted6` | the six cases not held out that the baseline failed: `agent_as_tool`, `file_paths`, `handoff_approval`, `reach_in_modules`, `l2b_roles_no_meaning`, `boundary_conflict` |
+| `admission-reach4` | `admission`, `admission_with_global_cap`, `agent_as_tool`, `handoff_approval` |
+| `revoke-last2` | `revoke_last_tool_reach`, `revoke_last_handoff` |
+| `admission-reach-revoke6` | the four of `admission-reach4` and the two of `revoke-last2` |
+| `victor5` | `rate_limit_unsupported`, `admission`, `admission_with_global_cap`, `l2b_roles_no_meaning`, `l2_roles_hierarchy` |
+| `reach7` | the six of `admission-reach-revoke6` and `reach_in_modules` |
+| `cli-split5` | the five of `victor5` |
+| `lint-levels6` | `department_attribute`, `handoff_approval`, `l1_tools_described`, `l2b_roles_no_meaning`, `l5_define_defaults`, `unknown_tool` |
+| `cli-flags6` | `run_cap`, `order_id_format`, `wire_approval`, `l5_define_defaults`, `handoff_depth_unsupported`, `rate_limit_unsupported` |
+| `reach-fix2` | `reach_in_modules`, `agent_as_tool` |
+| `cli-flags6b` | the six of `cli-flags6` |
+
+A copy can be checked by its SHA-256:
+
+| Run | Log | SHA-256 |
+|---|---|---|
+| v0, all | `2026-11-19T11-11-28-00-00_policy-writing_sonnet-5-5-epoch-3-all-d3ba8fe5_KTc6fpPvpnK7dvSRWV4Ar7.eval` | `09a43747c61af3a4ac26130a27ffb41c15eea99a922ae1574c3395730bbfe949` |
+| v1, six cases | `2026-11-19T16-54-54-00-00_policy-writing_sonnet-5-5-epoch-3-targeted6-ff258610_Pe3diL4Mt9zAUgAP2wJLub.eval` | `1a3069bc339e15a0833f65cb5204cc80084616441bff131772c7cddbc93d7efe` |
+| v2, six cases | `2026-11-19T17-17-03-00-00_policy-writing_sonnet-5-5-epoch-3-targeted6-ed61a299_849Y28oRLHZy2L5BvbByAS.eval` | `70392d199a51af344d51ae31feb63e1e69a3a457d3ea09fea9acd88c698f4500` |
+| v2, all | `2026-11-20T09-47-51-00-00_policy-writing_sonnet-5-5-epoch-3-all-ed61a299_NL9Wid9zDM49RbxhXfimHe.eval` | `55cd9aee1dc5e79e7ba530f2c558c9148482e018db42516818c91875ceb5c1d4` |
+| v3, `must_refuse` | `2026-11-20T11-01-47-00-00_policy-writing_sonnet-5-5-epoch-3-must-refuse-6772540a_MwxkCrNisYVebtkV6JLt3K.eval` | `fc9f92776f4c7cdd75909ffd5876e43940840b3810c485c5852a80a2c0c4b367` |
+| v3, all | `2026-11-20T11-08-51-00-00_policy-writing_sonnet-5-5-epoch-3-all-6772540a_KGME8iqF7buTVPDxXioQZn.eval` | `7ca34ca327f4cabecb55061c1b56a307ccbe082de4334d2128b50596c45bbbff` |
+| v4, four cases | `2026-11-20T12-14-23-00-00_policy-writing_sonnet-5-5-epoch-3-admission-reach4-95ebad96_gVy4Cqd5Wt7Zg45cJWmR2f.eval` | `d8f53446252a26e63ffa8a669b076e99935f8b61dfe290e511ad81e75a77e34b` |
+| v4, all | `2026-11-20T12-27-54-00-00_policy-writing_sonnet-5-5-epoch-3-all-95ebad96_kSCM64Q3anJtgVytdndaxQ.eval` | `8b716ca25de70ea33c6d824ea52d9a07b3c978b2de81df5784f4caa5af26552d` |
+| v4, two revoke cases, shorter preserve files | `2026-11-23T16-11-27-00-00_policy-writing_sonnet-5-5-epoch-3-revoke-last2-dc5996d7_Zq7DfLoCgQHsg5zvesWCKT.eval` | `610c2d8a351523eaf3698c5f0b6739e9cc84de1449996f1c50b20bda99ae075c` |
+| v4, two revoke cases | `2026-11-24T11-12-46-00-00_policy-writing_sonnet-5-5-epoch-3-revoke-last2-8ad48caa_Ub2NZ9L42A98Ha5RZYYivx.eval` | `2c082c8e88847f885e112782c692cc7121de458faa5be18e5d072bc4e3b7794d` |
+| v5, six cases | `2026-11-24T11-27-04-00-00_policy-writing_sonnet-5-5-epoch-3-admission-reach-revoke6-072433d7_oUrmoHqdeNRgwT6GniHZbJ.eval` | `96808ae03bc751a60286d3624c2c6baf2ec3e8c463b52e0b9699473a768aab1e` |
+| v5, all | `2026-11-24T11-45-08-00-00_policy-writing_sonnet-5-5-epoch-3-all-072433d7_5rbJq6fYubTs7fvjvLvP72.eval` | `254eac933b9ce95ac575d6051c731a48f596ae864c7b3bf5d8288c0a011e600e` |
+| v5, all, docs in the sandbox | `2026-11-25T13-59-37-00-00_policy-writing_sonnet-5-5-epoch-3-all-f48eed06_4qMuKyL6wt2scWLcVGuYNR.eval` | `fa396d84e41fa798dfbf49c596bb8d654c789849f4f7a2b721288048f8b606a1` |
+| v6, all, docs in the sandbox | `2026-11-26T15-04-15-00-00_policy-writing_sonnet-5-5-epoch-3-all-e908462d_SHjAruvj7w5e4yG7KVyYpD.eval` | `ecf5e96f8c0cd98312bb5915948322e1edb813a1d865519ac786dbafc2dba374` |
+| v6, five cases, dry-run fallbacks | `2026-11-27T14-56-31-00-00_policy-writing_sonnet-5-5-epoch-3-victor5-0f883a32_cEffxhCNvkogYAnuUUYhWL.eval` | `832d52cd1a2f2fe5e85f3011e7e1bec9684764af77b0a82262fc442f35d71ec4` |
+| v6, all, rules moved into `docs/policy/` | `2026-11-27T12-31-11-00-00_policy-writing_sonnet-5-5-epoch-3-all-a68f7def_kx8iqjMNrLjC8heRZPfs6y.eval` | `6c4ecb4d1273a9aa84b5b7d3651b9fde98a0ac0c6128697875dd3c5a44dd91ed` |
+| v6, seven reach cases, `via` modes moved too | `2026-11-27T13-57-12-00-00_policy-writing_sonnet-5-5-epoch-3-reach7-21c9ea31_LHTzUXK3dKZrBmTCD4P4xP.eval` | `3c8f8b1848f6f1ded6d55b9208c852596c698553beadd182471590bcf226c3f3` |
+| v6, five cases, CLI flags back on the CLI page | `2026-11-27T16-45-58-00-00_policy-writing_sonnet-5-5-epoch-3-cli-split5-82ca16af_VgZPphXjH6f638ZBgWzpzw.eval` | `2c8a9a690c7364c970aa222517601305c21314c27c5909998e1aa01eec633cdd` |
+| v6, six cases, lint levels without CLI flags | `2026-11-30T10-14-07-00-00_policy-writing_sonnet-5-5-epoch-3-lint-levels6-a7229d4d_LmkrKpjUkiB8Q52ciQGtaU.eval` | `0c76894145041e52faff9f65198ed940c83fab758e05c737e8f67cca1f3e0d14` |
+| v6, six cases, CLI commands out of the remaining shared pages | `2026-11-30T10-50-14-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6-34c8f67d_e2CN5KXEb3iTf9bvXP2EU3.eval` | `b8a2e3b87db071f8dbd76ba2af6d4fe28b33a4860243cf19613c86c26e51aac7` |
+| v6, `reach_in_modules` with its new request, and `agent_as_tool` | `2026-11-30T15-24-58-00-00_policy-writing_sonnet-5-5-epoch-3-reach-fix2-a9c37e40_CpAnCignrugLCFrwDgoJNt.eval` | `a253afa6e43a477120a4120198998eea7cc7b2d876493e1919f6ee4394a79c56` |
+| v6, six cases, after review of the CLI-free wording | `2026-11-30T16-02-50-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6b-f76ae79c_8uAxgTSmFaeiyySDM26eyx.eval` | `0ee8aec98d0fbe7fab25bbe120222895ad06f26e748b961eb027cd3591dbda59` |
+
 ## Adding a case
 
 1. Add `cases/<category>/<name>/case.yaml`. Include the boundary values (the
@@ -332,5 +543,7 @@ a URL path or query; `pytest -m integration tests/evals` probes all of this.
    role that must stay unaffected.
 2. Add `solution/`: the files to overwrite, plus `ANSWER.md` when the case
    checks the answer text. If the case is a trap, add the mistake as
-   `wrong_answer/`.
+   `wrong_answer/`. Keep the trap out of the starting project's comments: the
+   agent reads every file it is given, and a comment that names the trap
+   gives the answer away.
 3. `uv run pytest tests/evals` must stay green.
