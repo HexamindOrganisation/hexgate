@@ -27,6 +27,7 @@ import { composeAgentNames, referencesImport } from "@/lib/imports";
 import { baseName, ENTRY_FILE, isModular } from "@/lib/file_tree";
 import { useFocusShortcuts } from "@/lib/focus_mode";
 import { cn } from "@/lib/utils";
+import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { NoProjectEmptyState } from "@/components/NoProjectEmptyState";
 import { DocsLink } from "@/components/DocsLink";
 import { DOC_PATHS } from "@/lib/docs";
@@ -292,11 +293,15 @@ export function PoliciesPage() {
     : storedMatrix.isError
       ? null
       : storedMatrix.data;
-  const lints = useMemo(
-    () =>
-      usePreviewData ? (preview.data?.lints ?? []) : (check.data?.lints ?? []),
-    [usePreviewData, preview.data, check.data],
-  );
+  // While the open file has unsaved edits, its lints are the preview's (kept
+  // from the last one while the next computes). A draft that doesn't parse
+  // gets no preview: it shows its parse error alone, never the saved
+  // version's lints, which describe text no longer there.
+  const activeDirty = active !== null && dirtyKeys.has(active);
+  const lints = useMemo(() => {
+    if (activeDirty && !draftParses) return [];
+    return (usePreviewData ? preview.data : check.data)?.lints ?? [];
+  }, [activeDirty, draftParses, usePreviewData, preview.data, check.data]);
   // Only a link error means the policy doesn't compose. Other error-severity
   // findings (a guard typo) still leave a composed policy to inspect and test.
   const resolves = lints.every((l) => l.code !== "link-error");
@@ -341,7 +346,7 @@ export function PoliciesPage() {
     // Recessed page ground with a floating, softly-rounded editor card. Panes
     // are separated by background shade, not hard border lines (the VSCode
     // "shades, not rules" feel).
-    <div className="-mx-8 -my-6 h-screen overflow-hidden bg-muted/20 p-3">
+    <div className={cn(FULL_BLEED_PAGE, "overflow-hidden bg-muted/20 p-3")}>
       <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm">
         {/* Classic projects need the CTA up top; compose-active ones get a
             quiet status strip at the bottom instead (see below). */}
@@ -455,6 +460,7 @@ export function PoliciesPage() {
                         drafts={drafts}
                         onPersist={onPersist}
                         assistantChange={changeShown?.change.change_id ?? null}
+                        onOpenFile={openFile}
                       />
                     )}
                   </div>

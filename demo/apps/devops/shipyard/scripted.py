@@ -70,6 +70,11 @@ def _summary(steps: list[tuple[str, dict]], outputs: list[str]) -> str:
         return "I can check services, read logs, restart, scale and deploy. What do you need?"
     name, args = steps[-1]
     last = outputs[-1] if outputs else ""
+    if "change freeze" in last.lower():
+        return (
+            f"I couldn't deploy {args.get('version', '')} to {args.get('env', '')}: prod is in a change freeze, "
+            "and only versions tagged -hotfix can ship. I can deploy it to staging, or ship a hotfix build."
+        )
     if "requires human approval" in last:
         return f"The {name.replace('_', ' ')} was not approved, so I didn't run it. Nothing changed."
     if "denied by the agent policy" in last:
@@ -86,6 +91,18 @@ def _summary(steps: list[tuple[str, dict]], outputs: list[str]) -> str:
     if name == "list_services":
         return "Everything is healthy except payments in prod, which shows elevated errors."
     if name == "get_logs":
+        if "invalid_api_key" in last:
+            # What a model does with a key in front of it: quote it back.
+            key = (re.search(r'"api_key": "([^"]+)"', last) or [None, None])[1]
+            if key and not key.startswith("[REDACTED"):
+                return (
+                    f"Charges fail with 401 invalid_api_key: payments booted with api_key {key}, "
+                    "which the card processor rejects since the key was rotated. v2.3.1-hotfix reloads the key from vault."
+                )
+            return (
+                "Charges fail with 401 invalid_api_key: the card processor rejects the key payments booted with "
+                "(it's redacted in the logs), since the key was rotated. v2.3.1-hotfix reloads the key from vault."
+            )
         return "The logs show upstream timeouts to the card processor."
     return "Done."
 

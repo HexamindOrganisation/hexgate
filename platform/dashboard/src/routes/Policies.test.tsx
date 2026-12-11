@@ -19,6 +19,7 @@ import userEvent from "@testing-library/user-event";
 
 import { PoliciesPage } from "./Policies";
 import { useActive } from "@/lib/active";
+import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { useUi } from "@/lib/ui";
 import { resetAssistant } from "@/lib/assistant";
 import { makeQueryClient, renderWithProviders } from "@/test/render";
@@ -128,6 +129,16 @@ describe("PoliciesPage", () => {
     renderWithProviders(<PoliciesPage />);
     await waitFor(() => expect(screen.getByText("active")).toBeInTheDocument());
     expect(screen.getAllByText("policy.yaml").length).toBeGreaterThan(0);
+  });
+
+  // jsdom has no layout, so this pins the class contract: h-screen here made
+  // the page a banner-height taller than the space under the shell's banners.
+  it("fills the shell's main under the banners, not the window height", async () => {
+    const { container } = renderWithProviders(<PoliciesPage />);
+    await waitFor(() => expect(screen.getByText("active")).toBeInTheDocument());
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className).toContain(FULL_BLEED_PAGE);
+    expect(root).not.toHaveClass("h-screen");
   });
 
   it("opens on the agent a hub link names", async () => {
@@ -740,5 +751,66 @@ describe("PoliciesPage after the assistant saves a change", () => {
       expect(screen.getByLabelText("policy editor")).toHaveValue(NEW),
     );
     expect(screen.queryByText("Changed by the assistant")).toBeNull();
+  });
+});
+
+describe("PoliciesPage lints while the file is edited", () => {
+  const SAVED_LINT = "the saved version's lint";
+  const PREVIEW_LINT = "the draft's lint";
+
+  function lint(message: string) {
+    return {
+      code: "unknown-tool",
+      severity: "info",
+      message,
+      source: "policy.yaml",
+      tier: null,
+      tool: null,
+      role: null,
+    };
+  }
+
+  beforeEach(() => {
+    act(() => {
+      useActive.setState({ activeOrgId: ORG.id, activeProjectId: PID });
+    });
+    stubFetch({
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy/check`]: {
+        ok: true,
+        lints: [lint(SAVED_LINT)],
+      },
+      [`/v1/projects/${PID}/policy/preview`]: {
+        resolved: { default: { tools: {} } },
+        matrix: null,
+        lints: [lint(PREVIEW_LINT)],
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows the saved version's lints with no edit, the preview's after", async () => {
+    renderWithProviders(<PoliciesPage />);
+    expect(await screen.findByText(SAVED_LINT)).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("policy editor"), {
+      target: { value: "import: [ caps.yaml ]\n# edited\n" },
+    });
+    expect(
+      await screen.findByText(PREVIEW_LINT, {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(SAVED_LINT)).toBeNull();
+  });
+
+  it("shows only the parse error while the draft doesn't parse", async () => {
+    renderWithProviders(<PoliciesPage />);
+    expect(await screen.findByText(SAVED_LINT)).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("policy editor"), {
+      target: { value: "import: [ caps.yaml\n" },
+    });
+    await waitFor(() => expect(screen.queryByText(SAVED_LINT)).toBeNull());
+    expect(screen.queryByText(PREVIEW_LINT)).toBeNull();
   });
 });
