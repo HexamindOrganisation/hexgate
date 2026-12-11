@@ -15,9 +15,19 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+from enum import Enum, IntEnum, StrEnum
+from typing import Literal
 
 import pytest
 from biscuit_auth import BiscuitBuilder, KeyPair
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    ValidationError,
+    computed_field,
+)
 
 from hexgate.agents import factory
 from hexgate.cloud.client import HexgateClient, HexgateConfig
@@ -339,19 +349,253 @@ def test_attributes_default_empty_and_roundtrip() -> None:
     }
 
 
-class _RoleRecordingEngine:
-    """Records every ``role`` the enforcer forwards. Denies, so the union never
-    short-circuits and the whole sequence is observable."""
+class CallerAttributes(BaseModel):
+    department: Literal["finance", "hr", "ops"]
+    clearance_level: int
+    on_call: bool
+    groups: list[str]
+    region: str | None = None
+
+
+CALLER_MODEL = CallerAttributes(
+    department="finance", clearance_level=3, on_call=True, groups=["eu", "billing"]
+)
+CALLER_DICT: dict[str, str | int | bool | list[str]] = {
+    "department": "finance",
+    "clearance_level": 3,
+    "on_call": True,
+    "groups": ["eu", "billing"],
+}
+
+
+def test_model_bag_equals_equivalent_dict_bag() -> None:
+    """A model bag is stored as exactly the dict the plain bag gives.
+
+    If not, passing a model would change policy decisions behind a feature with
+    no runtime effect.
+    """
+    from_model = HexgateContext(user_id="a", attributes=CALLER_MODEL)
+    from_dict = HexgateContext(user_id="a", attributes=CALLER_DICT)
+    assert from_model.attributes == from_dict.attributes
+    assert type(from_model.attributes) is dict
+
+
+def test_model_bag_omits_unset_optional_fields() -> None:
+    """An optional left at ``None`` is an absent key, exactly as if a dict bag left it out."""
+    ctx = HexgateContext(user_id="a", attributes=CALLER_MODEL)
+    assert "region" not in ctx.attributes
+
+
+def test_model_bag_uses_field_names_not_aliases() -> None:
+    """Keys are field names, the same keys an agent's declared attributes contract uses."""
+
+    class Aliased(BaseModel):
+        department: str = Field(alias="dept")
+
+    ctx = HexgateContext(user_id="a", attributes=Aliased(dept="finance"))
+    assert ctx.attributes == {"department": "finance"}
+
+
+def test_model_bag_ignores_serialize_by_alias_config() -> None:
+    """A model configured to serialize by alias still sends its field names."""
+
+    class AliasSerialized(BaseModel):
+        model_config = ConfigDict(serialize_by_alias=True, validate_by_name=True)
+        department: str = Field(alias="dept")
+
+    ctx = HexgateContext(user_id="a", attributes=AliasSerialized(dept="finance"))
+    assert ctx.attributes == {"department": "finance"}
+
+
+def test_model_bag_sends_declared_fields_only() -> None:
+    """Computed fields and ``extra='allow'`` keys stay out: the contract lists declared fields."""
+
+    class Computed(BaseModel):
+        department: str
+
+        @computed_field  # type: ignore[prop-decorator]
+        @property
+        def department_upper(self) -> str:
+            return self.department.upper()
+
+    class WithExtras(BaseModel):
+        model_config = ConfigDict(extra="allow")
+        department: str
+
+    computed = HexgateContext(user_id="a", attributes=Computed(department="finance"))
+    extras = HexgateContext(
+        user_id="a", attributes=WithExtras(department="finance", region="eu")
+    )
+    assert computed.attributes == {"department": "finance"}
+    assert extras.attributes == {"department": "finance"}
+
+
+def test_model_bag_with_unsupported_value_raises() -> None:
+    """Values outside the four bag shapes fail as they do in a dict bag."""
+
+    class Ratio(BaseModel):
+        ratio: float
+
+    class Nested(BaseModel):
+        caller: Ratio
+
+    with pytest.raises(ValidationError):
+        HexgateContext(user_id="a", attributes=Ratio(ratio=2.5))
+    with pytest.raises(ValidationError):
+        HexgateContext(user_id="a", attributes=Nested(caller=Ratio(ratio=1)))
+
+    class Scale(Enum):
+        HALF = 2.5
+
+    class Scaled(BaseModel):
+        scale: Scale
+
+    with pytest.raises(ValidationError):
+        HexgateContext(user_id="a", attributes=Scaled(scale=Scale.HALF))
+
+
+class Clearance(Enum):
+    LOW = 1
+    HIGH = 3
+
+
+class Region(StrEnum):
+    EU = "eu"
+
+
+class Tier(IntEnum):
+    GOLD = 2
+
+
+class Flag(Enum):
+    ON = True
+
+
+class EnumCaller(BaseModel):
+    clearance: Clearance
+    region: Region
+    tier: Tier
+    flag: Flag
+    regions: list[Region]
+
+
+def test_model_bag_sends_enum_values() -> None:
+    """Enum members are sent as their values, the same bag a caller would write by hand."""
+    caller = EnumCaller(
+        clearance=Clearance.LOW,
+        region=Region.EU,
+        tier=Tier.GOLD,
+        flag=Flag.ON,
+        regions=[Region.EU],
+    )
+    ctx = HexgateContext(user_id="a", attributes=caller)
+    assert ctx.attributes == {
+        "clearance": 1,
+        "region": "eu",
+        "tier": 2,
+        "flag": True,
+        "regions": ["eu"],
+    }
+    assert type(ctx.attributes["clearance"]) is int
+
+
+@pytest.mark.parametrize(
+    "constraint",
+    ["ctx.clearance != 1", "ctx.clearance not in [1]", "ctx.clearance >= 3"],
+)
+@pytest.mark.parametrize("member", list(Clearance))
+def test_enum_model_bag_decides_like_its_value(
+    constraint: str, member: Clearance
+) -> None:
+    """A non-str enum must not reach ``ctx.*`` as a string, or ``!=`` allows the wrong caller."""
+    from hexgate.security import AgentPolicy, PolicySet
+    from hexgate.security.enforcer import PolicyEnforcer
+
+    class ClearanceCaller(BaseModel):
+        clearance: Clearance
+
+    policy = AgentPolicy.model_validate(
+        {
+            "default_policy": {"mode": "deny"},
+            "tools": {"t": {"mode": "allow", "constraints": [constraint]}},
+        }
+    )
+    enforcer = PolicyEnforcer(PolicySet({"default": policy}), agent_name="a")
+    decisions = []
+    for bag in (ClearanceCaller(clearance=member), {"clearance": member.value}):
+        with HexgateContext(user_id="u", attributes=bag).sync_scope():
+            decisions.append(enforcer.decide("t", {}).allowed)
+    assert decisions[0] == decisions[1]
+
+
+@pytest.mark.parametrize(
+    "bag",
+    [
+        RootModel[dict[str, str]]({"department": "finance"}),
+        RootModel[CallerAttributes](CALLER_MODEL),
+        RootModel[list[str]](["eu"]),
+    ],
+    ids=["dict-root", "model-root", "list-root"],
+)
+def test_model_bag_rejects_root_model(bag: RootModel) -> None:  # type: ignore[type-arg]
+    """A RootModel has no attribute fields, so it is refused rather than sent as an empty bag."""
+    with pytest.raises(ValidationError, match="RootModel"):
+        HexgateContext(user_id="a", attributes=bag)
+
+
+def test_assigned_model_bag_is_dumped() -> None:
+    """Assignment goes through the same dump as construction, so no raw model reaches ``ctx.*``."""
+    ctx = HexgateContext(user_id="a")
+    ctx.attributes = CALLER_MODEL  # type: ignore[assignment]
+    assert ctx.attributes == CALLER_DICT
+    assert type(ctx.attributes) is dict
+
+
+def test_assigned_bag_is_validated() -> None:
+    ctx = HexgateContext(user_id="a")
+    with pytest.raises(ValidationError):
+        ctx.attributes = {"ratio": 2.5}  # type: ignore[dict-item]
+
+
+def test_model_bag_is_isolated_from_later_mutation() -> None:
+    model = CALLER_MODEL.model_copy(deep=True)
+    ctx = HexgateContext(user_id="a", attributes=model)
+    model.groups.append("admin")
+    assert ctx.attributes["groups"] == ["eu", "billing"]
+
+
+class _RecordingEngine:
+    """Records every ``role`` and ``attributes`` bag the enforcer forwards. Denies,
+    so the union never short-circuits and the whole sequence is observable."""
 
     def __init__(self) -> None:
         from hexgate.security import DecisionOutcome, Verdict
 
         self.seen_roles: list[str | None] = []
+        self.seen_attributes: list[object] = []
         self._verdict = Verdict(outcome=DecisionOutcome.DENY, reason="recorded")
 
     def evaluate(self, *, role, tool, args, attributes=None, run=None, usage=NO_USAGE):  # type: ignore[no-untyped-def]
         self.seen_roles.append(role)
+        self.seen_attributes.append(attributes)
         return self._verdict
+
+
+@pytest.mark.asyncio
+async def test_enforcer_sees_dict_from_model_bag() -> None:
+    """At the enforcer seam, nothing downstream receives a ``BaseModel``."""
+    from hexgate.security.enforcer import PolicyEnforcer
+
+    engine = _RecordingEngine()
+    enforcer = PolicyEnforcer(engine, agent_name="a")
+    async with HexgateContext(user_id="alice", attributes=CALLER_DICT):
+        enforcer.decide("read_file", {})
+    async with HexgateContext(user_id="alice", attributes=CALLER_MODEL):
+        enforcer.decide("read_file", {})
+    from_dict, from_model = engine.seen_attributes
+    assert from_model == from_dict
+    assert type(from_dict) is dict
+    assert type(from_model) is dict
 
 
 @pytest.mark.asyncio
@@ -359,7 +603,7 @@ async def test_enforcer_forwards_every_role_from_active_context() -> None:
     """Every role reaches the engine, in caller order."""
     from hexgate.security.enforcer import PolicyEnforcer
 
-    engine = _RoleRecordingEngine()
+    engine = _RecordingEngine()
     enforcer = PolicyEnforcer(engine, agent_name="a")
     async with HexgateContext(user_id="alice", user_roles=["billing", "support"]):
         enforcer.decide("read_file", {})
@@ -374,7 +618,7 @@ async def test_enforcer_forwards_none_for_empty_roles() -> None:
     """
     from hexgate.security.enforcer import PolicyEnforcer
 
-    engine = _RoleRecordingEngine()
+    engine = _RecordingEngine()
     enforcer = PolicyEnforcer(engine, agent_name="a")
     async with HexgateContext(user_id="alice"):
         enforcer.decide("read_file", {})
