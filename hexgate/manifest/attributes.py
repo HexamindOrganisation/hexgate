@@ -17,6 +17,7 @@ from typing import Annotated, Literal, NamedTuple, get_args, get_origin
 import typing_extensions
 from pydantic import BaseModel
 
+from hexgate.guards.attach import preserve_stamp_across_copies
 from hexgate.manifest.models import (
     MAX_ATTRIBUTE_DESCRIPTION_CHARS,
     MAX_ATTRIBUTE_ENUM_VALUES,
@@ -296,6 +297,8 @@ def attach_attributes_schema[T](agent: T, source: AttributesSchemaSource | None)
             "on the registered manifest",
             type(agent).__name__,
         )
+        return agent
+    preserve_stamp_across_copies(agent, ATTRIBUTES_SCHEMA_ATTR, schema)
     return agent
 
 

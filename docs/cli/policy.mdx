@@ -253,7 +253,8 @@ $ hexgate policy check --dir .
 
 It reports a capability grant a ceiling makes dead, a duplicate grant, and a
 constraint path no call sets. With `--manifest`, it also reports rules on a tool,
-skill or argument the agent's code doesn't have, as `validate` does.
+skill or argument the agent's code doesn't have, and a `ctx.*` key the agent's
+declared attributes don't name, as `validate` does.
 
 | Flag | What it does |
 |---|---|

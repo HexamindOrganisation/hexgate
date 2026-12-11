@@ -20,15 +20,19 @@ You need four things before writing anything:
   code or its manifest (what the agent registered). Otherwise use the names
   the requester gave, or ask.
 - **The roles**: who calls.
-- **The caller attributes** available as `ctx.*`: the ones the integration
-  really sends, as seen in its audit decisions.
+- **The caller attributes** available as `ctx.*`: first the agent's declared
+  `attributes_schema` in its manifest (`agents_list` returns it as
+  `untrusted_attributes_schema`; its keys are the names to use); otherwise the
+  ones the integration really sends, as seen in its audit decisions; otherwise
+  ask.
 - **The layout**: one file, one file per role under `policies/`, or modules
   (see *Layouts* below). Keep the project's existing layout.
 
 **Never invent a name.** A misspelled tool is silently denied by default, and a
 misspelled argument fails closed. If a name is unknown, ask, or state the
 assumption explicitly. Validating against the agent's manifest flags tool,
-skill and argument names the agent doesn't have.
+skill and argument names the agent doesn't have, and `ctx.*` keys its declared
+attributes don't name.
 
 ## 2. When the policy already exists, record what it allows today
 

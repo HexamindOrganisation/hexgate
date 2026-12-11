@@ -33,6 +33,12 @@ a module). This module runs over a **successfully linked** bundle and reports th
   agent-level guard stance cannot represent.
 - **unknown-skill** — a ``skills:`` rule names a skill the manifest doesn't
   declare. Only checked when a manifest is supplied and lists the skills.
+- **unknown-ctx** — a constraint reads a ``ctx.<key>`` the agent's declared
+  ``attributes_schema`` doesn't name. Only checked when the manifest declares
+  one, and per agent, against that agent's own contract. A typo fails closed
+  (warning), or open under an odd number of ``not`` (error); in a rule on a
+  tool, skill or sub-agent the manifest doesn't list it is at most a warning,
+  and none when another agent's manifest lists it (:meth:`_Contract.ceiling`).
 - **unknown-root** — a constraint path that no call ever sets: its root isn't
   ``args`` / ``ctx`` / ``run`` / ``agent_usage`` / ``user_usage``, or it dots
   into the ``role`` / ``tool`` string. Manifest-free.
@@ -53,6 +59,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any, Literal
 
 from hexgate.runtime.agent_usage import OnUnavailable
@@ -70,6 +77,7 @@ from hexgate.security.linker import (
     resolve_role_map,
 )
 from hexgate.security.models import (
+    AGENT_RUN_TOOL,
     AgentPolicy,
     BaseToolPolicy,
     FileToolPolicy,
@@ -112,6 +120,7 @@ LintCode = Literal[
     "redundant-grant",
     "unknown-agent",
     "unknown-arg",
+    "unknown-ctx",
     "unknown-guard",
     "unknown-reach-target",
     "unknown-root",
@@ -125,6 +134,11 @@ SEVERITY_RANK: dict[Severity, int] = {"error": 0, "warning": 1, "info": 2}
 _ABSENT_ONE = "which the agent's manifest doesn't declare"
 # Why a name is no agent, for the lints checking names against the roster.
 _NOT_AN_AGENT = "not registered, and not a sub-agent any manifest names"
+# The roots a call's arguments and the caller's attributes are read under.
+_ARGS_ROOT = "args"
+_CTX_ROOT = "ctx"
+# How many declared keys an ``unknown-ctx`` message names before "and N more".
+_LISTED_ATTRIBUTES = 20
 # The roots an ``unknown-root`` lint lists, e.g.
 # "args., ctx., run., agent_usage. or user_usage.".
 _ROOT_PREFIXES = (
@@ -194,6 +208,9 @@ def analyze(
         code = _declared(manifest)
         lints += _modules_drift(boundaries, "boundary", code, absent=_ABSENT_ONE)
         lints += _modules_drift(capabilities, "capability", code, absent=_ABSENT_ONE)
+        contract = _contract(manifest)
+        if contract is not None:
+            lints += _modules_unknown_ctx(boundaries, capabilities, contract)
     return sorted(lints, key=lambda lint: SEVERITY_RANK[lint.severity])
 
 
@@ -266,6 +283,10 @@ def analyze_project(
       ``manifests``, any agent registered without one in ``registered_agents``,
       or a sub-agent with none), only the arguments an agent, skill or egress
       rule reads are checked, against what its gate or the egress proxy passes;
+    - ``unknown-ctx`` checks each agent that declares an ``attributes_schema``
+      against its own contract, over the cells it runs (its own, else ``"*"``)
+      and the boundaries; a single ``manifest`` is checked as the agent it
+      names;
     - with ``manifests``, ``unknown-reach-target`` flags an ``agents:`` rule whose
       target is no registered agent and no sub-agent a manifest reaches, and
       ``unknown-agent`` a ``roles`` column naming no registered agent.
@@ -299,6 +320,8 @@ def analyze_project(
             if agent not in roster.registered:
                 lints += _unknown_agent(agent, own_roles, roles, roster)
     lints += _project_lints(boundaries, library, roles, roster)
+    for contract in _contracts(manifest, manifests):
+        lints += _agent_unknown_ctx(contract, boundaries, library, roles)
     return sorted(lints, key=lambda lint: SEVERITY_RANK[lint.severity])
 
 
@@ -1020,9 +1043,17 @@ def _unknown_args(
 ) -> dict[str, Severity]:
     """Each ``args.<x>`` the constraints use that isn't in ``valid_args``, with
     its worst severity over every use (see :func:`_missing_refs`)."""
+    return _unlisted_keys(_ARGS_ROOT, constraints, valid_args, negated)
+
+
+def _unlisted_keys(
+    root: str, constraints: list[str], listed: Collection[str], negated: bool
+) -> dict[str, Severity]:
+    """Each ``<root>.<key>`` the constraints use whose key isn't in ``listed``,
+    with its worst severity over every use (see :func:`_missing_refs`)."""
 
     def unknown(path: tuple[str, ...]) -> str | None:
-        if len(path) < 2 or path[0] != "args" or path[1] in valid_args:
+        if len(path) < 2 or path[0] != root or path[1] in listed:
             return None
         return path[1]
 
@@ -1194,7 +1225,8 @@ def analyze_policy(
 
     Manifest-free: ``guard-divergence``, the ``default``-role exposure lints,
     ``unknown-root`` and ``negated-usage-cap``. With ``manifest``: ``unknown-guard`` / ``ambiguous-guard``
-    and the ``unknown-tool`` / ``unknown-arg`` / ``unknown-skill`` drift.
+    and the ``unknown-tool`` / ``unknown-arg`` / ``unknown-skill`` drift, plus
+    ``unknown-ctx`` when it declares an ``attributes_schema``.
     ``source`` attributes the findings to the file the policy came from.
 
     The drift runs on the resolved form, so it suits a single-file policy. A
@@ -1209,6 +1241,9 @@ def analyze_policy(
     if manifest is not None:
         lints += lint_guards(policy_set, manifest, source=source)
         lints += _resolved_drift(policy_set, manifest, source=source)
+        contract = _contract(manifest)
+        if contract is not None:
+            lints += _resolved_unknown_ctx(policy_set, contract, source=source)
     return sorted(lints, key=lambda lint: SEVERITY_RANK[lint.severity])
 
 
@@ -1358,23 +1393,37 @@ def _unknown_roots(policy_set: PolicySet, *, source: str | None) -> list[PolicyL
     each rule's, a deny's excepted. Each path is reported once, at its worst
     severity (see :func:`_missing_refs`), naming the roles that carry it -- or
     none when every role does, as :func:`_shared_constraint_drift` does."""
+    return [
+        _unknown_root_lint(path, severity, where=where, role=role, source=source)
+        for path, severity, where, role in _role_carriers(
+            policy_set,
+            lambda policy: _unset_paths([(_live_constraints(policy), False)]),
+        )
+    ]
+
+
+def _role_carriers(
+    policy_set: PolicySet,
+    find: Callable[[AgentPolicy], dict[str, Severity]],
+) -> list[tuple[str, Severity, str, str | None]]:
+    """``(name, severity, where, role)`` for each name ``find`` reports over a
+    reported role's policy, at its worst severity. ``where`` names the roles
+    that carry it -- empty when every role does, as a file-level constraint is
+    copied into each -- and ``role`` is the one carrier, if one."""
     roles = _reported_roles(policy_set)
     worst: dict[str, Severity] = {}
     carriers: dict[str, list[str]] = {}
     for role in roles:
-        live = _live_constraints(policy_set.policy_for(role))
-        for path, severity in _unset_paths([(live, False)]).items():
-            _keep_worst(worst, path, severity)
-            carriers.setdefault(path, []).append(role)
-    out: list[PolicyLint] = []
-    for path, severity in sorted(worst.items()):
-        named = carriers[path]
+        for name, severity in find(policy_set.policy_for(role)).items():
+            _keep_worst(worst, name, severity)
+            carriers.setdefault(name, []).append(role)
+    out: list[tuple[str, Severity, str, str | None]] = []
+    for name, severity in sorted(worst.items()):
+        named = carriers[name]
         everywhere = len(named) == len(roles)
         where = "" if everywhere else " in " + ", ".join(f"role {r!r}" for r in named)
         role = named[0] if len(named) == 1 and not everywhere else None
-        out.append(
-            _unknown_root_lint(path, severity, where=where, role=role, source=source)
-        )
+        out.append((name, severity, where, role))
     return out
 
 
@@ -1401,10 +1450,21 @@ def _module_unknown_roots(
 def _unset_paths(groups: Iterable[tuple[list[str], bool]]) -> dict[str, Severity]:
     """Each path no call sets over ``(constraints, negated)`` groups, at its
     worst severity."""
+    return _worst_refs(
+        groups, lambda c, negated: _missing_refs(c, negated, _unset_path)
+    )
+
+
+def _worst_refs(
+    groups: Iterable[tuple[list[str], bool]],
+    find: Callable[[list[str], bool], dict[str, Severity]],
+) -> dict[str, Severity]:
+    """What ``find`` reports over ``(constraints, negated)`` groups, each name
+    at its worst severity."""
     worst: dict[str, Severity] = {}
     for constraints, negated in groups:
-        for path, severity in _missing_refs(constraints, negated, _unset_path).items():
-            _keep_worst(worst, path, severity)
+        for name, severity in find(constraints, negated).items():
+            _keep_worst(worst, name, severity)
     return worst
 
 
@@ -1543,3 +1603,255 @@ def _unset_path(path: tuple[str, ...]) -> str | None:
     if path[0] in PATH_ROOTS or (len(path) == 1 and path[0] in FACTS):
         return None
     return ".".join(path)
+
+
+# ---------------------------------------------------------------------------
+# ``unknown-ctx``: a ``ctx.<key>`` the executing agent's declared contract lacks.
+# Per agent only: an agent without an ``attributes_schema`` is never checked.
+# ---------------------------------------------------------------------------
+
+# The worst ``unknown-ctx`` a rule can raise: full when it runs for the agent,
+# capped when only a key its manifest can't list (an MCP tool) would reach it.
+_FULL: Severity = "error"
+_CAPPED: Severity = "warning"
+
+
+@dataclass(frozen=True)
+class _Surface:
+    """The tools, skills and sub-agents one manifest lists, as rule keys name
+    them."""
+
+    tools: frozenset[str]
+    skills: frozenset[str]
+    reaches: frozenset[str]
+
+    @classmethod
+    def of(cls, manifest: AgentManifest) -> _Surface:
+        return cls(
+            frozenset(tool.name for tool in manifest.tools),
+            frozenset(canonical_skill_name(s.name) for s in manifest.skills or ()),
+            frozenset(ref.name for ref in manifest.subagents or ()),
+        )
+
+    def lists(self, key: str) -> bool:
+        """Whether this manifest lists what a rule on ``key`` governs."""
+        if is_skill_key(key):
+            return key.partition(":")[2] in self.skills
+        target = agent_reach_target(key)
+        if target is not None:
+            return target in self.reaches
+        return key in self.tools
+
+
+@dataclass(frozen=True)
+class _Contract:
+    """The ``ctx.*`` keys one agent declares, what its manifest lists, and what
+    the other known agents' manifests list."""
+
+    agent: str
+    keys: frozenset[str]
+    surface: _Surface
+    others: tuple[_Surface, ...] = ()
+
+    def ceiling(self, key: str) -> Severity | None:
+        """The worst severity a read in a rule on ``key`` gets: full when the
+        rule runs for this agent (admission, egress, or a key its manifest
+        lists); none when another agent's manifest lists the key, as the rule is
+        that agent's; else capped, since a builder can miss what the agent has."""
+        if key == AGENT_RUN_TOOL or key in EGRESS_TOOL_ARGS or self.surface.lists(key):
+            return _FULL
+        if any(other.lists(key) for other in self.others):
+            return None
+        return _CAPPED
+
+    def default_ceiling(self, policy: AgentPolicy) -> Severity:
+        """``default_policy``'s ceiling: full while a listed or egress tool
+        has no rule of its own and so falls through to it, else capped."""
+        reachable = self.surface.tools | EGRESS_TOOL_ARGS.keys()
+        falls_through = not reachable <= policy.effective_tools.keys()
+        return _FULL if falls_through else _CAPPED
+
+    def listing(self, missing: str) -> str:
+        """The declared keys as a message names them, those closest to
+        ``missing`` first so a near-miss is never cut."""
+        if not self.keys:
+            return "no attributes"
+        close = get_close_matches(missing, self.keys, n=_LISTED_ATTRIBUTES)
+        names = close + sorted(self.keys.difference(close))
+        listed = ", ".join(names[:_LISTED_ATTRIBUTES])
+        rest = len(names) - _LISTED_ATTRIBUTES
+        return f"{listed} and {rest} more" if rest > 0 else listed
+
+
+def _contract(
+    manifest: AgentManifest, others: Iterable[AgentManifest] = ()
+) -> _Contract | None:
+    """The caller attributes ``manifest`` declares; ``None`` without a contract.
+    An empty schema is a contract declaring none."""
+    schema = manifest.attributes_schema
+    if schema is None:
+        return None
+    return _Contract(
+        manifest.name,
+        frozenset(schema.attributes),
+        _Surface.of(manifest),
+        tuple(map(_Surface.of, others)),
+    )
+
+
+def _contracts(
+    manifest: AgentManifest | None, manifests: Mapping[str, AgentManifest] | None
+) -> list[_Contract]:
+    """Each agent's contract, aware of the other agents' manifests. A single
+    ``manifest`` is the agent it names, not every agent: a contract never
+    stands for another agent's."""
+    candidates = [*(manifests or {}).values(), *([manifest] if manifest else [])]
+    contracts = (
+        _contract(candidate, candidates[:i] + candidates[i + 1 :])
+        for i, candidate in enumerate(candidates)
+    )
+    return [c for c in contracts if c is not None]
+
+
+def _capped_unknown_ctx(
+    scopes: Iterable[tuple[list[str], bool, Severity | None]], contract: _Contract
+) -> dict[str, Severity]:
+    """Each ``ctx.<key>`` ``contract`` lacks over ``(constraints, negated,
+    ceiling)`` scopes, its severity (see :func:`_missing_refs`) capped at the
+    scope's ceiling, at its worst; a scope without a ceiling is skipped."""
+    worst: dict[str, Severity] = {}
+    for constraints, negated, ceiling in scopes:
+        if ceiling is None:
+            continue
+        found = _unlisted_keys(_CTX_ROOT, constraints, contract.keys, negated)
+        for key, severity in found.items():
+            _keep_worst(worst, key, _capped(severity, ceiling))
+    return worst
+
+
+def _capped(severity: Severity, ceiling: Severity) -> Severity:
+    """The less severe of ``severity`` and ``ceiling``."""
+    return max(severity, ceiling, key=SEVERITY_RANK.__getitem__)
+
+
+def _policy_unknown_ctx(
+    policy: AgentPolicy, contract: _Contract
+) -> dict[str, Severity]:
+    """``unknown-ctx`` severities over one role's live constraints: policy-level
+    ones run on every call, ``default_policy``'s and each rule's are capped by
+    whether they run for this agent (see :class:`_Contract`)."""
+    scopes: list[tuple[list[str], bool, Severity | None]] = [
+        (policy.constraints, False, _FULL)
+    ]
+    if policy.default_policy.mode != "deny":
+        default = policy.default_policy.constraints
+        scopes.append((default, False, contract.default_ceiling(policy)))
+    scopes += [
+        (tp.constraints, False, contract.ceiling(tool))
+        for tool, tp in policy.effective_tools.items()
+        if tp.mode != "deny"
+    ]
+    return _capped_unknown_ctx(scopes, contract)
+
+
+def _resolved_unknown_ctx(
+    policy_set: PolicySet, contract: _Contract, *, source: str | None
+) -> list[PolicyLint]:
+    """``unknown-ctx`` over a resolved policy set: each key once, at its worst
+    severity, naming the roles that carry it (see :func:`_role_carriers`)."""
+    return [
+        _unknown_ctx_lint(
+            key,
+            severity,
+            contract,
+            subject=f"a constraint{where}",
+            source=source,
+            role=role,
+        )
+        for key, severity, where, role in _role_carriers(
+            policy_set, lambda policy: _policy_unknown_ctx(policy, contract)
+        )
+    ]
+
+
+def _agent_unknown_ctx(
+    contract: _Contract,
+    boundaries: list[ModuleContent],
+    library: list[ModuleContent],
+    roles: RoleMatrix | None,
+) -> list[PolicyLint]:
+    """``unknown-ctx`` over the modules the contract's agent runs: the
+    boundaries once, and per role the capabilities of its own cell, else the
+    ``"*"`` cell. A matrix that doesn't resolve for it is reported as a
+    ``link-error`` already."""
+    try:
+        cells = resolve_role_map(roles, library, contract.agent)
+    except LinkError:
+        return []
+    lints = _modules_unknown_ctx(boundaries, [], contract)
+    for role, caps in cells.items():
+        lints += [
+            replace(lint, role=role)
+            for lint in _modules_unknown_ctx([], caps, contract)
+        ]
+    return [replace(lint, agent=contract.agent) for lint in lints]
+
+
+def _modules_unknown_ctx(
+    boundaries: list[ModuleContent],
+    capabilities: list[ModuleContent],
+    contract: _Contract,
+) -> list[PolicyLint]:
+    """``unknown-ctx`` per module, each key once at its worst severity, capped
+    by whether the rule runs for the agent (see :meth:`_Contract.ceiling`); a
+    boundary deny's constraints run under the ``not`` the linker wraps them in."""
+    out: list[PolicyLint] = []
+    for module, tier in _tiered(boundaries, capabilities):
+        worst = _capped_unknown_ctx(
+            (
+                (tp.constraints, _runs_negated(tier, tp.mode), contract.ceiling(tool))
+                for tool, tp in module.policy.effective_tools.items()
+            ),
+            contract,
+        )
+        out += [
+            _unknown_ctx_lint(
+                key,
+                severity,
+                contract,
+                subject=repr(module.name),
+                source=module.source,
+                tier=tier,
+            )
+            for key, severity in sorted(worst.items())
+        ]
+    return out
+
+
+def _unknown_ctx_lint(
+    key: str,
+    severity: Severity,
+    contract: _Contract,
+    *,
+    subject: str,
+    source: str | None,
+    tier: LayerKind | None = None,
+    role: str | None = None,
+) -> PolicyLint:
+    """One ``unknown-ctx``, naming the keys the agent does declare."""
+    message = (
+        f"{subject} reads {_CTX_ROOT}.{key}, which agent {contract.agent!r} "
+        f"doesn't declare; it declares {contract.listing(key)}"
+    )
+    if severity == "error":
+        message += (
+            "; under an odd number of not it is always true, so the rule fails open"
+        )
+    return PolicyLint(
+        code="unknown-ctx",
+        severity=severity,
+        message=message,
+        source=source,
+        tier=tier,
+        role=role,
+    )

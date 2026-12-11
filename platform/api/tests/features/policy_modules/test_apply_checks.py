@@ -72,27 +72,8 @@ async def stored(session):
 @pytest.fixture
 async def guarded_bot(session, monkeypatch):
     """``bot`` registered with its two tools and one guard, ``secret_redactor``."""
-    monkeypatch.setattr(agents_service, "compile_bundle", lambda *_, **__: None)
-    manifest = AgentManifest.model_validate(
-        {
-            "name": "bot",
-            "framework": "hexgate",
-            "tools": [
-                {
-                    "name": t,
-                    "description": t,
-                    "input_schema": {"properties": {}, "required": []},
-                }
-                for t in ("refund", "view")
-            ],
-            "guards": [
-                {"name": "secret_redactor", "position": "before", "kind": "official"}
-            ],
-        }
-    )
-    await agents_service.register_manifest(
-        session, PID, manifest, sign=lambda _: b"sig"
-    )
+    guard = {"name": "secret_redactor", "position": "before", "kind": "official"}
+    await _register_bot(session, monkeypatch, guards=[guard])
 
 
 def _drafts(files: dict[str, str]) -> list[PolicyFileDraft]:
@@ -486,8 +467,8 @@ async def _analyzer_errors(session, header: str, bad: str, **roles: str) -> list
 @pytest.mark.parametrize(
     ("header", "bad", "code"),
     [
-        ("", _BAD, "unknown-root"),  # analyzer.py:1373
-        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py:1460
+        ("", _BAD, "unknown-root"),  # analyzer.py:1424
+        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py:1520
     ],
 )
 @pytest.mark.parametrize(
@@ -801,3 +782,142 @@ async def test_when_lints_reads_the_saved_files_then_their_resolve_runs_off_the_
     resolves = [t for n, t in blocking_threads if n == "resolve_text"]
     assert len(resolves) == 4
     assert threading.get_ident() not in resolves
+
+
+# A caller attribute the bot's declared contract (only `tier`) does not name:
+# read plainly it fails closed (warning), under `not` it fails open (error).
+_TEIR = "tools:\n  refund: {{ mode: allow, constraint: '{}' }}\n"
+_TEIR_PLAIN = _TEIR.format('ctx.teir == "gold"')
+_TEIR_NEGATED = _TEIR.format('not (ctx.teir == "gold")')
+
+
+async def _register_bot(session, monkeypatch, **extra) -> None:
+    monkeypatch.setattr(agents_service, "compile_bundle", lambda *_, **__: None)
+    tools = [
+        {
+            "name": t,
+            "description": t,
+            "input_schema": {"properties": {}, "required": []},
+        }
+        for t in ("refund", "view")
+    ]
+    manifest = AgentManifest.model_validate(
+        {"name": "bot", "framework": "hexgate", "tools": tools, **extra}
+    )
+    await agents_service.register_manifest(
+        session, PID, manifest, sign=lambda _: b"sig"
+    )
+
+
+@pytest.fixture
+async def contract_bot(session, monkeypatch):
+    """``bot`` registered with ``refund`` and ``view``, declaring only ``ctx.tier``."""
+    schema = {"attributes": {"tier": {"type": "string", "required": True}}}
+    await _register_bot(session, monkeypatch, attributes_schema=schema)
+
+
+async def _store_ctx(session, grants: str, **roles: str) -> None:
+    await _store(
+        session, {"policy.yaml": _bot(**roles), "grants.yaml": grants, "ok.yaml": _OK}
+    )
+
+
+@pytest.mark.usefixtures("contract_bot")
+async def test_when_the_draft_reads_an_undeclared_ctx_key_under_not_then_lints_fails(
+    session,
+) -> None:
+    await _store_ctx(session, _GRANTS, support="grants.yaml")
+    check = await _lints_of_files(session, {"grants.yaml": _TEIR_NEGATED})
+    assert check.status == "fail"
+    [new] = [i for i in check.items if i.get("new")]
+    assert (new["code"], new["severity"], new["agent"]) == (
+        "unknown-ctx",
+        "error",
+        "bot",
+    )
+    assert "declares tier" in new["message"]
+
+
+@pytest.mark.usefixtures("contract_bot")
+async def test_when_the_saved_files_already_read_the_undeclared_key_under_not_then_lints_warns(
+    session,
+) -> None:
+    await _store_ctx(session, _TEIR_NEGATED, support="grants.yaml")
+    drafted = _bot(support="grants.yaml", sales="ok.yaml")
+    check = await _lints_of(session, drafted)
+    assert check.status == "warn"
+    assert ("unknown-ctx", "error") in {(i["code"], i["severity"]) for i in check.items}
+    assert not any(i.get("new") for i in check.items)
+
+
+@pytest.mark.usefixtures("contract_bot")
+async def test_when_the_draft_reads_an_undeclared_ctx_key_plainly_then_lints_warns(
+    session,
+) -> None:
+    await _store_ctx(session, _GRANTS, support="grants.yaml")
+    check = await _lints_of_files(session, {"grants.yaml": _TEIR_PLAIN})
+    assert check.status == "warn"
+    assert [(i["code"], i["severity"]) for i in check.items] == [
+        ("unknown-ctx", "warning")
+    ]
+
+
+async def test_when_the_agent_declares_no_contract_then_no_ctx_key_is_linted(
+    session, monkeypatch
+) -> None:
+    await _register_bot(session, monkeypatch)
+    await _store_ctx(session, _GRANTS, support="grants.yaml")
+    check = await _lints_of_files(session, {"grants.yaml": _TEIR_NEGATED})
+    assert "unknown-ctx" not in {i["code"] for i in check.items}
+
+
+@pytest.mark.usefixtures("contract_bot")
+async def test_when_an_unknown_ctx_error_is_carried_by_other_roles_then_its_defect_is_the_same(
+    session,
+) -> None:
+    [one] = await _analyzer_errors(
+        session, "", _TEIR_NEGATED, default="ok.yaml", support="bad.yaml"
+    )
+    [every] = await _analyzer_errors(
+        session, "", _TEIR_NEGATED, default="bad.yaml", support="bad.yaml"
+    )
+    assert one.code == every.code == "unknown-ctx"
+    assert one.message.startswith("a constraint in role 'support' reads ctx.teir")
+    assert _strip_roles(one.message) == every.message
+    assert _defect(one) == _defect(every)
+
+
+async def test_when_the_draft_adds_another_agents_skill_rule_then_this_agents_view_only_warns(
+    session, monkeypatch
+) -> None:
+    tier = {"attributes": {"tier": {"type": "string", "required": True}}}
+    await _register_bot(session, monkeypatch, attributes_schema=tier)
+    hr = AgentManifest.model_validate(
+        {
+            "name": "hr",
+            "framework": "hexgate",
+            "tools": [],
+            "skills": [{"name": "pdf", "description": "p"}],
+            "attributes_schema": {
+                "attributes": {"region": {"type": "string", "required": True}}
+            },
+        }
+    )
+    await agents_service.register_manifest(session, PID, hr, sign=lambda _: b"sig")
+    entry = "agents:\n" + "".join(
+        f"  {a}:\n    roles:\n      support: {{ import: [ g.yaml ] }}\n"
+        for a in ("bot", "hr")
+    )
+    await _store(session, {"policy.yaml": entry, "g.yaml": _OK})
+    drafted = _OK + (
+        "skills:\n  pdf: { mode: allow, constraint: 'not (ctx.region == \"eu\")' }\n"
+    )
+
+    check = await _lints_of_files(session, {"g.yaml": drafted})
+
+    assert check.status == "warn"
+    assert [
+        (i["code"], i["severity"], i["agent"])
+        for i in check.items
+        if i["code"] == "unknown-ctx"
+    ] == [("unknown-ctx", "warning", "bot")]
