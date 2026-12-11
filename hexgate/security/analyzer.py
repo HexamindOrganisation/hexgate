@@ -59,6 +59,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any, Literal
 
 from hexgate.runtime.agent_usage import OnUnavailable
@@ -1670,12 +1671,13 @@ class _Contract:
         falls_through = not reachable <= policy.effective_tools.keys()
         return _FULL if falls_through else _CAPPED
 
-    @property
-    def listing(self) -> str:
-        """The declared keys as a message names them."""
+    def listing(self, missing: str) -> str:
+        """The declared keys as a message names them, those closest to
+        ``missing`` first so a near-miss is never cut."""
         if not self.keys:
             return "no attributes"
-        names = sorted(self.keys)
+        close = get_close_matches(missing, self.keys, n=_LISTED_ATTRIBUTES)
+        names = close + sorted(self.keys.difference(close))
         listed = ", ".join(names[:_LISTED_ATTRIBUTES])
         rest = len(names) - _LISTED_ATTRIBUTES
         return f"{listed} and {rest} more" if rest > 0 else listed
@@ -1839,7 +1841,7 @@ def _unknown_ctx_lint(
     """One ``unknown-ctx``, naming the keys the agent does declare."""
     message = (
         f"{subject} reads {_CTX_ROOT}.{key}, which agent {contract.agent!r} "
-        f"doesn't declare; it declares {contract.listing}"
+        f"doesn't declare; it declares {contract.listing(key)}"
     )
     if severity == "error":
         message += (

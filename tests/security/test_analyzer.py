@@ -2178,7 +2178,7 @@ def test_when_an_undeclared_key_is_read_then_unknown_ctx_by_its_failure_directio
     assert lint.severity == severity
     assert lint.message.startswith(
         "a constraint reads ctx.teir, which agent 'claims' doesn't declare; "
-        "it declares region, tier"
+        "it declares tier, region"
     )
     assert ("fails open" in lint.message) == (severity == "error")
 
@@ -2194,6 +2194,19 @@ def test_when_the_contract_is_empty_or_long_then_the_message_says_so():
     [cut] = _ctx_lints(analyze_policy(ps, manifest=many))
     assert cut.message.endswith("key_19 and 5 more")
     assert "key_20" not in cut.message
+
+
+def test_when_the_contract_is_long_then_a_near_miss_is_listed_first():
+    keys = ["tier", *(f"k{i:02}" for i in range(24))]
+    contract = _manifest(("refund", []), name="claims", attributes=keys)
+
+    [lint] = _ctx_lints(
+        analyze_policy(_ctx_policy('ctx.teir == "x"'), manifest=contract)
+    )
+
+    assert lint.message.endswith(
+        "it declares tier, k00, k01, k02, k03, k04, k05, k06, k07, k08, k09, k10, k11, k12, k13, k14, k15, k16, k17, k18 and 5 more"
+    )
 
 
 def test_when_one_role_reads_an_undeclared_key_then_the_lint_names_that_role():
