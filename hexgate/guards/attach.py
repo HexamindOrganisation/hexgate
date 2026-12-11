@@ -28,7 +28,7 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from hexgate.guards.types import Guard
 
@@ -59,28 +59,49 @@ def attach_guards[T](agent: T, guards: "Sequence[Guard] | None") -> T:
             type(agent).__name__,
         )
         return agent
-    _preserve_stamp_across_clone(agent, stamp)
+    preserve_stamp_across_copies(agent, GUARDS_ATTR, stamp)
     return agent
 
 
-def _preserve_stamp_across_clone(agent: object, guards: "tuple[Guard, ...]") -> None:
-    """Make the stamp survive ``agent.clone()`` (OpenAI Agents).
+# The methods that hand back a copy of an agent object without its private
+# attributes: OpenAI ``Agent.clone`` (``dataclasses.replace``) and LangGraph
+# ``Pregel.copy``, which ``with_config`` goes through and rebuilds via ``__init__``.
+_COPY_METHODS = ("clone", "copy")
 
-    The stamp is a plain instance attribute, so ``Agent.clone()`` / ``dataclasses.replace``
-    rebuild from the declared fields and drop it — and since the runtime now reads the
-    stamp, a cloned agent would silently run **unguarded**. Wrap ``clone`` so a clone
-    re-stamps (recursively). Only agents that expose ``clone`` (OpenAI) are touched;
-    best-effort — a failure to override leaves cloning as-is rather than raising.
+
+def preserve_stamp_across_copies(agent: object, attr: str, stamp: object) -> None:
+    """Make the ``attr`` stamp survive the copy methods ``agent`` exposes.
+
+    The stamp is a plain instance attribute, so a copy drops it: a cloned agent
+    would run unguarded and register without its declared contract. Each copy
+    method is wrapped to re-stamp its result (recursively); two stamps on one
+    agent wrap in layers, each re-stamping its own. Best-effort: a method that
+    can't be overridden is left as-is rather than raising.
     """
-    original = getattr(agent, "clone", None)
-    if not callable(original):
-        return
+    for name in _COPY_METHODS:
+        original = getattr(agent, name, None)
+        if callable(original):
+            _restamp_copies(agent, name, original, attr, stamp)
 
-    def _clone(*args: object, **kwargs: object) -> object:
-        return attach_guards(original(*args, **kwargs), guards)
+
+def _restamp_copies(
+    agent: object,
+    name: str,
+    original: Callable[..., object],
+    attr: str,
+    stamp: object,
+) -> None:
+    def _copy(*args: object, **kwargs: object) -> object:
+        copied = original(*args, **kwargs)
+        try:
+            setattr(copied, attr, stamp)
+        except Exception:  # noqa: BLE001 — a stamp failure must never break a copy
+            return copied
+        preserve_stamp_across_copies(copied, attr, stamp)
+        return copied
 
     try:
-        agent.clone = _clone  # type: ignore[attr-defined]
+        setattr(agent, name, _copy)
     except Exception:  # noqa: BLE001
         pass
 

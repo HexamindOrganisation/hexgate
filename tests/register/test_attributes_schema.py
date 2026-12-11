@@ -582,6 +582,43 @@ def test_create_manifest_reads_the_stamp() -> None:
     assert manifest.attributes_schema == normalize_attributes_schema(CallerAttributes)
 
 
+def test_clone_preserves_the_attributes_schema() -> None:
+    agent = attach_attributes_schema(_openai_agent(), CallerAttributes)
+    expected = normalize_attributes_schema(CallerAttributes)
+
+    clone = agent.clone(instructions="y")
+
+    assert read_attributes_schema(clone) == expected
+    assert read_attributes_schema(clone.clone()) == expected
+    assert create_manifest(clone).attributes_schema == expected
+
+
+def test_clone_keeps_both_the_guards_and_the_attributes_schema() -> None:
+    from hexgate.guards.attach import attach_guards, read_guards
+
+    guard = object()
+    agent = attach_guards(_openai_agent(), [guard])
+    attach_attributes_schema(agent, CallerAttributes)
+
+    for clone in (agent.clone(), agent.clone().clone()):
+        assert read_guards(clone) == (guard,)
+        assert read_attributes_schema(clone) == normalize_attributes_schema(
+            CallerAttributes
+        )
+
+
+def test_langgraph_with_config_preserves_the_attributes_schema() -> None:
+    app = attach_attributes_schema(_langgraph_agent(), CallerAttributes)
+
+    configured = app.with_config(recursion_limit=5)
+
+    assert configured.config["recursion_limit"] == 5
+    assert read_attributes_schema(configured) == normalize_attributes_schema(
+        CallerAttributes
+    )
+    assert read_attributes_schema(configured.with_config(tags=["t"])) is not None
+
+
 def test_override_wins_over_the_stamp_with_a_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
