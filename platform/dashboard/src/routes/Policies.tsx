@@ -293,11 +293,15 @@ export function PoliciesPage() {
     : storedMatrix.isError
       ? null
       : storedMatrix.data;
-  const lints = useMemo(
-    () =>
-      usePreviewData ? (preview.data?.lints ?? []) : (check.data?.lints ?? []),
-    [usePreviewData, preview.data, check.data],
-  );
+  // While the open file has unsaved edits, its lints are the preview's (kept
+  // from the last one while the next computes). A draft that doesn't parse
+  // gets no preview: it shows its parse error alone, never the saved
+  // version's lints, which describe text no longer there.
+  const activeDirty = active !== null && dirtyKeys.has(active);
+  const lints = useMemo(() => {
+    if (activeDirty && !draftParses) return [];
+    return (usePreviewData ? preview.data : check.data)?.lints ?? [];
+  }, [activeDirty, draftParses, usePreviewData, preview.data, check.data]);
   // Only a link error means the policy doesn't compose. Other error-severity
   // findings (a guard typo) still leave a composed policy to inspect and test.
   const resolves = lints.every((l) => l.code !== "link-error");

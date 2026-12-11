@@ -9,7 +9,7 @@
  * is a one-line passthrough to `<CodeMirror onChange={onChange} />`,
  * which @uiw/react-codemirror tests on its own.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 
 import { importFacts } from "@/lib/imports";
@@ -25,6 +25,49 @@ describe("PolicyEditor", () => {
     // about the exact DOM shape — only that the text reaches the document.
     expect(container.textContent).toContain("version: 1");
     expect(container.textContent).toContain("roles: {}");
+  });
+
+  it("shows diagnostics known from its first render", () => {
+    // Opening the page again: the lints come from the cache, already there
+    // when the editor mounts, before its view exists.
+    const { container } = render(
+      <PolicyEditor
+        value={"a: 1\n"}
+        onChange={() => {}}
+        diagnostics={[{ line: 1, role: null, tool: null, message: "bad" }]}
+      />,
+    );
+    expect(container.querySelector(".cm-lintRange")).not.toBeNull();
+    expect(container.querySelector(".cm-lint-marker")).not.toBeNull();
+  });
+
+  it("keeps the diagnostics' underline when the wrapper reconfigures", () => {
+    // @uiw/react-codemirror reconfigures the editor whenever a prop such as
+    // `onChange` changes identity, which the page's does on every render. A
+    // lint state added on the fly by `setDiagnostics` was dropped by that,
+    // so the underline vanished a moment after it showed.
+    const diagnostics = [{ line: 1, role: null, tool: null, message: "bad" }];
+    // Mounted first, the lints arriving after, as from the server.
+    const { container, rerender } = render(
+      <PolicyEditor value={"a: 1\n"} onChange={() => {}} />,
+    );
+    rerender(
+      <PolicyEditor
+        value={"a: 1\n"}
+        onChange={() => {}}
+        diagnostics={diagnostics}
+      />,
+    );
+    expect(container.querySelector(".cm-lintRange")).not.toBeNull();
+    // The page renders again: a new `onChange`, the same lints.
+    rerender(
+      <PolicyEditor
+        value={"a: 1\n"}
+        onChange={() => {}}
+        diagnostics={diagnostics}
+      />,
+    );
+    expect(container.querySelector(".cm-lintRange")).not.toBeNull();
   });
 
   it("renders the lint gutter so diagnostics have somewhere to anchor", () => {
@@ -104,9 +147,64 @@ describe("PolicyEditor", () => {
           onOpenImport={() => {}}
         />,
       );
-      expect(
-        container.querySelector(".cm-import-error")?.getAttribute("title"),
-      ).toBe("No file at caps/a.yaml");
+      expect(container.querySelector(".cm-import-error")).not.toBeNull();
+      // Its reason is a lint: a red underline and a gutter dot.
+      expect(container.querySelector(".cm-lintRange-error")?.textContent).toBe(
+        "caps/a.yaml",
+      );
+      expect(container.querySelector(".cm-lint-marker-error")).not.toBeNull();
+    });
+
+    it("lint a refused import along with the server's lints", () => {
+      const { container } = render(
+        <PolicyEditor
+          value={`${doc}tools:\n  t: {}\n`}
+          onChange={() => {}}
+          importFrom="policy.yaml"
+          onOpenImport={() => {}}
+          diagnostics={[
+            {
+              role: null,
+              tool: "t",
+              line: 3,
+              message: "unknown tool t",
+              severity: "warning",
+            },
+          ]}
+        />,
+      );
+      expect(container.querySelector(".cm-lintRange-error")).not.toBeNull();
+      expect(container.querySelector(".cm-lintRange-warning")).not.toBeNull();
+    });
+
+    it("keep the import marks, and the editor, when marking a server lint throws", () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const broken = { role: null, tool: null, line: 1 } as {
+        role: null;
+        tool: null;
+        line: number;
+        message: string;
+      };
+      Object.defineProperty(broken, "message", {
+        get() {
+          throw new Error("a shape it doesn't expect");
+        },
+      });
+      const { container } = render(
+        <PolicyEditor
+          value={doc}
+          onChange={() => {}}
+          importFrom="policy.yaml"
+          onOpenImport={() => {}}
+          diagnostics={[broken]}
+        />,
+      );
+      expect(container.querySelector(".cm-editor")).not.toBeNull();
+      expect(container.querySelector(".cm-lintRange-error")?.textContent).toBe(
+        "caps/a.yaml",
+      );
+      expect(console.error).toHaveBeenCalled();
+      vi.restoreAllMocks();
     });
   });
 });
