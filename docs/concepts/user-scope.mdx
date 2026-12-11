@@ -50,12 +50,22 @@ async with HexgateContext(
         ...
 ```
 
-The bag can also be a Pydantic model. It's dumped to the same dict on construction, so
-policies see no difference, and the model's own validation catches a wrong type before
-the agent runs. Fields left at `None` are omitted, keys are the field names, and only
-declared fields are sent (computed fields and `extra` keys are not):
+The bag can also be a Pydantic model. It's dumped to the same dict on construction or
+assignment, so policies see no difference, and the model's own validation catches a wrong
+type before the agent runs. Keys are the field names, and only the model's own fields are
+sent: computed fields, `extra` keys and `Field(exclude=True)` fields are not. Enum members
+are sent as their values. A field left at `None` is omitted, but any other default is
+always sent, so default a field to `None` if it should be absent when unknown. Custom
+serializers still run: a `@field_serializer` changes the value sent, and a
+`@model_serializer` decides the keys as well. A `RootModel` is refused; pass a dict
+instead.
 
 ```python
+from typing import Literal
+
+from pydantic import BaseModel
+
+
 class CallerAttributes(BaseModel):
     department: Literal["finance", "hr", "ops"]
     clearance_level: int

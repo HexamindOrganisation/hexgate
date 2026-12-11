@@ -381,7 +381,7 @@ def test_model_bag_equals_equivalent_dict_bag() -> None:
 
 
 def test_model_bag_omits_unset_optional_fields() -> None:
-    """An optional left at ``None`` is an absent key, so policies fail closed on it."""
+    """An optional left at ``None`` is an absent key, exactly as if a dict bag left it out."""
     ctx = HexgateContext(user_id="a", attributes=CALLER_MODEL)
     assert "region" not in ctx.attributes
 

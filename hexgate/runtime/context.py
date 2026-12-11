@@ -148,7 +148,7 @@ class HexgateContext(BaseModel):
     @classmethod
     def _dump_attributes_model(cls, value: Any) -> Any:
         """A model bag is reduced to the dict a plain bag would give: declared fields only,
-        keyed by field name, with unset optionals dropped."""
+        keyed by field name, with ``None``-valued fields dropped and enum members as values."""
         if isinstance(value, RootModel):
             raise ValueError(
                 f"{type(value).__name__} is a RootModel, which declares no attribute fields; "
