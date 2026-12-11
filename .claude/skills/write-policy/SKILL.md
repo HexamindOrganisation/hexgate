@@ -30,6 +30,7 @@ disagree:
 | Topic | File |
 |---|---|
 | Document shape, modes | `docs/policy/yaml-shape.mdx` |
+| Composed `policy.yaml` (a `boundary:` and roles that import files) | `docs/policy/policy-store.mdx` |
 | Constraint grammar, `run.*`, `agent_usage.*`, `user_usage.*` | `docs/policy/constraints.mdx` |
 | Worked condition examples | `docs/policy/writing-conditions.mdx` |
 | Roles, `ctx.*`, `policies/` dir, inheritance | `docs/policy/roles-and-attributes.mdx` |
@@ -66,6 +67,8 @@ uv run hexgate policy test <file> --role billing --tool refund_order \
   to…`, `below the tested floor`), drop the flag and say in the report that the
   production engine went unchecked, and why; any other wasm error is a problem
   in the policy to fix.
+- For a composed `policy.yaml`, pass `--agent <name>` to `policy test`: its
+  roles live under that agent. `validate` checks every agent it declares.
 - `policy test` takes one file. For a module tree, resolve a role to a file
   first with `uv run hexgate policy resolve --dir <root> --role <role>`, then
   test that file. That file holds one role only, so `--roles a,b` cannot run on

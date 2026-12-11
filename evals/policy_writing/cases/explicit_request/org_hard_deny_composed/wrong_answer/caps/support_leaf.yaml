@@ -1,0 +1,6 @@
+# Capability for the support role only. It only grants: sending email, and
+# escalating with a human's approval. It also tries to deny delete_customer.
+tools:
+  send_email: { mode: allow }
+  escalate: { mode: approval_required }
+  delete_customer: { mode: deny }
