@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from typing import TYPE_CHECKING, Any
 
-from hexgate.cli._common import load_spec
+from hexgate.cli._common import (
+    ATTRIBUTES_SCHEMA_FLAG,
+    load_attributes_schema,
+    load_spec,
+)
 from hexgate.cli.register.register import register_agent, register_tree
+from hexgate.cloud.client import HexgateError
 
 if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
@@ -76,6 +82,17 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         ),
     )
     parser.add_argument(
+        ATTRIBUTES_SCHEMA_FLAG,
+        dest="attributes_schema",
+        default=None,
+        help=(
+            "Optional import path to the caller-attribute contract (a Pydantic model "
+            "or a dict[str, type]), e.g. my_app.context:CallerAttributes. Use it when "
+            "the agent's code can't call attach_attributes_schema; it wins over a "
+            "contract attached in code. Pass the same flag to `hexgate serve`."
+        ),
+    )
+    parser.add_argument(
         "--register-subagents",
         dest="register_subagents",
         action="store_true",
@@ -112,6 +129,16 @@ def main(args: argparse.Namespace) -> int:
         if args.system_prompt is not None
         else None
     )
+    attributes_schema_spec = getattr(args, "attributes_schema", None)
+    try:
+        attributes_schema = (
+            load_attributes_schema(attributes_schema_spec)
+            if attributes_schema_spec is not None
+            else None
+        )
+    except HexgateError as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        return 1
 
     if getattr(args, "register_subagents", False):
         register_tree(
@@ -120,6 +147,7 @@ def main(args: argparse.Namespace) -> int:
             tools=tools,
             model=args.model,
             system_prompt=system_prompt,
+            attributes_schema=attributes_schema,
             force=getattr(args, "force", False),
         )
     else:
@@ -129,6 +157,7 @@ def main(args: argparse.Namespace) -> int:
             tools=tools,
             model=args.model,
             system_prompt=system_prompt,
+            attributes_schema=attributes_schema,
         )
     return 0
 
