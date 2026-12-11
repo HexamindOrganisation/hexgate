@@ -72,27 +72,8 @@ async def stored(session):
 @pytest.fixture
 async def guarded_bot(session, monkeypatch):
     """``bot`` registered with its two tools and one guard, ``secret_redactor``."""
-    monkeypatch.setattr(agents_service, "compile_bundle", lambda *_, **__: None)
-    manifest = AgentManifest.model_validate(
-        {
-            "name": "bot",
-            "framework": "hexgate",
-            "tools": [
-                {
-                    "name": t,
-                    "description": t,
-                    "input_schema": {"properties": {}, "required": []},
-                }
-                for t in ("refund", "view")
-            ],
-            "guards": [
-                {"name": "secret_redactor", "position": "before", "kind": "official"}
-            ],
-        }
-    )
-    await agents_service.register_manifest(
-        session, PID, manifest, sign=lambda _: b"sig"
-    )
+    guard = {"name": "secret_redactor", "position": "before", "kind": "official"}
+    await _register_bot(session, monkeypatch, guards=[guard])
 
 
 def _drafts(files: dict[str, str]) -> list[PolicyFileDraft]:
@@ -486,8 +467,8 @@ async def _analyzer_errors(session, header: str, bad: str, **roles: str) -> list
 @pytest.mark.parametrize(
     ("header", "bad", "code"),
     [
-        ("", _BAD, "unknown-root"),  # analyzer.py:1412
-        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py:1497
+        ("", _BAD, "unknown-root"),  # analyzer.py:1420
+        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py:1516
     ],
 )
 @pytest.mark.parametrize(

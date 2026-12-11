@@ -130,7 +130,8 @@ SEVERITY_RANK: dict[Severity, int] = {"error": 0, "warning": 1, "info": 2}
 _ABSENT_ONE = "which the agent's manifest doesn't declare"
 # Why a name is no agent, for the lints checking names against the roster.
 _NOT_AN_AGENT = "not registered, and not a sub-agent any manifest names"
-# The root ``ctx.*`` caller attributes are read under.
+# The roots a call's arguments and the caller's attributes are read under.
+_ARGS_ROOT = "args"
 _CTX_ROOT = "ctx"
 # How many declared keys an ``unknown-ctx`` message names before "and N more".
 _LISTED_ATTRIBUTES = 20
@@ -205,8 +206,7 @@ def analyze(
         lints += _modules_drift(capabilities, "capability", code, absent=_ABSENT_ONE)
         contract = _contract(manifest)
         if contract is not None:
-            lints += _modules_unknown_ctx(boundaries, "boundary", contract)
-            lints += _modules_unknown_ctx(capabilities, "capability", contract)
+            lints += _modules_unknown_ctx(boundaries, capabilities, contract)
     return sorted(lints, key=lambda lint: SEVERITY_RANK[lint.severity])
 
 
@@ -316,8 +316,8 @@ def analyze_project(
             if agent not in roster.registered:
                 lints += _unknown_agent(agent, own_roles, roles, roster)
     lints += _project_lints(boundaries, library, roles, roster)
-    for agent, contract in _contracts(manifest, manifests).items():
-        lints += _agent_unknown_ctx(agent, contract, boundaries, library, roles)
+    for contract in _contracts(manifest, manifests):
+        lints += _agent_unknown_ctx(contract, boundaries, library, roles)
     return sorted(lints, key=lambda lint: SEVERITY_RANK[lint.severity])
 
 
@@ -1039,9 +1039,17 @@ def _unknown_args(
 ) -> dict[str, Severity]:
     """Each ``args.<x>`` the constraints use that isn't in ``valid_args``, with
     its worst severity over every use (see :func:`_missing_refs`)."""
+    return _unlisted_keys(_ARGS_ROOT, constraints, valid_args, negated)
+
+
+def _unlisted_keys(
+    root: str, constraints: list[str], listed: Collection[str], negated: bool
+) -> dict[str, Severity]:
+    """Each ``<root>.<key>`` the constraints use whose key isn't in ``listed``,
+    with its worst severity over every use (see :func:`_missing_refs`)."""
 
     def unknown(path: tuple[str, ...]) -> str | None:
-        if len(path) < 2 or path[0] != "args" or path[1] in valid_args:
+        if len(path) < 2 or path[0] != root or path[1] in listed:
             return None
         return path[1]
 
@@ -1438,10 +1446,21 @@ def _module_unknown_roots(
 def _unset_paths(groups: Iterable[tuple[list[str], bool]]) -> dict[str, Severity]:
     """Each path no call sets over ``(constraints, negated)`` groups, at its
     worst severity."""
+    return _worst_refs(
+        groups, lambda c, negated: _missing_refs(c, negated, _unset_path)
+    )
+
+
+def _worst_refs(
+    groups: Iterable[tuple[list[str], bool]],
+    find: Callable[[list[str], bool], dict[str, Severity]],
+) -> dict[str, Severity]:
+    """What ``find`` reports over ``(constraints, negated)`` groups, each name
+    at its worst severity."""
     worst: dict[str, Severity] = {}
     for constraints, negated in groups:
-        for path, severity in _missing_refs(constraints, negated, _unset_path).items():
-            _keep_worst(worst, path, severity)
+        for name, severity in find(constraints, negated).items():
+            _keep_worst(worst, name, severity)
     return worst
 
 
@@ -1617,14 +1636,11 @@ def _contract(manifest: AgentManifest) -> _Contract | None:
 
 def _contracts(
     manifest: AgentManifest | None, manifests: Mapping[str, AgentManifest] | None
-) -> dict[str, _Contract]:
-    """Each agent's contract, by name. A single ``manifest`` is the agent it
-    names, not every agent: a contract never stands for another agent's."""
-    by_name = dict(manifests or {})
-    if manifest is not None:
-        by_name[manifest.name] = manifest
-    contracts = {name: _contract(m) for name, m in by_name.items()}
-    return {name: c for name, c in contracts.items() if c is not None}
+) -> list[_Contract]:
+    """Each agent's contract. A single ``manifest`` is the agent it names, not
+    every agent: a contract never stands for another agent's."""
+    candidates = [*(manifests or {}).values(), *([manifest] if manifest else [])]
+    return [c for c in map(_contract, candidates) if c is not None]
 
 
 def _unknown_ctx(
@@ -1632,13 +1648,7 @@ def _unknown_ctx(
 ) -> dict[str, Severity]:
     """Each ``ctx.<key>`` the constraints read that ``contract`` lacks, with its
     worst severity over every use (see :func:`_missing_refs`)."""
-
-    def unknown(path: tuple[str, ...]) -> str | None:
-        if len(path) < 2 or path[0] != _CTX_ROOT or path[1] in contract.keys:
-            return None
-        return path[1]
-
-    return _missing_refs(constraints, negated, unknown)
+    return _unlisted_keys(_CTX_ROOT, constraints, contract.keys, negated)
 
 
 def _resolved_unknown_ctx(
@@ -1662,43 +1672,44 @@ def _resolved_unknown_ctx(
 
 
 def _agent_unknown_ctx(
-    agent: str,
     contract: _Contract,
     boundaries: list[ModuleContent],
     library: list[ModuleContent],
     roles: RoleMatrix | None,
 ) -> list[PolicyLint]:
-    """``unknown-ctx`` over the modules ``agent`` runs: the boundaries once, and
-    per role the capabilities of its own cell, else the ``"*"`` cell. A matrix
-    that doesn't resolve for it is reported as a ``link-error`` already."""
+    """``unknown-ctx`` over the modules the contract's agent runs: the
+    boundaries once, and per role the capabilities of its own cell, else the
+    ``"*"`` cell. A matrix that doesn't resolve for it is reported as a
+    ``link-error`` already."""
     try:
-        cells = resolve_role_map(roles, library, agent)
+        cells = resolve_role_map(roles, library, contract.agent)
     except LinkError:
         return []
-    lints = _modules_unknown_ctx(boundaries, "boundary", contract)
-    lints = [replace(lint, agent=agent) for lint in lints]
+    lints = _modules_unknown_ctx(boundaries, [], contract)
     for role, caps in cells.items():
         lints += [
-            replace(lint, role=role, agent=agent)
-            for lint in _modules_unknown_ctx(caps, "capability", contract)
+            replace(lint, role=role)
+            for lint in _modules_unknown_ctx([], caps, contract)
         ]
-    return lints
+    return [replace(lint, agent=contract.agent) for lint in lints]
 
 
 def _modules_unknown_ctx(
-    modules: list[ModuleContent], tier: LayerKind, contract: _Contract
+    boundaries: list[ModuleContent],
+    capabilities: list[ModuleContent],
+    contract: _Contract,
 ) -> list[PolicyLint]:
     """``unknown-ctx`` per module, each key once at its worst severity; a
     boundary deny's constraints run under the ``not`` the linker wraps them in."""
     out: list[PolicyLint] = []
-    for module in modules:
-        worst: dict[str, Severity] = {}
-        for tp in module.policy.effective_tools.values():
-            negated = _runs_negated(tier, tp.mode)
-            for key, severity in _unknown_ctx(
-                tp.constraints, contract, negated
-            ).items():
-                _keep_worst(worst, key, severity)
+    for module, tier in _tiered(boundaries, capabilities):
+        worst = _worst_refs(
+            (
+                (tp.constraints, _runs_negated(tier, tp.mode))
+                for tp in module.policy.effective_tools.values()
+            ),
+            lambda c, negated: _unknown_ctx(c, contract, negated),
+        )
         out += [
             _unknown_ctx_lint(
                 key,
