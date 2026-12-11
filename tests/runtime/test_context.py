@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+from enum import Enum, IntEnum, StrEnum
 from typing import Literal
 
 import pytest
@@ -435,6 +436,86 @@ def test_model_bag_with_unsupported_value_raises() -> None:
         HexgateContext(user_id="a", attributes=Ratio(ratio=2.5))
     with pytest.raises(ValidationError):
         HexgateContext(user_id="a", attributes=Nested(caller=Ratio(ratio=1)))
+
+    class Scale(Enum):
+        HALF = 2.5
+
+    class Scaled(BaseModel):
+        scale: Scale
+
+    with pytest.raises(ValidationError):
+        HexgateContext(user_id="a", attributes=Scaled(scale=Scale.HALF))
+
+
+class Clearance(Enum):
+    LOW = 1
+    HIGH = 3
+
+
+class Region(StrEnum):
+    EU = "eu"
+
+
+class Tier(IntEnum):
+    GOLD = 2
+
+
+class Flag(Enum):
+    ON = True
+
+
+class EnumCaller(BaseModel):
+    clearance: Clearance
+    region: Region
+    tier: Tier
+    flag: Flag
+    regions: list[Region]
+
+
+def test_model_bag_sends_enum_values() -> None:
+    """Enum members are sent as their values, the same bag a caller would write by hand."""
+    caller = EnumCaller(
+        clearance=Clearance.LOW,
+        region=Region.EU,
+        tier=Tier.GOLD,
+        flag=Flag.ON,
+        regions=[Region.EU],
+    )
+    ctx = HexgateContext(user_id="a", attributes=caller)
+    assert ctx.attributes == {
+        "clearance": 1,
+        "region": "eu",
+        "tier": 2,
+        "flag": True,
+        "regions": ["eu"],
+    }
+    assert type(ctx.attributes["clearance"]) is int
+
+
+@pytest.mark.parametrize(
+    "constraint", ["ctx.clearance != 1", "ctx.clearance not in [1]", "ctx.clearance >= 3"]
+)
+@pytest.mark.parametrize("member", list(Clearance))
+def test_enum_model_bag_decides_like_its_value(constraint: str, member: Clearance) -> None:
+    """A non-str enum must not reach ``ctx.*`` as a string, or ``!=`` allows the wrong caller."""
+    from hexgate.security import AgentPolicy, PolicySet
+    from hexgate.security.enforcer import PolicyEnforcer
+
+    class ClearanceCaller(BaseModel):
+        clearance: Clearance
+
+    policy = AgentPolicy.model_validate(
+        {
+            "default_policy": {"mode": "deny"},
+            "tools": {"t": {"mode": "allow", "constraints": [constraint]}},
+        }
+    )
+    enforcer = PolicyEnforcer(PolicySet({"default": policy}), agent_name="a")
+    decisions = []
+    for bag in (ClearanceCaller(clearance=member), {"clearance": member.value}):
+        with HexgateContext(user_id="u", attributes=bag).sync_scope():
+            decisions.append(enforcer.decide("t", {}).allowed)
+    assert decisions[0] == decisions[1]
 
 
 def test_model_bag_is_isolated_from_later_mutation() -> None:

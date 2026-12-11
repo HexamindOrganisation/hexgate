@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
@@ -58,6 +59,17 @@ def reset_current_tool_use_context(token: Token[ToolUseContext | None]) -> None:
 
 
 ContextAttributeValue = str | int | bool | list[str]
+_SEQUENCE_TYPES = (list, tuple, set, frozenset)
+
+
+def _enum_values(value: Any) -> Any:
+    """Replace enum members with their values, so ``Clearance.LOW`` reaches policy as ``1``,
+    not as the ``'1'`` the ``str`` branch of :data:`ContextAttributeValue` would coerce it to."""
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, _SEQUENCE_TYPES):
+        return [_enum_values(item) for item in value]
+    return value
 
 
 class HexgateContext(BaseModel):
@@ -129,11 +141,12 @@ class HexgateContext(BaseModel):
         """A model bag is reduced to the dict a plain bag would give: declared fields only,
         keyed by field name, with unset optionals dropped."""
         if isinstance(value, BaseModel):
-            return value.model_dump(
+            dumped = value.model_dump(
                 by_alias=False,
                 exclude_none=True,
                 include=set(type(value).model_fields),
             )
+            return {key: _enum_values(item) for key, item in dumped.items()}
         return value
 
     # Stack of shadowed values (supports nested scopes). We save/restore via
