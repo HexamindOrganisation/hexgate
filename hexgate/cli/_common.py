@@ -802,15 +802,15 @@ def add_attributes_schema_flag(
 def load_attributes_schema(spec: str | None) -> AttributesSchema | None:
     """Load and normalize a ``--attributes-schema module:attr`` target, or ``None``.
 
-    The target is a Pydantic model class or a ``dict[str, type]``. A contract
-    ``ctx.*`` cannot carry raises :class:`HexgateError` naming the flag and spec.
+    The target is a Pydantic model class or a ``dict[str, type]``. A spec that
+    doesn't resolve, or a contract ``ctx.*`` cannot carry, raises
+    :class:`HexgateError` naming the flag and spec.
     """
     if spec is None:
         return None
     from hexgate.manifest.attributes import normalize_attributes_schema
 
-    source = load_spec(spec)
     try:
-        return normalize_attributes_schema(source)
-    except (TypeError, ValueError) as exc:
+        return normalize_attributes_schema(load_spec(spec))
+    except (ImportError, AttributeError, TypeError, ValueError) as exc:
         raise HexgateError(f"{ATTRIBUTES_SCHEMA_FLAG} {spec}: {exc}") from exc

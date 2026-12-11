@@ -31,6 +31,11 @@ SCHEMA_SPEC = f"{__name__}:CallerAttributes"
 BAD_SCHEMA_SPEC = f"{__name__}:BadAttributes"
 EXPECTED_KEYS = {"department", "clearance_level"}
 SERVE_RUNTIME = object()
+UNRESOLVABLE_SCHEMA_SPECS = {
+    "no_colon": "CallerAttributes",
+    "missing_module": "hexgate_no_such_module:CallerAttributes",
+    "missing_attr": f"{__name__}:NoSuchAttributes",
+}
 
 
 class CallerAttributes(BaseModel):
@@ -181,6 +186,17 @@ def test_load_attributes_schema_rejects_unsupported_type() -> None:
         load_attributes_schema(BAD_SCHEMA_SPEC)
     assert "--attributes-schema" in str(excinfo.value)
     assert BAD_SCHEMA_SPEC in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "spec", UNRESOLVABLE_SCHEMA_SPECS.values(), ids=UNRESOLVABLE_SCHEMA_SPECS.keys()
+)
+def test_load_attributes_schema_rejects_unresolvable_spec(spec: str) -> None:
+    """A typo in the spec names the flag instead of raising a bare import error."""
+    with pytest.raises(HexgateError) as excinfo:
+        load_attributes_schema(spec)
+    assert "--attributes-schema" in str(excinfo.value)
+    assert spec in str(excinfo.value)
 
 
 def test_serve_after_register_keeps_the_contract(
