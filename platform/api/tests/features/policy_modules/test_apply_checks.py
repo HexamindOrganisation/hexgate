@@ -467,8 +467,8 @@ async def _analyzer_errors(session, header: str, bad: str, **roles: str) -> list
 @pytest.mark.parametrize(
     ("header", "bad", "code"),
     [
-        ("", _BAD, "unknown-root"),  # analyzer.py:1423
-        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py:1519
+        ("", _BAD, "unknown-root"),  # analyzer.py:1424
+        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py:1520
     ],
 )
 @pytest.mark.parametrize(
@@ -885,3 +885,39 @@ async def test_when_an_unknown_ctx_error_is_carried_by_other_roles_then_its_defe
     assert one.message.startswith("a constraint in role 'support' reads ctx.teir")
     assert _strip_roles(one.message) == every.message
     assert _defect(one) == _defect(every)
+
+
+async def test_when_the_draft_adds_another_agents_skill_rule_then_this_agents_view_only_warns(
+    session, monkeypatch
+) -> None:
+    tier = {"attributes": {"tier": {"type": "string", "required": True}}}
+    await _register_bot(session, monkeypatch, attributes_schema=tier)
+    hr = AgentManifest.model_validate(
+        {
+            "name": "hr",
+            "framework": "hexgate",
+            "tools": [],
+            "skills": [{"name": "pdf", "description": "p"}],
+            "attributes_schema": {
+                "attributes": {"region": {"type": "string", "required": True}}
+            },
+        }
+    )
+    await agents_service.register_manifest(session, PID, hr, sign=lambda _: b"sig")
+    entry = "agents:\n" + "".join(
+        f"  {a}:\n    roles:\n      support: {{ import: [ g.yaml ] }}\n"
+        for a in ("bot", "hr")
+    )
+    await _store(session, {"policy.yaml": entry, "g.yaml": _OK})
+    drafted = _OK + (
+        "skills:\n  pdf: { mode: allow, constraint: 'not (ctx.region == \"eu\")' }\n"
+    )
+
+    check = await _lints_of_files(session, {"g.yaml": drafted})
+
+    assert check.status == "warn"
+    assert [
+        (i["code"], i["severity"], i["agent"])
+        for i in check.items
+        if i["code"] == "unknown-ctx"
+    ] == [("unknown-ctx", "warning", "bot")]

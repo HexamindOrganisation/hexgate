@@ -2219,27 +2219,146 @@ def test_when_a_resolved_deny_reads_an_undeclared_key_then_no_ctx_is_linted():
     assert _ctx_lints(analyze_policy(ps, manifest=_CONTRACTED)) == []
 
 
-def test_when_a_rule_is_on_a_tool_the_agent_lacks_then_its_ctx_is_not_linted():
+_FAILS_OPEN = "not (ctx.teir == true)"
+
+
+def _ctx_rule(block):
+    return load_policy_set_from_dict({"tools": {"refund": {"mode": "allow"}}, **block})
+
+
+def test_when_a_rule_is_on_a_tool_the_manifest_lacks_then_its_ctx_is_at_most_a_warning():
     ps = load_policy_set_from_dict(
         {
             "constraints": ['ctx.regoin == "eu"'],
             "tools": {
                 "refund": {"mode": "allow"},
-                "wire": {"mode": "allow", "constraints": ["not (ctx.teir == true)"]},
+                "search_records": {"mode": "allow", "constraints": [_FAILS_OPEN]},
             },
         }
     )
 
-    [lint] = _ctx_lints(analyze_policy(ps, manifest=_CONTRACTED))
+    lints = _ctx_lints(analyze_policy(ps, manifest=_CONTRACTED))
 
-    assert lint.message.startswith("a constraint reads ctx.regoin")
+    assert sorted((lint.message.split(",")[0], lint.severity) for lint in lints) == [
+        ("a constraint reads ctx.regoin", "warning"),
+        ("a constraint reads ctx.teir", "warning"),
+    ]
 
 
-def test_when_a_module_rule_is_on_a_tool_the_agent_lacks_then_its_ctx_is_not_linted():
+def test_when_a_module_rule_is_on_a_tool_the_manifest_lacks_then_its_ctx_is_at_most_a_warning():
     boundary = _mod("org", "boundary", {"wire": _deny(['ctx.teir == "x"'])})
     cap = _mod("grants", "capability", {"wire": _allow(['ctx.regoin == "eu"'])})
 
-    assert _ctx_lints(check([boundary], [cap], manifest=_CONTRACTED)) == []
+    lints = _ctx_lints(check([boundary], [cap], manifest=_CONTRACTED))
+
+    assert sorted((lint.tier, lint.severity) for lint in lints) == [
+        ("boundary", "warning"),
+        ("capability", "warning"),
+    ]
+
+
+def test_when_another_agents_manifest_lists_the_tool_then_its_rule_is_not_linted():
+    boundary = _mod("org", "boundary", {"wire": _deny(['ctx.teir == "x"'])})
+    payments = _manifest(("wire", []), name="payments", attributes=["teir"])
+
+    lints = check_project(
+        [boundary], [], None, manifests={"claims": _CONTRACTED, "payments": payments}
+    )
+
+    assert _ctx_lints(lints) == []
+
+
+@pytest.mark.parametrize(
+    ("block", "listed"),
+    [
+        (
+            {"skills": {"pdf": {"mode": "allow", "constraints": [_FAILS_OPEN]}}},
+            {"skills": ["pdf"]},
+        ),
+        (
+            {
+                "agents": {
+                    "helper": {
+                        "mode": "allow",
+                        "via": ["tool"],
+                        "constraints": [_FAILS_OPEN],
+                    }
+                }
+            },
+            {"subagents": ["helper"]},
+        ),
+    ],
+    ids=["skill", "reach"],
+)
+def test_when_a_skill_or_reach_rule_reads_an_undeclared_key_then_its_listing_grades_it(
+    block, listed
+):
+    ps = _ctx_rule(block)
+    unlisted = _CONTRACTED
+    own = _manifest(("refund", []), name="claims", attributes=["tier"], **listed)
+    other = _manifest(name="hr", attributes=["teir"], **listed)
+
+    [capped] = _ctx_lints(analyze_policy(ps, manifest=unlisted))
+    [full] = _ctx_lints(analyze_policy(ps, manifest=own))
+    assert (capped.severity, full.severity) == ("warning", "error")
+
+    module = ModuleContent(
+        name="g",
+        kind="capability",
+        policy=AgentPolicy.model_validate(block),
+        source="g.yaml",
+        content_hash="hash-g",
+    )
+    roles = {"default": {"*": AgentBinding(capabilities=("g",))}}
+    lints = check_project(
+        [], [module], roles, manifests={"claims": unlisted, "hr": other}
+    )
+    assert _ctx_lints(lints) == []
+
+
+@pytest.mark.parametrize("key", ["admission", "net.http_request"])
+def test_when_an_admission_or_egress_rule_reads_an_undeclared_key_then_it_is_never_capped(
+    key,
+):
+    rule = {"mode": "allow", "constraints": [_FAILS_OPEN]}
+    block = {key: rule} if key == "admission" else {"tools": {key: rule}}
+    [lint] = _ctx_lints(
+        analyze_policy(load_policy_set_from_dict(block), manifest=_CONTRACTED)
+    )
+    assert lint.severity == "error"
+
+
+@pytest.mark.parametrize(
+    ("tools", "severity"),
+    [
+        ({}, "error"),
+        ({"refund": {"mode": "allow"}}, "error"),
+        (
+            {
+                "refund": {"mode": "allow"},
+                "net.http_request": {"mode": "deny"},
+                "net.tcp_connect": {"mode": "deny"},
+            },
+            "warning",
+        ),
+    ],
+    ids=[
+        "a tool falls through",
+        "egress falls through",
+        "nothing listed falls through",
+    ],
+)
+def test_when_default_policy_reads_an_undeclared_key_then_fall_through_grades_it(
+    tools, severity
+):
+    ps = load_policy_set_from_dict(
+        {
+            "default_policy": {"mode": "allow", "constraints": [_FAILS_OPEN]},
+            "tools": tools,
+        }
+    )
+    [lint] = _ctx_lints(analyze_policy(ps, manifest=_CONTRACTED))
+    assert lint.severity == severity
 
 
 def test_when_a_module_reads_an_undeclared_key_then_its_tier_grades_it():
