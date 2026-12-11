@@ -150,6 +150,16 @@ def test_nullable_or_defaulted_field_is_not_required(
     assert spec.type == expected_type
 
 
+def test_enum_order_does_not_depend_on_the_typing_cache() -> None:
+    """``typing`` caches ``Optional[Literal[...]]`` by unordered equality, so an
+    earlier spelling elsewhere decides what ``get_args`` returns."""
+    _ = Optional[Literal["zeta", "alpha"]]  # noqa: UP045 — the cached spelling
+    spec = normalize_attributes_schema(
+        {"tier": Optional[Literal["alpha", "zeta"]]}  # noqa: UP045
+    ).attributes["tier"]
+    assert spec.enum == ["alpha", "zeta"]
+
+
 def test_description_is_carried() -> None:
     spec = normalize_attributes_schema(CallerAttributes).attributes["department"]
     assert spec.description == "Org unit"
@@ -312,7 +322,7 @@ def test_long_enum_is_truncated(caplog: pytest.LogCaptureFixture) -> None:
     values = tuple(f"v{i}" for i in range(MAX_ATTRIBUTE_ENUM_VALUES + 5))
     with caplog.at_level(logging.WARNING):
         spec = normalize_attributes_schema({"tier": Literal[values]}).attributes["tier"]
-    assert spec.enum == list(values[:MAX_ATTRIBUTE_ENUM_VALUES])
+    assert spec.enum == sorted(values)[:MAX_ATTRIBUTE_ENUM_VALUES]
     assert any("cap" in r.message for r in caplog.records)
 
 

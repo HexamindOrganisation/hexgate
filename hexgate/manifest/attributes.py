@@ -170,7 +170,7 @@ def _base_type(key: str, annotation: object) -> tuple[AttributeType, list[str] |
     if origin is list and len(args) == 1 and _unwrap(args[0]) is str:
         return _STRING_ARRAY, None
     if origin is Literal and all(isinstance(value, str) for value in args):
-        return _STRING_ENUM, list(args)
+        return _STRING_ENUM, sorted(args)
     raise _unsupported(key, annotation)
 
 
