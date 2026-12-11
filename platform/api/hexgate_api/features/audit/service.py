@@ -17,6 +17,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from collections import deque
 from collections.abc import Sequence
+from typing import Final
 
 from clickhouse_connect.driver.client import Client
 
@@ -837,6 +838,17 @@ _MILLIS_PER_SECOND = 1000
 # otherwise return one row per id.
 OBSERVED_KEYS_MAX = 200
 
+# Each run holds its reduced bag in memory until GROUP BY ends; past these
+# limits the read spills to disk or fails with a 503 rather than exhausting
+# the server.
+_MIB = 1024 * 1024
+_CONTEXT_ATTRIBUTES_TIMEOUT_SECONDS = 30
+_CONTEXT_ATTRIBUTES_QUERY_SETTINGS: Final = {
+    "max_memory_usage": 1024 * _MIB,
+    "max_bytes_before_external_group_by": 512 * _MIB,
+    "max_execution_time": _CONTEXT_ATTRIBUTES_TIMEOUT_SECONDS,
+}
+
 
 def _observed_type_sql(raw_value: str) -> str:
     """SQL mapping one raw JSON value onto an ``ObservedAttributeType`` name."""
@@ -853,8 +865,19 @@ def _observed_type_sql(raw_value: str) -> str:
     )
 
 
+def _key_types_sql(bag: str) -> str:
+    return (
+        f"arrayMap(kv -> (kv.1, {_observed_type_sql('kv.2')}), "
+        f"JSONExtractKeysAndValuesRaw({bag}))"
+    )
+
+
 def _runs_sql(where_sql: str) -> str:
-    """One row per run: its latest readable bag. Values stay inside ``bag``.
+    """One row per run: its latest readable bag, reduced to key → type pairs.
+
+    The bag is reduced on every row, before ``argMax``, so a run carries
+    ``key_types`` rather than its whole bag through the aggregation, and no
+    value leaves this subquery.
 
     ``run_ref``, not ``run_id``: ClickHouse substitutes a SELECT alias into
     the same SELECT's expressions, so shadowing ``run_id`` would nest an
@@ -862,7 +885,7 @@ def _runs_sql(where_sql: str) -> str:
     ``argMax`` so a trailing truncated bag doesn't hide an earlier readable one."""
     return (
         f"SELECT {_RUN_KEY_SQL} AS run_key, "
-        "argMax(attributes, occurred_at) AS bag, "
+        f"argMax({_key_types_sql('attributes')}, occurred_at) AS key_types, "
         "max(occurred_at) AS last_at, "
         "any(run_id) AS run_ref "
         "FROM policy_decision "
@@ -889,10 +912,9 @@ def _keys_sql(where_sql: str) -> str:
         "SELECT attr_key, groupUniqArray(observed) AS types, "
         "uniqExact(run_key) AS runs, max(last_at) AS last_seen "
         "FROM ("
-        "SELECT run_key, last_at, attr.1 AS attr_key, "
-        f"{_observed_type_sql('attr.2')} AS observed "
+        "SELECT run_key, last_at, attr.1 AS attr_key, attr.2 AS observed "
         f"FROM ({_runs_sql(where_sql)}) "
-        "ARRAY JOIN JSONExtractKeysAndValuesRaw(bag) AS attr"
+        "ARRAY JOIN key_types AS attr"
         ") "
         "GROUP BY attr_key "
         "ORDER BY runs DESC, attr_key ASC "
@@ -902,9 +924,7 @@ def _keys_sql(where_sql: str) -> str:
 
 def _recent_sql(where_sql: str) -> str:
     return (
-        "SELECT run_ref, last_at, "
-        f"arrayMap(kv -> (kv.1, {_observed_type_sql('kv.2')}), "
-        "JSONExtractKeysAndValuesRaw(bag)) AS key_types "
+        "SELECT run_ref, last_at, key_types "
         f"FROM ({_runs_sql(where_sql)}) "
         "ORDER BY last_at DESC, run_key DESC "
         "LIMIT {lim:UInt32}"
@@ -956,15 +976,18 @@ def context_attributes_seen(
         "trunc_size": _TRUNCATION_SIZE_KEY,
     }
 
+    settings = _CONTEXT_ATTRIBUTES_QUERY_SETTINGS
     runs_total, runs_without_attributes, unparsable_rows = client.query(
-        _counts_sql(where_sql), parameters=params
+        _counts_sql(where_sql), parameters=params, settings=settings
     ).result_rows[0]
     runs_total = int(runs_total)
     key_rows = client.query(
-        _keys_sql(where_sql), parameters={**params, "lim": OBSERVED_KEYS_MAX + 1}
+        _keys_sql(where_sql),
+        parameters={**params, "lim": OBSERVED_KEYS_MAX + 1},
+        settings=settings,
     ).result_rows
     recent_rows = client.query(
-        _recent_sql(where_sql), parameters={**params, "lim": limit}
+        _recent_sql(where_sql), parameters={**params, "lim": limit}, settings=settings
     ).result_rows
 
     return {

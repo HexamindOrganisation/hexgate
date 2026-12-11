@@ -145,6 +145,21 @@ def test_no_query_selects_a_raw_bag(issued: list[tuple[str, dict]]) -> None:
         assert not re.search(r"\b(bag|attributes)\b", leftover), leftover
 
 
+def test_runs_carry_key_types_not_bags(issued: list[tuple[str, dict]]) -> None:
+    """A whole bag per run held through GROUP BY costs GiBs on a busy agent."""
+    for sql, _ in issued[_KEYS:]:
+        assert "argMax(attributes" not in sql
+        assert "AS key_types" in sql
+
+
+def test_every_query_is_bounded() -> None:
+    fake = MagicMock()
+    _queue(fake)
+    _seen(fake)
+    for call in fake.query.call_args_list:
+        assert call.kwargs["settings"] == audit._CONTEXT_ATTRIBUTES_QUERY_SETTINGS
+
+
 def test_truncation_marker_keys_bind_from_constants(
     issued: list[tuple[str, dict]],
 ) -> None:
