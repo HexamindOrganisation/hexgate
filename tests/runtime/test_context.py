@@ -20,7 +20,14 @@ from typing import Literal
 
 import pytest
 from biscuit_auth import BiscuitBuilder, KeyPair
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, computed_field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    ValidationError,
+    computed_field,
+)
 
 from hexgate.agents import factory
 from hexgate.cloud.client import HexgateClient, HexgateConfig
@@ -516,6 +523,21 @@ def test_enum_model_bag_decides_like_its_value(constraint: str, member: Clearanc
         with HexgateContext(user_id="u", attributes=bag).sync_scope():
             decisions.append(enforcer.decide("t", {}).allowed)
     assert decisions[0] == decisions[1]
+
+
+@pytest.mark.parametrize(
+    "bag",
+    [
+        RootModel[dict[str, str]]({"department": "finance"}),
+        RootModel[CallerAttributes](CALLER_MODEL),
+        RootModel[list[str]](["eu"]),
+    ],
+    ids=["dict-root", "model-root", "list-root"],
+)
+def test_model_bag_rejects_root_model(bag: RootModel) -> None:  # type: ignore[type-arg]
+    """A RootModel has no attribute fields, so it is refused rather than sent as an empty bag."""
+    with pytest.raises(ValidationError, match="RootModel"):
+        HexgateContext(user_id="a", attributes=bag)
 
 
 def test_model_bag_is_isolated_from_later_mutation() -> None:

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, RootModel, field_validator
 
 from hexgate.runtime.workspace import Workspace
 
@@ -140,6 +140,11 @@ class HexgateContext(BaseModel):
     def _dump_attributes_model(cls, value: Any) -> Any:
         """A model bag is reduced to the dict a plain bag would give: declared fields only,
         keyed by field name, with unset optionals dropped."""
+        if isinstance(value, RootModel):
+            raise ValueError(
+                f"{type(value).__name__} is a RootModel, which declares no attribute fields; "
+                "pass a BaseModel with one field per attribute, or a dict"
+            )
         if isinstance(value, BaseModel):
             dumped = value.model_dump(
                 by_alias=False,
