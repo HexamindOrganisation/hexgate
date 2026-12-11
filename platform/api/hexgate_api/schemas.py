@@ -1121,6 +1121,21 @@ class GuardDefinition(BaseModel):
     plugin_id: Optional[str] = None
 
 
+class AttributeSpec(BaseModel):
+    """One declared caller attribute, mirroring ``AttributeSpec`` in the SDK."""
+
+    type: Literal["string", "integer", "boolean", "array[string]"]
+    required: bool
+    enum: Optional[list[str]] = None
+    description: Optional[str] = None
+
+
+class AttributesSchema(BaseModel):
+    """The ``ctx.*`` contract an agent declares, mirroring the SDK's ``AttributesSchema``."""
+
+    attributes: dict[str, AttributeSpec] = Field(default_factory=dict)
+
+
 class AgentManifest(BaseModel):
     """Schema for the manifest of an agent."""
 
@@ -1140,6 +1155,9 @@ class AgentManifest(BaseModel):
     # None — not [] — when the agent declares no guards, same hash-continuity reason
     # (exclude_none); matches the SDK's GuardManifest/AgentManifest.guards default.
     guards: Optional[list[GuardDefinition]] = None
+    # None — not an empty schema — when the agent declares no contract, same
+    # hash-continuity reason (exclude_none); an empty schema means "sends none".
+    attributes_schema: Optional[AttributesSchema] = None
 
 
 class RegisterAgentRequest(BaseModel):
