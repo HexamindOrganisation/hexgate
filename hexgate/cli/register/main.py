@@ -7,7 +7,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from hexgate.cli._common import (
-    ATTRIBUTES_SCHEMA_FLAG,
+    add_attributes_schema_flag,
     load_attributes_schema,
     load_spec,
 )
@@ -81,17 +81,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
             "string or a path to a .md / .txt / .jinja file (loaded as text)."
         ),
     )
-    parser.add_argument(
-        ATTRIBUTES_SCHEMA_FLAG,
-        dest="attributes_schema",
-        default=None,
-        help=(
-            "Optional import path to the caller-attribute contract (a Pydantic model "
-            "or a dict[str, type]), e.g. my_app.context:CallerAttributes. Use it when "
-            "the agent's code can't call attach_attributes_schema; it wins over a "
-            "contract attached in code. Pass the same flag to `hexgate serve`."
-        ),
-    )
+    add_attributes_schema_flag(parser, other_command="serve")
     parser.add_argument(
         "--register-subagents",
         dest="register_subagents",
@@ -129,12 +119,9 @@ def main(args: argparse.Namespace) -> int:
         if args.system_prompt is not None
         else None
     )
-    attributes_schema_spec = getattr(args, "attributes_schema", None)
     try:
-        attributes_schema = (
-            load_attributes_schema(attributes_schema_spec)
-            if attributes_schema_spec is not None
-            else None
+        attributes_schema = load_attributes_schema(
+            getattr(args, "attributes_schema", None)
         )
     except HexgateError as exc:
         print(f"✗ {exc}", file=sys.stderr)

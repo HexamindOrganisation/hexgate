@@ -41,8 +41,8 @@ from websockets.exceptions import ConnectionClosed
 
 from hexgate.bootstrap import bootstrap
 from hexgate.cli._common import (
-    ATTRIBUTES_SCHEMA_FLAG,
     AgentRuntime,
+    add_attributes_schema_flag,
     build_approval_handler,
     build_runtime_from_local_agent,
     load_attributes_schema,
@@ -632,16 +632,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         default=None,
         help="Optional description for the registered manifest.",
     )
-    parser.add_argument(
-        ATTRIBUTES_SCHEMA_FLAG,
-        dest="attributes_schema",
-        default=None,
-        help=(
-            "Optional import path to the caller-attribute contract (a Pydantic model "
-            "or a dict[str, type]), e.g. my_app.context:CallerAttributes. Wins over "
-            "a contract attached in code. Pass the same flag to `hexgate register`."
-        ),
-    )
+    add_attributes_schema_flag(parser, other_command="register")
     parser.add_argument(
         "--approval-mode",
         choices=("ask", "auto-approve", "auto-deny"),
@@ -719,11 +710,8 @@ def main(args: argparse.Namespace) -> int:
         approval_handler = RelayApprovalHandler()
 
     try:
-        attributes_schema_spec = getattr(args, "attributes_schema", None)
-        attributes_schema = (
-            load_attributes_schema(attributes_schema_spec)
-            if attributes_schema_spec is not None
-            else None
+        attributes_schema = load_attributes_schema(
+            getattr(args, "attributes_schema", None)
         )
         runtime = build_runtime_from_local_agent(
             settings,

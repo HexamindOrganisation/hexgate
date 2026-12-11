@@ -17,6 +17,7 @@ from rich.console import Console
 from hexgate.cli import serve
 from hexgate.cli.serve import ServeContext, _context_from_payload
 from hexgate.cli.state import ChatState
+from hexgate.manifest.models import AttributesSchema
 from hexgate.runtime import HexgateContext, get_current_context
 
 # ---------------------------------------------------------------------------
@@ -1071,57 +1072,9 @@ def test_serve_parser_exposes_no_bind_subagents_flag() -> None:
 
 
 # ---------------------------------------------------------------------------
-# --attributes-schema on serve
+# --attributes-schema on serve (the flag itself is tested with register's, in
+# tests/register/test_attributes_schema_flag.py)
 # ---------------------------------------------------------------------------
-
-from pydantic import BaseModel  # noqa: E402  — section-scoped
-
-from hexgate.manifest.models import AttributesSchema  # noqa: E402  — section-scoped
-
-
-class BadAttributes(BaseModel):
-    score: float
-
-
-def test_serve_and_register_parsers_expose_attributes_schema_flag() -> None:
-    """Both commands take the flag, defaulting to None, so neither can drop it."""
-    from hexgate.cli import _build_parser
-
-    parser = _build_parser()
-    spec = "my_app.context:CallerAttributes"
-    assert parser.parse_args(["serve", "mod:attr"]).attributes_schema is None
-    assert (
-        parser.parse_args(
-            ["serve", "mod:attr", "--attributes-schema", spec]
-        ).attributes_schema
-        == spec
-    )
-    assert parser.parse_args(["register", "--agent", "m:a"]).attributes_schema is None
-    assert (
-        parser.parse_args(
-            ["register", "--agent", "m:a", "--attributes-schema", spec]
-        ).attributes_schema
-        == spec
-    )
-
-
-def test_build_runtime_passes_attributes_schema_to_create_manifest(
-    _patched_runtime_deps: dict[str, Any],
-) -> None:
-    """The loaded contract reaches the manifest serve registers."""
-    schema = AttributesSchema(attributes={})
-
-    build_runtime_from_local_agent(
-        _stub_settings(),
-        agent_obj=object(),
-        description=None,
-        approval_handler=None,
-        auto_register=True,
-        attributes_schema=schema,
-        console=Console(),
-    )
-
-    assert _patched_runtime_deps["attributes_schema"] is schema
 
 
 def test_build_runtime_register_tree_reuses_root_manifest_with_schema(
@@ -1153,34 +1106,3 @@ def test_build_runtime_register_tree_reuses_root_manifest_with_schema(
     kwargs = captured["register_tree_kwargs"]
     assert "manifest" in kwargs
     assert "attributes_schema" not in kwargs
-
-
-def test_serve_main_bad_attributes_schema_exits_cleanly(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An unsupported contract exits 1 before anything is registered."""
-    import argparse
-
-    built: list[bool] = []
-    monkeypatch.setattr(serve, "bootstrap", lambda: _stub_settings())
-    monkeypatch.setattr(
-        serve,
-        "build_runtime_from_local_agent",
-        lambda *a, **k: built.append(True),
-    )
-    real_load_spec = serve.load_spec
-    monkeypatch.setattr(
-        serve,
-        "load_spec",
-        lambda spec: object() if spec == "agent:obj" else real_load_spec(spec),
-    )
-    args = argparse.Namespace(
-        agent_spec="agent:obj",
-        description=None,
-        approval_mode="auto-deny",
-        no_auto_register=False,
-        attributes_schema=f"{__name__}:BadAttributes",
-    )
-
-    assert serve.main(args) == 1
-    assert built == []

@@ -15,7 +15,7 @@ import pytest
 from pydantic import BaseModel
 from rich.console import Console
 
-from hexgate.cli import _common
+from hexgate.cli import _build_parser, _common, serve
 from hexgate.cli._common import (
     build_runtime_from_local_agent,
     load_attributes_schema,
@@ -132,6 +132,41 @@ def test_register_bad_attributes_schema_exits_cleanly(
     assert main_mod.main(_ns(attributes_schema=BAD_SCHEMA_SPEC)) == 1
     assert _register_calls == {}
     assert BAD_SCHEMA_SPEC in capsys.readouterr().err
+
+
+def test_serve_main_bad_attributes_schema_exits_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unsupported contract exits 1 before serve registers anything."""
+    built: list[bool] = []
+    monkeypatch.setattr(serve, "bootstrap", lambda: None)
+    monkeypatch.setattr(serve, "load_spec", lambda spec: object())
+    monkeypatch.setattr(
+        serve, "build_runtime_from_local_agent", lambda *a, **k: built.append(True)
+    )
+    args = argparse.Namespace(
+        agent_spec="x:y",
+        description=None,
+        approval_mode="auto-deny",
+        no_auto_register=False,
+        attributes_schema=BAD_SCHEMA_SPEC,
+    )
+
+    assert serve.main(args) == 1
+    assert built == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["serve", "x:y"], ["register", "--agent", "x:y"]],
+    ids=["serve", "register"],
+)
+def test_parsers_expose_attributes_schema_flag(argv: list[str]) -> None:
+    """Both commands take the flag, defaulting to None, so neither can drop it."""
+    parser = _build_parser()
+    assert parser.parse_args(argv).attributes_schema is None
+    flagged = parser.parse_args([*argv, "--attributes-schema", SCHEMA_SPEC])
+    assert flagged.attributes_schema == SCHEMA_SPEC
 
 
 def test_load_attributes_schema_rejects_unsupported_type() -> None:
