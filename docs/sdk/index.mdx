@@ -10,6 +10,7 @@ symbol links to the guide where it's used in context.
 from hexgate import (
     create_agent,
     agent_tool,
+    attach_attributes_schema,
     enforce_policy,
     create_manifest,
     AgentManifest,
@@ -37,6 +38,7 @@ from hexgate import (
 | `SkillDefinition` | One skill in a manifest: `name`, `description`, `source`, `resources`, `allowed_tools`, `additional_tools`, `content_hash`. See [skills](/concepts/skills). |
 | `SkillResources` | The files a skill bundles, by name. |
 | `attach_guards(agent, guards)` | Stamp a guard list onto a framework agent so its manifest declares them. See [guards](/concepts/guards#declaring-guards-in-the-manifest). |
+| `attach_attributes_schema(agent, schema)` | Declare the caller attributes (`ctx.*` keys) a framework agent is sent, so its manifest carries them. See [declaring caller attributes](#declaring-caller-attributes). |
 
 ## Sub-agents
 
@@ -85,6 +87,74 @@ governs which sub-agents an agent may reach.
 |---|---|
 | `HexgateContext(user_id, user_roles=[…], session_id=…, ttl_seconds=…, attributes={…})` | Per-request scope context manager — every role in `user_roles` is a decision input (most permissive wins). See [user scope](/concepts/user-scope). |
 | `ContextAttributeValue` | The type an entry of `attributes` may take: `str`, `int`, `bool` or `list[str]`. These are what `ctx.*` constraints read. |
+
+## Declaring caller attributes
+
+An agent can declare which caller attributes it is sent: the keys a policy can read
+through `ctx.*`. The declaration goes on the agent's manifest, so whoever writes the
+policy sees the same vocabulary the code sends. Declare it with a Pydantic model:
+
+```python
+from typing import Literal
+
+from agents import Agent
+from pydantic import BaseModel, Field
+
+from hexgate import HexgateContext, attach_attributes_schema, create_agent
+
+
+class CallerAttributes(BaseModel):
+    department: Literal["finance", "hr", "ops"] = Field(description="Org unit, from the IdP")
+    clearance_level: int = Field(description="0-5, from the HR system")
+    region: str
+    beta_features: list[str] = []
+
+
+# A Hexgate-built agent
+agent, handler = create_agent(..., attributes_schema=CallerAttributes)
+
+# An agent built directly with a framework (here OpenAI Agents; ADK, Pydantic-AI and
+# LangGraph agents work the same way)
+agent = attach_attributes_schema(Agent(name="claims", tools=[...]), CallerAttributes)
+
+async with HexgateContext(
+    user_id="alice",
+    attributes={"department": "finance", "clearance_level": 3, "region": "EU"},
+):
+    ...
+```
+
+A plain `dict[str, type]` works too: `{"department": str, "clearance_level": int}`.
+It carries no descriptions and no defaults, so every key is required unless its type
+is `X | None`: `beta_features: list[str] = []` in a model is not required, while
+`{"beta_features": list[str]}` is.
+
+- **Accepted types** map to the four `ContextAttributeValue` shapes: `str`, `int`,
+  `bool`, `list[str]`.
+  - A `Literal` or an `Enum` counts by its values. String values become a list of
+    allowed values. Integer values (`Literal[1, 2]`, an `IntEnum`) are declared as
+    `integer`, and `Literal[True]` as `boolean`.
+  - A `list`, `set`, `tuple` or `Sequence` of strings (or of string `Literal`s or
+    `Enum`s) is declared as `list[str]`.
+  - `X | None`, `Literal["a", None]` and a field with a default are declared as not
+    required.
+  - `Annotated[...]` and `type X = ...` aliases are unwrapped.
+  - Any other type (`float`, `str | int`, a nested model, `dict`) raises a `TypeError`
+    where the contract is attached.
+- **Fields with `Field(exclude=True)` are left out**, since a model dump never sends them.
+- **Caps.** More than 100 attributes raises a `ValueError`. A `Literal` or `Enum` with
+  more than 100 string values is declared as a plain string, without its allowed
+  values, and a description is truncated to 500 characters. Both log a warning.
+- **No contract and an empty one are different.** Without `attributes_schema` the
+  manifest has no contract. An empty model or `{}` declares that the agent is sent no
+  attributes.
+- **No runtime effect.** The contract is not checked against the attributes a request
+  sends. It is unrelated to `create_agent(context_schema=...)`, LangGraph's runtime
+  context.
+- **The contract is per agent; sub-agents declare their own.**
+- `hexgate register`, `hexgate serve` and `register_agent` all read it off the agent.
+  `register_agent(agent, attributes_schema=...)` overrides it, with a warning when the
+  two differ.
 
 ## Platform client
 
