@@ -273,7 +273,7 @@ describe("FileTree", () => {
         agents: ["admin_bot", "support_bot"],
         selected: agentPolicyTab("support_bot"),
       });
-      expect(screen.getByText("Agents' own policies")).toBeInTheDocument();
+      expect(screen.getByText("Generated policies")).toBeInTheDocument();
       const support = screen.getByRole("button", { name: "support_bot" });
       expect(support.className).toContain("bg-primary/10");
       fireEvent.click(screen.getByRole("button", { name: "admin_bot" }));
@@ -296,7 +296,7 @@ describe("FileTree", () => {
         agentPoliciesEnforced: null,
       });
       expect(
-        screen.getByRole("button", { name: /Agents' own policies/ }),
+        screen.getByRole("button", { name: /Generated policies/ }),
       ).toHaveAttribute("aria-expanded", "false");
       expect(
         screen.queryByRole("img", { name: /Enforced|Not enforced/ }),
@@ -305,7 +305,7 @@ describe("FileTree", () => {
 
     it("shows nothing with no agent", () => {
       renderTree();
-      expect(screen.queryByText("Agents' own policies")).toBeNull();
+      expect(screen.queryByText("Generated policies")).toBeNull();
     });
   });
 });

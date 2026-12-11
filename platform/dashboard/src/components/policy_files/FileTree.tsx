@@ -317,7 +317,7 @@ function AgentPolicies({
             open && "rotate-90",
           )}
         />
-        <span className="truncate">Agents&apos; own policies</span>
+        <span className="truncate">Generated policies</span>
         {enforced !== null && (
           <AgentPolicyStatus enforced={enforced} className="ml-auto" />
         )}

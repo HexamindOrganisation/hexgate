@@ -446,7 +446,7 @@ describe("PoliciesPage on a classic project", () => {
 
   /** The group's toggle, named by its title and its dot. */
   const group = () =>
-    screen.getByRole("button", { name: /Agents' own policies/ });
+    screen.getByRole("button", { name: /Generated policies/ });
 
   it("marks them enforced, open, on a classic project", async () => {
     stubFetch(classicRoutes());
@@ -502,7 +502,7 @@ describe("PoliciesPage on a classic project", () => {
     renderWithProviders(<PoliciesPage />);
     await screen.findByRole(
       "button",
-      { name: /Agents' own policies/ },
+      { name: /Generated policies/ },
       { timeout: 5000 },
     );
     expect(group()).toHaveAttribute("aria-expanded", "false");
