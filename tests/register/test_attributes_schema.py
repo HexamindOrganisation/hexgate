@@ -172,6 +172,14 @@ def test_mapping_form_matches_the_model_form() -> None:
     assert all(spec.description is None for spec in from_mapping.attributes.values())
 
 
+def test_excluded_field_is_not_declared() -> None:
+    class M(BaseModel):
+        department: str
+        internal_note: str = Field(exclude=True)
+
+    assert list(normalize_attributes_schema(M).attributes) == ["department"]
+
+
 type _Department = Literal["finance", "hr"]
 type _Name = str
 _NonEmpty = Annotated[str, StringConstraints(min_length=1)]

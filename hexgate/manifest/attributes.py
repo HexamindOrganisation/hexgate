@@ -88,6 +88,7 @@ def _entries_of(source: object) -> list[_Entry]:
                 description=field.description,
             )
             for name, field in source.model_fields.items()
+            if not field.exclude
         ]
     if isinstance(source, Mapping):
         return [
