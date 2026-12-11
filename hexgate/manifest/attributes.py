@@ -114,7 +114,7 @@ def _mapping_key(key: object) -> str:
 
 
 def _check_key(key: str) -> None:
-    if not CTX_KEY_RE.match(key):
+    if not CTX_KEY_RE.fullmatch(key):
         raise ValueError(
             f"attributes_schema: {key!r} cannot be referenced as ctx.<key>; a key "
             "must be a letter or underscore followed by letters, digits or underscores"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from typing import Annotated, Any, Literal, Optional
 
 import pytest
@@ -222,9 +223,9 @@ def test_unwrapping_still_rejects_the_underlying_type(annotation: Any) -> None:
         normalize_attributes_schema({"score": annotation})
 
 
-@pytest.mark.parametrize("key", ["org-unit", "1st", "dept.name", ""])
+@pytest.mark.parametrize("key", ["org-unit", "1st", "dept.name", "", "dept\n"])
 def test_key_a_ctx_reference_cannot_name_raises(key: str) -> None:
-    with pytest.raises(ValueError, match=repr(key)):
+    with pytest.raises(ValueError, match=re.escape(repr(key))):
         normalize_attributes_schema({key: str})
 
 
