@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
 
     from hexgate.guards.types import Guard
+    from hexgate.manifest.attributes import AttributesSchemaSource
 
 DEFAULT_REGISTER_TIMEOUT = 5.0
 _log = logging.getLogger(__name__)
@@ -66,6 +67,7 @@ def register_agent(
     model: str | None = None,
     system_prompt: str | None = None,
     guards: Sequence[Guard] | None = None,
+    attributes_schema: AttributesSchemaSource | None = None,
     timeout: float = DEFAULT_REGISTER_TIMEOUT,
 ) -> dict:
     """Create and register an agent manifest to platform /agents.
@@ -78,6 +80,9 @@ def register_agent(
     `create_agent(guards=...)` (which `create_manifest` reads by default); omit it to
     surface the stamped guards. Pass a partial list only to deliberately narrow what
     the manifest declares — it hides the rest from the platform.
+
+    `attributes_schema` likewise overrides the `ctx.*` contract stamped by
+    `attach_attributes_schema` / `create_agent(attributes_schema=...)`.
     """
     manifest = create_manifest(
         agent,
@@ -86,6 +91,7 @@ def register_agent(
         model=model,
         system_prompt=system_prompt,
         guards=guards,
+        attributes_schema=attributes_schema,
     )
     return post_manifest(manifest, timeout=timeout)
 
@@ -98,6 +104,7 @@ def register_tree(
     model: str | None = None,
     system_prompt: str | None = None,
     guards: Sequence[Guard] | None = None,
+    attributes_schema: AttributesSchemaSource | None = None,
     force: bool = False,
     timeout: float = DEFAULT_REGISTER_TIMEOUT,
     seen: dict[str, tuple[int, dict]] | None = None,
@@ -118,8 +125,9 @@ def register_tree(
     the first-seen manifest is kept and the colliding one is skipped (a cycle-safe
     walk memoizes each name, so it can't re-post one — force does not overwrite).
 
-    ``description``/``tools``/``model``/``system_prompt``/``guards`` apply to the
-    *root* only; sub-agents are framework objects that introspect their own manifest.
+    ``description``/``tools``/``model``/``system_prompt``/``guards``/
+    ``attributes_schema`` apply to the *root* only; sub-agents are framework objects
+    that introspect their own manifest (and declare their own contract).
     ``manifest`` lets a caller pass the root's already-built manifest so it isn't rebuilt.
 
     Returns the root's ``post_manifest`` response.
@@ -135,6 +143,7 @@ def register_tree(
             model=model,
             system_prompt=system_prompt,
             guards=guards,
+            attributes_schema=attributes_schema,
         )
     name = canonical_name(manifest.name)
     prior = seen.get(name)

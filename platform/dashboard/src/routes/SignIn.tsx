@@ -1,4 +1,10 @@
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -22,11 +28,18 @@ const SignInSchema = z.object({
 
 type SignInValues = z.infer<typeof SignInSchema>;
 
+/** The ``?error=`` the api's Google callback redirects here with when
+ * Google's token or profile call fails (``GOOGLE_SIGNIN_FAILED`` in
+ * platform/api/hexgate_api/features/auth/service.py). */
+export const GOOGLE_SIGNIN_FAILED = "google_signin_failed";
+
 export function SignInPage() {
   const { user, loading } = useUser();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
+  const [searchParams] = useSearchParams();
+  const googleFailed = searchParams.get("error") === GOOGLE_SIGNIN_FAILED;
   const login = useLogin();
 
   const form = useForm<SignInValues>({
@@ -63,6 +76,13 @@ export function SignInPage() {
       }
     >
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+        {googleFailed && !login.isError && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              Google sign-in failed. Try again.
+            </AlertDescription>
+          </Alert>
+        )}
         {login.isError && (
           <Alert variant="destructive">
             <AlertDescription>

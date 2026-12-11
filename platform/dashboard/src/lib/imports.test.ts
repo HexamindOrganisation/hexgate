@@ -2,9 +2,96 @@ import { describe, expect, it } from "vitest";
 
 import {
   composeAgentNames,
+  importFacts,
   referencesImport,
+  resolveImportPath,
   rewriteImportPath,
+  splitImportRef,
 } from "./imports";
+
+describe("splitImportRef", () => {
+  it("splits an export name off at the first #", () => {
+    expect(splitImportRef("caps.yaml#refunds")).toEqual({
+      path: "caps.yaml",
+      name: "refunds",
+    });
+    expect(splitImportRef("caps.yaml")).toEqual({
+      path: "caps.yaml",
+      name: null,
+    });
+    // Nothing after # is the whole file, as in the SDK.
+    expect(splitImportRef("caps.yaml#")).toEqual({
+      path: "caps.yaml",
+      name: null,
+    });
+  });
+});
+
+describe("importFacts", () => {
+  it("reads a leaf file's exports, imports and boundaries", () => {
+    expect(
+      importFacts(
+        "tools: {}\nimport: [a.yaml]\nexport:\n  support: {import: [b.yaml]}\n  billing:\n    boundary: {tools: {}}\n",
+      ),
+    ).toEqual({
+      boundary: false,
+      imports: ["a.yaml"],
+      leaf: true,
+      agentLevel: null,
+      exports: ["billing", "support"],
+      exportScopes: {
+        support: { boundary: false, imports: ["b.yaml"] },
+        billing: { boundary: true, imports: [] },
+      },
+    });
+  });
+
+  it("says a file declaring agents is not a leaf", () => {
+    expect(importFacts("agents:\n  bot: {}\n").leaf).toBe(false);
+  });
+
+  it("notes the blocks the SDK refuses to import, as the SDK reads them", () => {
+    expect(importFacts("boundary: {tools: {}}\n").boundary).toBe(true);
+    expect(importFacts("guards:\n  pii: {enabled: true}\n").agentLevel).toBe(
+      "guards",
+    );
+    expect(importFacts("usage: {on_unavailable: deny}\n").agentLevel).toBe(
+      "usage",
+    );
+    // Left empty, they declare nothing.
+    expect(importFacts("boundary:\nguards: {}\nusage:\n")).toMatchObject({
+      boundary: false,
+      agentLevel: null,
+    });
+  });
+
+  it("knows nothing of the exports of a file that doesn't parse", () => {
+    expect(importFacts("tools: [\n")).toMatchObject({
+      leaf: true,
+      exports: null,
+    });
+    expect(importFacts("")).toMatchObject({ leaf: true, exports: [] });
+  });
+
+  it("reads each content once", () => {
+    const text = "tools: {}\nexport:\n  once: {}\n";
+    expect(importFacts(text)).toBe(importFacts(text));
+  });
+
+  it("forgets the oldest content past 500, and reads it again", () => {
+    const first = importFacts("tools: {}\nexport:\n  oldest: {}\n");
+    for (let i = 0; i < 500; i++) importFacts(`tools: {}\n# ${i}\n`);
+    const again = importFacts("tools: {}\nexport:\n  oldest: {}\n");
+    expect(again).not.toBe(first);
+    expect(again).toEqual(first);
+  });
+
+  it("reads an export that isn't a map as bringing nothing", () => {
+    expect(importFacts("export:\n  odd: 3\n").exportScopes).toEqual({
+      odd: { boundary: false, imports: [] },
+    });
+  });
+});
 
 const ENTRY = `agents:
   support_bot:
@@ -80,5 +167,31 @@ describe("rewriteImportPath", () => {
 
   it("is a no-op when the path is not present", () => {
     expect(rewriteImportPath(ENTRY, "nope.yaml", "x.yaml")).toBe(ENTRY);
+  });
+});
+
+describe("resolveImportPath", () => {
+  it("resolves from the importing file's directory", () => {
+    expect(resolveImportPath("policy.yaml", "caps/read.yaml")).toBe(
+      "caps/read.yaml",
+    );
+    expect(resolveImportPath("caps/refund.yaml", "read.yaml")).toBe(
+      "caps/read.yaml",
+    );
+  });
+
+  it("folds . and ..", () => {
+    expect(resolveImportPath("caps/a.yaml", "./b.yaml")).toBe("caps/b.yaml");
+    expect(resolveImportPath("caps/a.yaml", "../shared/b.yaml")).toBe(
+      "shared/b.yaml",
+    );
+  });
+
+  it("refuses a path the SDK refuses", () => {
+    expect(resolveImportPath("policy.yaml", "/etc/b.yaml")).toBeNull();
+    expect(resolveImportPath("policy.yaml", "../b.yaml")).toBeNull();
+    expect(resolveImportPath("caps/a.yaml", "../../b.yaml")).toBeNull();
+    // Nothing left once folded: the project root itself, no file.
+    expect(resolveImportPath("policy.yaml", ".")).toBeNull();
   });
 });
