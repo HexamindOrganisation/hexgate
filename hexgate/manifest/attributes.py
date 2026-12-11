@@ -24,7 +24,6 @@ from hexgate.manifest.models import (
     AttributeSpec,
     AttributesSchema,
     AttributeType,
-    _truncate,
 )
 from hexgate.security.constraints import _IDENT_RE as CTX_KEY_RE
 
@@ -77,6 +76,7 @@ def normalize_attributes_schema(source: AttributesSchemaSource) -> AttributesSch
     same key check and caps, which an already-normalized one passes unchanged.
     """
     specs = _specs_of(source)
+    origin = _origin_of(source)
     if len(specs) > MAX_CONTEXT_ATTRIBUTES:
         raise ValueError(
             f"attributes_schema: {len(specs)} attributes exceeds the "
@@ -85,8 +85,13 @@ def normalize_attributes_schema(source: AttributesSchemaSource) -> AttributesSch
     for key in specs:
         _check_key(key)
     return AttributesSchema(
-        attributes={key: _capped(key, spec) for key, spec in specs.items()}
+        attributes={key: _capped(origin, key, spec) for key, spec in specs.items()}
     )
+
+
+def _origin_of(source: object) -> str:
+    """The model (or container type) a warning names, since it has no agent yet."""
+    return source.__name__ if isinstance(source, type) else type(source).__name__
 
 
 def _specs_of(source: object) -> dict[str, AttributeSpec]:
@@ -149,13 +154,9 @@ def _to_spec(entry: _Entry) -> AttributeSpec:
     )
 
 
-def _capped(key: str, spec: AttributeSpec) -> AttributeSpec:
-    enum = (
-        _truncate(spec.enum, MAX_ATTRIBUTE_ENUM_VALUES, f"enum of {key!r}")
-        if spec.enum is not None
-        else None
-    )
-    description = _cap_description(key, spec.description)
+def _capped(origin: str, key: str, spec: AttributeSpec) -> AttributeSpec:
+    enum = _cap_enum(origin, key, spec.enum)
+    description = _cap_description(origin, key, spec.description)
     if enum == spec.enum and description == spec.description:
         return spec
     return spec.model_copy(update={"enum": enum, "description": description})
@@ -249,11 +250,27 @@ def _unsupported(key: str, annotation: object) -> TypeError:
     )
 
 
-def _cap_description(key: str, description: str | None) -> str | None:
+def _cap_enum(origin: str, key: str, enum: list[str] | None) -> list[str] | None:
+    """Drops an oversized enum whole: a truncated one would mark valid values invalid."""
+    if enum is None or len(enum) <= MAX_ATTRIBUTE_ENUM_VALUES:
+        return enum
+    _log.warning(
+        "attributes_schema %s: %r lists %d allowed values, over the %d cap; "
+        "declaring it without them",
+        origin,
+        key,
+        len(enum),
+        MAX_ATTRIBUTE_ENUM_VALUES,
+    )
+    return None
+
+
+def _cap_description(origin: str, key: str, description: str | None) -> str | None:
     if description is None or len(description) <= MAX_ATTRIBUTE_DESCRIPTION_CHARS:
         return description
     _log.warning(
-        "attributes_schema: description of %r exceeds %d characters; truncating",
+        "attributes_schema %s: description of %r exceeds %d characters; truncating",
+        origin,
         key,
         MAX_ATTRIBUTE_DESCRIPTION_CHARS,
     )

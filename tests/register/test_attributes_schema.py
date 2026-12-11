@@ -509,12 +509,18 @@ def test_long_description_is_truncated_with_marker(
     assert any("description" in r.message for r in caplog.records)
 
 
-def test_long_enum_is_truncated(caplog: pytest.LogCaptureFixture) -> None:
+def test_oversized_enum_is_dropped_not_truncated(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     values = tuple(f"v{i}" for i in range(MAX_ATTRIBUTE_ENUM_VALUES + 5))
+    model = create_model("Countries", country=(Literal[values], ...))
     with caplog.at_level(logging.WARNING):
-        spec = normalize_attributes_schema({"tier": Literal[values]}).attributes["tier"]
-    assert spec.enum == sorted(values)[:MAX_ATTRIBUTE_ENUM_VALUES]
-    assert any("cap" in r.message for r in caplog.records)
+        spec = normalize_attributes_schema(model).attributes["country"]
+    assert spec == AttributeSpec(type="string", required=True)
+    assert any(
+        "attributes_schema Countries" in r.message and "'country'" in r.message
+        for r in caplog.records
+    )
 
 
 # --- the stamp ----------------------------------------------------------------
