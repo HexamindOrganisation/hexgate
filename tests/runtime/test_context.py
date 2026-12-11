@@ -500,10 +500,13 @@ def test_model_bag_sends_enum_values() -> None:
 
 
 @pytest.mark.parametrize(
-    "constraint", ["ctx.clearance != 1", "ctx.clearance not in [1]", "ctx.clearance >= 3"]
+    "constraint",
+    ["ctx.clearance != 1", "ctx.clearance not in [1]", "ctx.clearance >= 3"],
 )
 @pytest.mark.parametrize("member", list(Clearance))
-def test_enum_model_bag_decides_like_its_value(constraint: str, member: Clearance) -> None:
+def test_enum_model_bag_decides_like_its_value(
+    constraint: str, member: Clearance
+) -> None:
     """A non-str enum must not reach ``ctx.*`` as a string, or ``!=`` allows the wrong caller."""
     from hexgate.security import AgentPolicy, PolicySet
     from hexgate.security.enforcer import PolicyEnforcer
@@ -538,6 +541,20 @@ def test_model_bag_rejects_root_model(bag: RootModel) -> None:  # type: ignore[t
     """A RootModel has no attribute fields, so it is refused rather than sent as an empty bag."""
     with pytest.raises(ValidationError, match="RootModel"):
         HexgateContext(user_id="a", attributes=bag)
+
+
+def test_assigned_model_bag_is_dumped() -> None:
+    """Assignment goes through the same dump as construction, so no raw model reaches ``ctx.*``."""
+    ctx = HexgateContext(user_id="a")
+    ctx.attributes = CALLER_MODEL  # type: ignore[assignment]
+    assert ctx.attributes == CALLER_DICT
+    assert type(ctx.attributes) is dict
+
+
+def test_assigned_bag_is_validated() -> None:
+    ctx = HexgateContext(user_id="a")
+    with pytest.raises(ValidationError):
+        ctx.attributes = {"ratio": 2.5}  # type: ignore[dict-item]
 
 
 def test_model_bag_is_isolated_from_later_mutation() -> None:

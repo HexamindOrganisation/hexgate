@@ -13,7 +13,14 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field, PrivateAttr, RootModel, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    RootModel,
+    field_validator,
+)
 
 from hexgate.runtime.workspace import Workspace
 
@@ -115,6 +122,8 @@ class HexgateContext(BaseModel):
     can still wrap with ``asyncio.run(...)``.
     """
 
+    model_config = ConfigDict(validate_assignment=True)
+
     user_id: str
     user_roles: list[str] = Field(
         default_factory=list,
@@ -130,7 +139,7 @@ class HexgateContext(BaseModel):
         default_factory=dict,
         description=(
             "Caller attributes for ABAC ctx.* filtering: a dict, or a Pydantic model "
-            "dumped to one on construction. Untrusted (spoofable, same tier as "
+            "dumped to one on construction or assignment. Untrusted (spoofable, same tier as "
             "user_roles) until the signed tier verifies them."
         ),
     )
