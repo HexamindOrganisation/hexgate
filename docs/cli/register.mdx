@@ -58,8 +58,10 @@ hexgate register --agent my_app.agents:claims --attributes-schema my_app.context
 - A field type `ctx.*` can't carry (`float`, a nested model) fails before anything is
   registered.
 - Pass the same flag to [`hexgate serve`](/cli/serve#caller-attributes). `serve`
-  re-registers the agent at startup, and without the flag it replaces the contract
-  with a manifest that has none.
+  re-registers the agent at startup, and without the flag it registers the contract
+  declared in code instead, or none if the agent declares none. Adding the flag back
+  afterwards doesn't always restore it: see [recovering the
+  contract](/cli/serve#caller-attributes).
 
 ## LangGraph compiled graphs
 

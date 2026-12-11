@@ -77,8 +77,14 @@ hexgate serve my_app.agents:triage --register-subagents
 `--attributes-schema module:attr` declares the agent's caller attributes, the same
 way as on [`hexgate register`](/cli/register#caller-attributes). If you registered
 with that flag, pass it to `serve` too. Without it, `serve` registers a manifest with
-no contract (unless the agent declares one in code), and the platform stores it as a
-new version.
+no contract (unless the agent declares one in code), and if that manifest is new the
+platform makes it the current version.
+
+Passing the flag again afterwards doesn't restore the contract. The platform matches
+the earlier version that had it and keeps the contract-less one current, and `serve`
+prints "manifest unchanged". To recover, register once with the flag and a
+`--description` you haven't used before, so the manifest differs from every stored
+version.
 
 ## Env vars
 
