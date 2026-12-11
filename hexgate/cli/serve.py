@@ -36,14 +36,17 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
 from hexgate.bootstrap import bootstrap
 from hexgate.cli._common import (
     AgentRuntime,
+    add_attributes_schema_flag,
     build_approval_handler,
     build_runtime_from_local_agent,
+    load_attributes_schema,
     load_spec,
 )
 from hexgate.cli.state import ChatState
@@ -630,6 +633,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         default=None,
         help="Optional description for the registered manifest.",
     )
+    add_attributes_schema_flag(parser, other_command="register")
     parser.add_argument(
         "--approval-mode",
         choices=("ask", "auto-approve", "auto-deny"),
@@ -707,6 +711,9 @@ def main(args: argparse.Namespace) -> int:
         approval_handler = RelayApprovalHandler()
 
     try:
+        attributes_schema = load_attributes_schema(
+            getattr(args, "attributes_schema", None)
+        )
         runtime = build_runtime_from_local_agent(
             settings,
             agent_obj=agent_obj,
@@ -718,12 +725,13 @@ def main(args: argparse.Namespace) -> int:
                 args, "register_subagents_force", False
             ),
             bind_subagents=not getattr(args, "no_bind_subagents", False),
+            attributes_schema=attributes_schema,
             console=console,
         )
     except HexgateError as exc:
         # Token + handshake + registration errors all bubble through
         # HexgateError; surface the message and exit cleanly.
-        console.print(f"[red]✗[/] {exc}")
+        console.print(f"[red]✗[/] {escape(str(exc))}")
         return 1
 
     asyncio.run(run_serve(runtime, approval_handler=approval_handler))

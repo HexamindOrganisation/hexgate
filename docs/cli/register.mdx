@@ -41,6 +41,28 @@ hexgate register --agent my_app.agents:triage --register-subagents --force
 See [agent-level enforcement](/concepts/agent-level-enforcement) for how the
 root's policy governs which sub-agents it may reach.
 
+## Caller attributes
+
+The recommended way to declare which caller attributes an agent is sent (the keys a
+policy reads through `ctx.*`) is in code: see [declaring caller
+attributes](/sdk#declaring-caller-attributes). When the agent's code can't change,
+`--attributes-schema` points at the contract instead: a Pydantic model or a
+`dict[str, type]`, given as `module:attr`.
+
+```bash
+hexgate register --agent my_app.agents:claims --attributes-schema my_app.context:CallerAttributes
+```
+
+- The flag wins over a contract attached in code, with a warning when the two differ.
+- It applies to the root agent only. Sub-agents declare their own in code.
+- A field type `ctx.*` can't carry (`float`, a nested model) fails before anything is
+  registered.
+- Pass the same flag to [`hexgate serve`](/cli/serve#caller-attributes). `serve`
+  re-registers the agent at startup, and without the flag it registers the contract
+  declared in code instead, or none if the agent declares none. Adding the flag back
+  afterwards doesn't always restore it: see [recovering the
+  contract](/cli/serve#caller-attributes).
+
 ## LangGraph compiled graphs
 
 LangGraph compiled graphs don't expose their tool nodes — nor the model or system

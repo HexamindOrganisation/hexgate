@@ -17,6 +17,7 @@ from rich.console import Console
 from hexgate.cli import serve
 from hexgate.cli.serve import ServeContext, _context_from_payload
 from hexgate.cli.state import ChatState
+from hexgate.manifest.models import AttributesSchema
 from hexgate.runtime import HexgateContext, get_current_context
 
 # ---------------------------------------------------------------------------
@@ -362,9 +363,15 @@ def _patched_runtime_deps(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """
     captured: dict[str, Any] = {}
 
-    def fake_create_manifest(agent_obj: Any, *, description: str | None = None):
+    def fake_create_manifest(
+        agent_obj: Any,
+        *,
+        description: str | None = None,
+        attributes_schema: Any = None,
+    ):
         captured["create_manifest_called_with"] = agent_obj
         captured["description"] = description
+        captured["attributes_schema"] = attributes_schema
         # Framework drives dispatch in build_runtime_from_local_agent; default
         # to the native path, tests override via ``captured["framework"]``.
         framework = captured.get("framework", AgentFramework.HEXGATE)
@@ -1062,3 +1069,42 @@ def test_serve_parser_exposes_no_bind_subagents_flag() -> None:
         ).no_bind_subagents
         is True
     )
+
+
+# ---------------------------------------------------------------------------
+# --attributes-schema on serve (the flag itself is tested with register's, in
+# tests/register/test_attributes_schema_flag.py)
+# ---------------------------------------------------------------------------
+
+
+def test_build_runtime_register_tree_reuses_root_manifest_with_schema(
+    _patched_runtime_deps: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With sub-agents, the contract rides only on the root manifest."""
+    captured = _patched_runtime_deps
+
+    def fake_register_tree(agent, **kwargs: Any) -> dict:
+        captured["register_tree_kwargs"] = kwargs
+        return {"created": True, "version": 1}
+
+    monkeypatch.setattr(
+        "hexgate.cli.register.register.register_tree", fake_register_tree
+    )
+
+    schema = AttributesSchema(attributes={})
+    build_runtime_from_local_agent(
+        _stub_settings(),
+        agent_obj=object(),
+        description=None,
+        approval_handler=None,
+        auto_register=True,
+        auto_register_subagents=True,
+        attributes_schema=schema,
+        console=Console(),
+    )
+
+    assert captured["attributes_schema"] is schema
+    kwargs = captured["register_tree_kwargs"]
+    assert "manifest" in kwargs
+    assert "attributes_schema" not in kwargs

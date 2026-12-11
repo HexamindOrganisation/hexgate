@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
     from hexgate.agents.factory import AgentInput
+    from hexgate.manifest.models import AttributesSchema
     from hexgate.runtime import HexgateContext
     from hexgate.security.enforcer import DecisionObserver
     from hexgate.streaming import StreamEvent
@@ -38,6 +39,8 @@ from hexgate.config.settings import Settings
 from hexgate.security.decision import Decision
 
 ApprovalMode = Literal["ask", "auto-approve", "auto-deny"]
+
+ATTRIBUTES_SCHEMA_FLAG = "--attributes-schema"
 
 
 @dataclass
@@ -200,6 +203,7 @@ def build_runtime_from_local_agent(
     auto_register_subagents: bool = False,
     auto_register_subagents_force: bool = False,
     bind_subagents: bool | None = None,
+    attributes_schema: AttributesSchema | None = None,
 ) -> AgentRuntime:
     """Build an :class:`AgentRuntime` from a Python-loaded agent object.
 
@@ -208,7 +212,10 @@ def build_runtime_from_local_agent(
          uses. HexgateAgent / OpenAI / Pydantic-AI agents introspect cleanly;
          raw LangGraph errors out with a clear message (the user should
          wrap with ``create_agent(...)`` or pass ``--tools`` to the legacy
-         register flow).
+         register flow). ``attributes_schema`` (``--attributes-schema``)
+         overrides the agent's stamped contract here; without it, serve's
+         auto-registration would replace a contract ``hexgate register`` was
+         given by flag.
       2. If ``auto_register`` and ``HEXGATE_API_KEY`` is set: POST the manifest
          to ``/v1/agents``. Idempotent — server short-circuits when the
          content_hash hasn't changed. Print "Registered" / "unchanged" so
@@ -236,7 +243,9 @@ def build_runtime_from_local_agent(
     from hexgate.manifest import create_manifest
     from hexgate.manifest.models import AgentFramework
 
-    manifest = create_manifest(agent_obj, description=description)
+    manifest = create_manifest(
+        agent_obj, description=description, attributes_schema=attributes_schema
+    )
     agent_name = manifest.name
 
     def _announce(name: str, result: dict) -> None:
@@ -771,3 +780,37 @@ def add_shared_agent_flags(parser: argparse.ArgumentParser) -> None:
         default="ask",
         help="How the CLI should handle approval-required tools.",
     )
+
+
+def add_attributes_schema_flag(
+    parser: argparse.ArgumentParser, *, other_command: str
+) -> None:
+    """Register ``--attributes-schema``, shared by `hexgate register` and `hexgate serve`."""
+    parser.add_argument(
+        ATTRIBUTES_SCHEMA_FLAG,
+        dest="attributes_schema",
+        default=None,
+        help=(
+            "Optional import path to the caller-attribute contract (a Pydantic model "
+            "or a dict[str, type]), e.g. my_app.context:CallerAttributes. Use it when "
+            "the agent's code can't call attach_attributes_schema; it wins over a "
+            f"contract attached in code. Pass the same flag to `hexgate {other_command}`."
+        ),
+    )
+
+
+def load_attributes_schema(spec: str | None) -> AttributesSchema | None:
+    """Load and normalize a ``--attributes-schema module:attr`` target, or ``None``.
+
+    The target is a Pydantic model class or a ``dict[str, type]``. A spec that
+    doesn't resolve, or a contract ``ctx.*`` cannot carry, raises
+    :class:`HexgateError` naming the flag and spec.
+    """
+    if spec is None:
+        return None
+    from hexgate.manifest.attributes import normalize_attributes_schema
+
+    try:
+        return normalize_attributes_schema(load_spec(spec))
+    except (ImportError, AttributeError, TypeError, ValueError) as exc:
+        raise HexgateError(f"{ATTRIBUTES_SCHEMA_FLAG} {spec}: {exc}") from exc

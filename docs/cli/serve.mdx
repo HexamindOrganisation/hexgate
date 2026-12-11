@@ -18,6 +18,9 @@ hexgate serve my_app.agents:my_agent --no-auto-register
 
 # Give the registered manifest a description
 hexgate serve my_app.agents:my_agent --description "Refunds and order lookups"
+
+# Declare the caller attributes when the agent's code can't
+hexgate serve my_app.agents:my_agent --attributes-schema my_app.context:CallerAttributes
 ```
 
 The bridge works like Cloudflare Tunnel or ngrok — your local agent runtime is
@@ -68,6 +71,20 @@ agent's `.name` attribute (or the `name=` kwarg you passed to `create_react_agen
 ```bash
 hexgate serve my_app.agents:triage --register-subagents
 ```
+
+## Caller attributes
+
+`--attributes-schema module:attr` declares the agent's caller attributes, the same
+way as on [`hexgate register`](/cli/register#caller-attributes). If you registered
+with that flag, pass it to `serve` too. Without it, `serve` registers a manifest with
+no contract (unless the agent declares one in code), and if that manifest is new the
+platform makes it the current version.
+
+Passing the flag again afterwards doesn't restore the contract. The platform matches
+the earlier version that had it and keeps the contract-less one current, and `serve`
+prints "manifest unchanged". To recover, register once with the flag and a
+`--description` you haven't used before, so the manifest differs from every stored
+version.
 
 ## Env vars
 
