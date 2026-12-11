@@ -195,16 +195,19 @@ def test_keys_cap_sets_keys_truncated() -> None:
     assert _seen(fake)["keys_truncated"] is False
 
 
-def test_a_value_where_a_type_belongs_fails_validation() -> None:
-    """A SQL regression returning a value where a type belongs can't be sent."""
+def test_a_value_where_a_type_belongs_fails_without_echoing_it() -> None:
+    """A SQL regression returning a value where a type belongs can't be sent,
+    and the error that stops it doesn't carry the value into the log."""
     fake = MagicMock()
     _queue(
         fake,
         counts=(1, 0, 0),
-        recent=[(uuid.uuid4(), datetime(2026, 1, 1), [("dept", "finance")])],
+        recent=[(uuid.uuid4(), datetime(2026, 1, 1), [("dept", "finance-CANARY")])],
     )
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError) as caught:
         ContextAttributesHistory(agent=_AGENT, window="7d", **_seen(fake))
+    assert "finance-CANARY" not in str(caught.value)
+    assert "finance-CANARY" not in repr(caught.value)
 
 
 def test_zero_run_id_reads_as_none_and_types_are_sorted() -> None:

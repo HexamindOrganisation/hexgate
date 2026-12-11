@@ -1546,6 +1546,10 @@ class ContextAttributesHistory(BaseModel):
     ``unparsable_rows`` counts decision rows whose bag was skipped (truncated by
     the SDK, not JSON, or not an object)."""
 
+    # Validated as one tree, so this also covers the nested key and run models:
+    # a value caught in a type slot must not reach the API log in the traceback.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     agent: str
     window: AuditWindow
     runs_total: int
