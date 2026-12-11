@@ -986,12 +986,59 @@ describe("AgentHub", () => {
     renderWithProviders(<Routes>{agentHubRoute()}</Routes>, {
       initialRoute: "/agents/support_bot/policies",
     });
-    expect(await screen.findByText(/refund: allow/)).toBeInTheDocument();
+    // In the policy editor, read only (highlighting splits the line in spans).
+    await waitFor(() =>
+      expect(document.querySelector(".cm-content")?.textContent).toContain(
+        "refund: allow",
+      ),
+    );
+    expect(document.querySelector(".cm-editor .cm-content")).toHaveAttribute(
+      "aria-readonly",
+      "true",
+    );
     expect(screen.queryByText(/Open in Policies/)).toBeNull();
     expect(screen.getByRole("link", { name: "Policy" })).toHaveAttribute(
       "href",
       "/agents/support_bot/policies",
     );
+  });
+
+  it("shows a classic agent's own policy as stored, its line numbers too", async () => {
+    stubFetch("admin");
+    answer(`/v1/projects/${PROJECT}/policy-files`, []);
+    answer(`/v1/projects/${PROJECT}/agents/support_bot`, {
+      name: "support_bot",
+      policy_yaml: "\nversion: 1\n",
+    });
+    renderWithProviders(<Routes>{agentHubRoute()}</Routes>, {
+      initialRoute: "/agents/support_bot/policies",
+    });
+    // Not trimmed: the YAML's first line is the blank one.
+    await waitFor(() =>
+      expect(document.querySelectorAll(".cm-line")[1]?.textContent).toBe(
+        "version: 1",
+      ),
+    );
+    expect(document.querySelectorAll(".cm-line")[0]?.textContent).toBe("");
+  });
+
+  it("says a classic agent's own policy is empty", async () => {
+    stubFetch("admin");
+    answer(`/v1/projects/${PROJECT}/policy-files`, []);
+    answer(`/v1/projects/${PROJECT}/agents/support_bot`, {
+      name: "support_bot",
+      policy_yaml: "  \n",
+    });
+    renderWithProviders(<Routes>{agentHubRoute()}</Routes>, {
+      initialRoute: "/agents/support_bot/policies",
+    });
+    // As the Policies page says it, rather than an empty editor.
+    expect(
+      await screen.findByText(
+        "Its policy is empty, so every tool call is denied.",
+      ),
+    ).toBeInTheDocument();
+    expect(document.querySelector(".cm-content")).toBeNull();
   });
 
   it("says the policy files failed, not that the project is classic", async () => {

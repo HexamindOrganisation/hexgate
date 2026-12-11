@@ -656,3 +656,60 @@
     display: none;
   }
 }
+
+/* ── Agents' own policies: the "enforced" dot ────────────────────────────
+   A slow breath, not a beat: a glow around the dot, strongest at its edge
+   and fading out smoothly towards the outside (a radial gradient, no hard
+   rim), swells and settles back, eased both ways, while the dot itself
+   brightens a little at the peak. The glow is 2.75 times the dot, centred
+   on it. */
+.agent-breathe-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 275%;
+  height: 275%;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side,
+    hsl(var(--success) / 0.55),
+    hsl(var(--success) / 0.28) 40%,
+    hsl(var(--success) / 0.08) 75%,
+    hsl(var(--success) / 0)
+  );
+  animation: agent-breathe-halo 3.2s ease-in-out infinite;
+}
+.agent-breathe-dot {
+  animation: agent-breathe-dot 3.2s ease-in-out infinite;
+}
+@keyframes agent-breathe-halo {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.6);
+    opacity: 0.5;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
+@keyframes agent-breathe-dot {
+  0%,
+  100% {
+    opacity: 0.8;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-breathe-halo,
+  .agent-breathe-dot {
+    animation: none;
+  }
+  /* Still, the glow keeps its place around the dot. */
+  .agent-breathe-halo {
+    transform: translate(-50%, -50%) scale(0.8);
+  }
+}
