@@ -63,6 +63,10 @@ export function PoliciesPage() {
   const filesQuery = usePolicyFiles(projectId);
   const files = useMemo(() => filesQuery.data ?? [], [filesQuery.data]);
   const modular = isModular(files);
+  // Whether the agents' own policies apply, once the files are known: null
+  // while they load or when they failed to, as the hub does. An empty list
+  // there would read as "no policy.yaml" and claim they are enforced.
+  const agentPoliciesEnforced = filesQuery.data ? !modular : null;
 
   // The open file (its name), the open tabs, and the per-file unsaved buffers.
   // A tab may name a not-yet-saved file (an "untitled" buffer) — it lives only
@@ -367,7 +371,7 @@ export function PoliciesPage() {
       <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm">
         {/* Classic projects need the CTA up top; compose-active ones get a
             quiet status strip at the bottom instead (see below). */}
-        {!loading && !modular && (
+        {agentPoliciesEnforced && (
           <ClassicProjectBanner
             trailing={
               <DocsLink path={DOC_PATHS.policies} label="Policy docs" />
@@ -399,7 +403,7 @@ export function PoliciesPage() {
                   canManage={canManage}
                   dirtyKeys={dirtyKeys}
                   agents={ownPolicyAgents}
-                  agentPoliciesEnforced={!modular}
+                  agentPoliciesEnforced={agentPoliciesEnforced}
                 />
               }
               editor={
@@ -413,7 +417,9 @@ export function PoliciesPage() {
                         <div
                           key={tab}
                           onClick={() => setSelection(tab)}
-                          title={tab}
+                          title={
+                            tabAgent !== null ? `${tabAgent}'s own policy` : tab
+                          }
                           className={cn(
                             // Only the active tab carries a rounded border;
                             // inactive tabs are borderless and muted.
@@ -466,7 +472,8 @@ export function PoliciesPage() {
                         name={activeAgent}
                         agent={agents?.find((a) => a.name === activeAgent)}
                         loading={agentsQuery.isPending}
-                        enforced={!modular}
+                        failed={agentsQuery.isError}
+                        enforced={agentPoliciesEnforced}
                       />
                     ) : active === null ? (
                       <div className="h-full grid place-items-center px-6 text-center">

@@ -982,6 +982,10 @@ function graphPlaceholder(
   return `Nothing in the policy maps roles, tools or reach to ${name} yet.`;
 }
 
+/** A read-only editor's onChange: stable, so CodeMirror isn't reconfigured
+ * on every render (see `PolicyEditor`). */
+const noop = () => {};
+
 function Placeholder({ children }: { children: React.ReactNode }) {
   return (
     <div className="grid h-40 place-items-center border-t border-border px-6 text-center text-meta text-muted-foreground">
@@ -1008,16 +1012,21 @@ function ClassicPolicy({ agent }: { agent: string }) {
         own policy file, with no composed roles × tools grid.
       </div>
       {q.data ? (
-        // The policy editor, read only: highlighted and numbered as on the
-        // Policies page.
-        <div className="flex h-[440px] flex-col">
+        q.data.policy_yaml.trim() ? (
+          // The policy editor, read only: highlighted and numbered as on the
+          // Policies page, the text as stored (its line numbers too), as
+          // tall as it needs up to 440px.
           <PolicyEditor
-            value={q.data.policy_yaml.trim() || "# empty policy"}
-            onChange={() => {}}
+            value={q.data.policy_yaml}
+            onChange={noop}
             readOnly
-            className="flex-1 overflow-hidden"
+            maxHeight="440px"
           />
-        </div>
+        ) : (
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+            This agent has no policy of its own.
+          </p>
+        )
       ) : (
         <p className="px-4 py-6 text-center text-sm text-muted-foreground">
           {q.isError ? "Couldn't load its policy file." : "Loading policy…"}

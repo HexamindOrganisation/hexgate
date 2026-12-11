@@ -70,8 +70,9 @@ export function FileTree({
    * one (`agentPolicyTab`). Empty shows nothing. */
   agents?: readonly string[];
   /** Whether those policies apply: true on a classic project, false once a
-   * `policy.yaml` replaces them. */
-  agentPoliciesEnforced?: boolean;
+   * `policy.yaml` replaces them, null while the files are not known (no dot,
+   * folded). */
+  agentPoliciesEnforced?: boolean | null;
 }) {
   const tree = buildFileTree(files, emptyFolders);
   const del = useDeleteFile(projectId);
@@ -289,17 +290,18 @@ function AgentPolicies({
   onSelect,
 }: {
   agents: readonly string[];
-  enforced: boolean;
+  enforced: boolean | null;
   selected: string | null;
   onSelect: (tab: string) => void;
 }) {
   // Folds when they stop applying and unfolds when they apply again; in
-  // between, the user opens and closes it as they like.
-  const [open, setOpen] = useState(enforced);
+  // between, the user opens and closes it as they like. Unknown (the files
+  // not loaded) is folded, with no dot: it claims neither.
+  const [open, setOpen] = useState(enforced === true);
   const [wasEnforced, setWasEnforced] = useState(enforced);
   if (wasEnforced !== enforced) {
     setWasEnforced(enforced);
-    setOpen(enforced);
+    setOpen(enforced === true);
   }
   return (
     <div className="mt-3 border-t border-border pt-1">
@@ -316,7 +318,9 @@ function AgentPolicies({
           )}
         />
         <span className="truncate">Agents&apos; own policies</span>
-        <AgentPolicyStatus enforced={enforced} className="ml-auto" />
+        {enforced !== null && (
+          <AgentPolicyStatus enforced={enforced} className="ml-auto" />
+        )}
       </button>
       {/* Folds by its rows' height (grid rows 1fr ↔ 0fr), not a jump. */}
       <div
@@ -348,7 +352,7 @@ function AgentPolicies({
                   selected === tab
                     ? "bg-primary/10 text-primary"
                     : "text-muted-foreground hover:text-foreground",
-                  !enforced && selected !== tab && "opacity-70",
+                  enforced === false && selected !== tab && "opacity-70",
                 )}
               >
                 <Bot className="size-3 shrink-0" />

@@ -10,6 +10,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 
+import { agentPolicyTab } from "@/lib/agent_policies";
 import type { PolicyFileRead } from "@/lib/api";
 import { useUi } from "@/lib/ui";
 import { FileTree } from "./FileTree";
@@ -270,22 +271,36 @@ describe("FileTree", () => {
       const { onSelect } = renderTree({
         files: [],
         agents: ["admin_bot", "support_bot"],
-        selected: "agent:support_bot",
+        selected: agentPolicyTab("support_bot"),
       });
       expect(screen.getByText("Agents' own policies")).toBeInTheDocument();
       const support = screen.getByRole("button", { name: "support_bot" });
       expect(support.className).toContain("bg-primary/10");
       fireEvent.click(screen.getByRole("button", { name: "admin_bot" }));
-      expect(onSelect).toHaveBeenCalledWith("agent:admin_bot");
+      expect(onSelect).toHaveBeenCalledWith(agentPolicyTab("admin_bot"));
       fireEvent.keyDown(support, { key: "Enter" });
-      expect(onSelect).toHaveBeenCalledWith("agent:support_bot");
+      expect(onSelect).toHaveBeenCalledWith(agentPolicyTab("support_bot"));
       onSelect.mockClear();
       fireEvent.keyDown(support, { key: " " });
-      expect(onSelect).toHaveBeenCalledWith("agent:support_bot");
+      expect(onSelect).toHaveBeenCalledWith(agentPolicyTab("support_bot"));
       // Another key opens nothing.
       onSelect.mockClear();
       fireEvent.keyDown(support, { key: "a" });
       expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it("claims neither, folded with no dot, while the files are unknown", () => {
+      renderTree({
+        files: [],
+        agents: ["support_bot"],
+        agentPoliciesEnforced: null,
+      });
+      expect(
+        screen.getByRole("button", { name: /Agents' own policies/ }),
+      ).toHaveAttribute("aria-expanded", "false");
+      expect(
+        screen.queryByRole("img", { name: /Enforced|Not enforced/ }),
+      ).toBeNull();
     });
 
     it("shows nothing with no agent", () => {

@@ -434,10 +434,13 @@ describe("PoliciesPage on a classic project", () => {
     expect(editor).toHaveValue(OWN);
     expect(editor).toHaveAttribute("readonly");
     expect(screen.getByText(/own policy, read only/)).toBeInTheDocument();
-    // Its tab is named after the agent, with no file's Save.
-    expect(screen.getByTitle("agent:support_bot")).toHaveTextContent(
-      "support_bot",
-    );
+    // Its tab is named after the agent (the tree's row says the same on
+    // hover), never by its internal key, with no file's Save.
+    const tab = screen
+      .getAllByTitle("support_bot's own policy")
+      .find((el) => within(el).queryByTitle("Close tab"));
+    expect(tab).toHaveTextContent("support_bot");
+    expect(screen.queryByTitle(/agent:/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
   });
 
@@ -489,6 +492,24 @@ describe("PoliciesPage on a classic project", () => {
     // Still there to open by hand.
     fireEvent.click(group());
     expect(group()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("claims neither, and shows no classic banner, when the files fail to load", async () => {
+    // An empty list would read as "no policy.yaml": enforced, wrongly.
+    const routes = classicRoutes();
+    delete routes[`/v1/projects/${PID}/policy-files`];
+    stubFetch(routes);
+    renderWithProviders(<PoliciesPage />);
+    await screen.findByRole(
+      "button",
+      { name: /Agents' own policies/ },
+      { timeout: 5000 },
+    );
+    expect(group()).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("img", { name: /Enforced|Not enforced/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/classic/i)).toBeNull();
   });
 
   it("lists them folded on a composed project", async () => {

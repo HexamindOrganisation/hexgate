@@ -81,4 +81,49 @@ describe("AgentPolicyPane", () => {
     );
     expect(screen.getByText(/no longer in the project/)).toBeInTheDocument();
   });
+
+  it("says the list failed to load, not that the agent is gone", () => {
+    render(
+      <AgentPolicyPane
+        name="support_bot"
+        agent={undefined}
+        loading={false}
+        failed
+        enforced
+      />,
+    );
+    expect(
+      screen.getByText("Couldn't load the agent's policy."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/no longer in the project/)).toBeNull();
+  });
+
+  it("says neither enforced nor not while the project's files are unknown", () => {
+    render(
+      <AgentPolicyPane
+        name="support_bot"
+        agent={AGENT}
+        loading={false}
+        enforced={null}
+      />,
+    );
+    expect(screen.getByText(/own policy, read only\.$/)).toBeInTheDocument();
+    expect(screen.queryByText(/enforces it|Not enforced/)).toBeNull();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("says an empty policy is empty, rather than an empty editor", () => {
+    render(
+      <AgentPolicyPane
+        name="support_bot"
+        agent={{ ...AGENT, policy_yaml: "  \n" }}
+        loading={false}
+        enforced
+      />,
+    );
+    expect(
+      screen.getByText("This agent has no policy of its own."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("policy editor")).toBeNull();
+  });
 });
