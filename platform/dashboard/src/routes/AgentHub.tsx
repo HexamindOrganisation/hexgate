@@ -1024,7 +1024,7 @@ function ClassicPolicy({ agent }: { agent: string }) {
           />
         ) : (
           <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-            This agent has no policy of its own.
+            Its policy is empty, so every tool call is denied.
           </p>
         )
       ) : (

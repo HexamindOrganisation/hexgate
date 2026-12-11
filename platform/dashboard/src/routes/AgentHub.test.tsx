@@ -1034,7 +1034,9 @@ describe("AgentHub", () => {
     });
     // As the Policies page says it, rather than an empty editor.
     expect(
-      await screen.findByText("This agent has no policy of its own."),
+      await screen.findByText(
+        "Its policy is empty, so every tool call is denied.",
+      ),
     ).toBeInTheDocument();
     expect(document.querySelector(".cm-content")).toBeNull();
   });

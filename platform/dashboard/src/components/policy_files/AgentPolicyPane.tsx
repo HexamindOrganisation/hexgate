@@ -72,7 +72,7 @@ export function AgentPolicyPane({
           />
         ) : (
           <p className="px-4 py-3 text-xs text-muted-foreground">
-            This agent has no policy of its own.
+            Its policy is empty, so every tool call is denied.
           </p>
         )
       ) : (

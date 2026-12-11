@@ -124,7 +124,7 @@ describe("AgentPolicyPane", () => {
       />,
     );
     expect(
-      screen.getByText("This agent has no policy of its own."),
+      screen.getByText("Its policy is empty, so every tool call is denied."),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("policy editor")).toBeNull();
   });
