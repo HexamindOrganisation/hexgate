@@ -1530,6 +1530,56 @@ class BanEnforcementPage(BaseModel):
     offset: int
 
 
+# The four contract types plus "other" for anything a direct API caller stored
+# that no contract can declare (float, null, object, mixed array).
+ObservedAttributeType = Literal[
+    "string", "integer", "boolean", "array[string]", "other"
+]
+
+
+class ObservedAttributeKey(BaseModel):
+    """One ``ctx.*`` key across the window: its types, how many runs sent it, when last."""
+
+    key: str
+    types: list[ObservedAttributeType]
+    runs: int
+    share: float
+    last_seen: datetime
+
+
+class ObservedAttributeRun(BaseModel):
+    """One run's latest bag, reduced to key → type. Values never leave ClickHouse."""
+
+    # None for a decision made outside a run: it counts as its own run.
+    run_id: Optional[UUID] = None
+    occurred_at: datetime
+    attributes: dict[str, ObservedAttributeType]
+
+
+class ContextAttributesHistory(BaseModel):
+    """Observed ``ctx.*`` keys for one agent, read from ``policy_decision``.
+
+    ``runs_total`` counts every run in the window; ``share`` divides by it.
+    ``runs_without_attributes`` counts runs that sent no attributes at all.
+    ``unparsable_rows`` counts decision rows whose bag was skipped (truncated by
+    the SDK, not JSON, or not an object). Keys matching the SDK's
+    ``hexgate.audit.SENSITIVE_ATTR_KEY_RE`` (``token``, ``password``...) are
+    stored redacted, so they read as ``string`` whatever type was sent."""
+
+    # Validated as one tree, so this also covers the nested key and run models:
+    # a value caught in a type slot must not reach the API log in the traceback.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    agent: str
+    window: AuditWindow
+    runs_total: int
+    runs_without_attributes: int
+    unparsable_rows: int
+    keys: list[ObservedAttributeKey]
+    keys_truncated: bool
+    recent: list[ObservedAttributeRun]
+
+
 class AnomalySeverity(StrEnum):
     HIGH = "high"
     MEDIUM = "medium"
