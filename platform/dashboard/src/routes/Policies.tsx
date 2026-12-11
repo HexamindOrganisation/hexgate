@@ -386,11 +386,19 @@ export function PoliciesPage() {
   const filesKnown = filesQuery.data !== undefined;
   const filesFailed = filesQuery.isError && !filesKnown;
   const blankAssistant = filesKnown && noFile && canManage && assistantOn;
-  // With no file, which page to show waits on whether the assistant is on
-  // and the user may edit: until both are known, the page keeps loading
-  // rather than flash the usual panes ("No file open.") it would undo.
+  // With no file, which page to show waits on whether the user may edit and,
+  // if so, whether the assistant is on: until then the page keeps loading
+  // rather than flash the usual panes ("No file open.") it would undo. Only
+  // the first answer is waited for: once a query has failed, the usual panes
+  // show (the assistant counts as off). Waiting again on its refetch, which
+  // the inspector's own observer starts when the panes mount, would loop the
+  // page between loading and the panes for as long as the endpoint fails.
+  const firstAnswer = (q: { isPending: boolean; errorUpdateCount: number }) =>
+    q.isPending && q.errorUpdateCount === 0;
   const decidingBlank =
-    filesKnown && noFile && (assistantConfig.isPending || orgs.isPending);
+    filesKnown &&
+    noFile &&
+    (firstAnswer(orgs) || (canManage && firstAnswer(assistantConfig)));
   // An agent's tab is never the assistant's open file (its key isn't a path).
   const editorState = { open_file: activeFile, unsaved: [...dirtyKeys] };
 

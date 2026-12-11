@@ -958,6 +958,44 @@ describe("PoliciesPage on a project with no policy file", () => {
     expect(screen.queryByRole("button", { name: /Resolved/ })).toBeNull();
   });
 
+  it("settles on the usual panes when the assistant's config fails", async () => {
+    // Its refetch, started by the inspector's own observer, must not take the
+    // page back to loading: that looped for as long as the endpoint failed.
+    stubFetch({
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy-files`]: [],
+      [`/v1/projects/${PID}/assistant/config`]: () =>
+        new Response("boom", { status: 500 }),
+    });
+    renderWithProviders(<PoliciesPage />);
+    expect(
+      await screen.findByText(/No file open/, {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.getByText(/No file open/)).toBeInTheDocument();
+    expect(screen.queryByText("Loading policy…")).toBeNull();
+    expect(screen.queryByText("Write your first policy")).toBeNull();
+    const configCalls = vi
+      .mocked(window.fetch)
+      .mock.calls.filter(([u]) => String(u).endsWith("/assistant/config"));
+    expect(configCalls.length).toBeLessThan(5);
+  });
+
+  it("doesn't wait on the assistant's config for a user who can't edit", async () => {
+    stubFetch({
+      ...baseRoutes(),
+      "/v1/orgs": [{ ...ORG, role: "member" }],
+      [`/v1/projects/${PID}/policy-files`]: [],
+      // Never answers: a viewer never gets the prompt, so it decides nothing.
+      [`/v1/projects/${PID}/assistant/config`]: () => new Promise(() => {}),
+    });
+    renderWithProviders(<PoliciesPage />);
+    expect(
+      await screen.findByText(/No file open/, {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Loading policy…")).toBeNull();
+  });
+
   it("never takes a failed read of the files for a blank project", async () => {
     // A project that has its policy.yaml, whose files fail to load: the
     // prompt (or "write policy.yaml by hand") would replace that policy.
