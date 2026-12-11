@@ -641,10 +641,11 @@ def _sample_manifest(
     system_prompt: str | None = None,
     skills: list[dict] | None = None,
     guards: list[dict] | None = None,
+    attributes_schema: dict | None = None,
 ) -> dict:
     """Minimal AgentManifest payload for register_manifest in tests.
 
-    ``skills`` / ``guards`` stay out of the payload entirely when None — the shape
+    ``skills`` / ``guards`` / ``attributes_schema`` stay out of the payload entirely when None — the shape
     an agent that declares none sends.
     """
     return {
@@ -653,8 +654,15 @@ def _sample_manifest(
         "framework": "hexgate",
         "model": model,
         "system_prompt": system_prompt,
-        **({"skills": skills} if skills is not None else {}),
-        **({"guards": guards} if guards is not None else {}),
+        **{
+            key: value
+            for key, value in {
+                "skills": skills,
+                "guards": guards,
+                "attributes_schema": attributes_schema,
+            }.items()
+            if value is not None
+        },
         "tools": [
             {
                 "name": "echo",
@@ -753,6 +761,43 @@ async def test_manifest_endpoint_round_trips_declared_guards(
     assert got[0]["kind"] == "official"
     assert got[1]["observe"] is True
     assert got[1]["tool_names"] is None
+
+
+async def test_manifest_endpoint_round_trips_the_attributes_schema(
+    client: TestClient, session_factory
+) -> None:
+    """A declared ``ctx.*`` contract survives parse → store → view.
+
+    Registration parses with this mirror, so a missing field drops the contract.
+    """
+    from hexgate_api.schemas import AgentManifest
+    from hexgate_api.features.agents.service import register_manifest
+
+    contract = {
+        "attributes": {
+            "department": {
+                "type": "string",
+                "required": True,
+                "enum": ["finance", "hr"],
+                "description": "Org unit",
+            },
+            "region": {"type": "string", "required": False},
+        }
+    }
+    async with session_factory() as session:
+        manifest = AgentManifest.model_validate(
+            _sample_manifest("contract_bot", attributes_schema=contract)
+        )
+        await register_manifest(
+            session, DEFAULT_PROJECT_ID, manifest, sign=keystore_mod.keystore.sign
+        )
+
+    resp = client.get(f"/v1/projects/{DEFAULT_PROJECT_ID}/agents/manifest")
+    row = next(r for r in resp.json() if r["name"] == "contract_bot")
+    got = row["manifest"]["attributes_schema"]["attributes"]
+    assert got["department"] == contract["attributes"]["department"]
+    assert got["region"]["required"] is False
+    assert got["region"]["enum"] is None
 
 
 async def test_manifest_endpoint_guards_absent_when_none_declared(
@@ -1759,11 +1804,12 @@ def test_register_endpoint_accepts_manifest_without_skills_key(
     assert _skills_of_sync(session_factory, version_id) == []
 
 
-def test_manifest_hash_is_unchanged_by_the_new_field() -> None:
-    """Adding ``skills`` mints no version for agents without any.
+@pytest.mark.parametrize("field", ["skills", "attributes_schema"])
+def test_manifest_hash_is_unchanged_by_the_new_field(field: str) -> None:
+    """Adding an optional field mints no version for agents without it.
 
-    ``compute_manifest_hash`` excludes None, so a pre-skills payload and the
-    same payload carrying an explicit ``skills: null`` hash identically — an
+    ``compute_manifest_hash`` excludes None, so a payload without the field and
+    the same payload carrying it as an explicit null hash identically — an
     old SDK re-registering against the new platform matches its existing
     version rather than duplicating it.
     """
@@ -1773,9 +1819,48 @@ def test_manifest_hash_is_unchanged_by_the_new_field() -> None:
     payload = _sample_manifest("hash_stability")
     before = compute_manifest_hash(AgentManifest.model_validate(payload))
     after = compute_manifest_hash(
-        AgentManifest.model_validate({**payload, "skills": None})
+        AgentManifest.model_validate({**payload, field: None})
     )
     assert before == after
+
+
+def test_sdk_manifest_with_a_contract_survives_the_mirror() -> None:
+    """The mirror parses what the SDK posts without dropping the contract.
+
+    The sample sets every ``AttributeSpec`` field and every attribute type, so a
+    value the mirror would drop or reject fails here.
+    """
+    from typing import Literal
+
+    from hexgate.manifest.attributes import normalize_attributes_schema
+    from hexgate.manifest.models import AgentManifest as SdkAgentManifest
+    from pydantic import BaseModel, Field
+
+    from hexgate_api.schemas import AgentManifest
+
+    class CallerAttributes(BaseModel):
+        department: Literal["finance", "hr"] = Field(description="Org unit")
+        clearance_level: int | None = None
+        contractor: bool
+        groups: list[str]
+
+    sdk = SdkAgentManifest.model_validate(_sample_manifest("contract_bot"))
+    sdk.attributes_schema = normalize_attributes_schema(CallerAttributes)
+
+    mirror = AgentManifest.model_validate(sdk.model_dump())
+
+    assert mirror.model_dump(mode="json") == sdk.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("model_name", ["AttributeSpec", "AttributesSchema"])
+def test_attributes_schema_mirror_declares_every_sdk_field(model_name: str) -> None:
+    """A field added to or renamed on the SDK contract models must reach the mirror."""
+    from hexgate.manifest import models as sdk_models
+
+    from hexgate_api import schemas
+
+    mirror_fields = getattr(schemas, model_name).model_fields
+    assert mirror_fields.keys() == getattr(sdk_models, model_name).model_fields.keys()
 
 
 async def test_register_manifest_preserves_resources_none_vs_empty(

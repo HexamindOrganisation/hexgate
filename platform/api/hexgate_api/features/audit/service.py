@@ -17,6 +17,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from collections import deque
 from collections.abc import Sequence
+from typing import Final
 
 from clickhouse_connect.driver.client import Client
 
@@ -802,6 +803,201 @@ def list_ban_enforcements(
         )
 
     return {"rows": rows, "total": total, "limit": limit, "offset": offset}
+
+
+# --- Read path: observed ctx.* attributes (keys and types, never values) ---
+
+# The SDK and the span-enricher replace an over-cap bag with this marker
+# (hexgate/audit.py _truncate_json, jobs/enricher/enforcement.py). Its
+# ``preview`` holds raw values, so a marker bag is counted, never read.
+_TRUNCATION_FLAG_KEY = "_truncated"
+_TRUNCATION_SIZE_KEY = "original_bytes"
+
+# A run's identity; a decision outside any run (the zero UUID) is its own run.
+_RUN_KEY_SQL = "if(run_id = {zero_run:UUID}, event_id, run_id)"
+
+# The SDK and the span-enricher store a run with no attributes as ''.
+_HAS_BAG_SQL = "attributes != ''"
+
+_READABLE_BAG_SQL = (
+    "isValidJSON(attributes) AND JSONType(attributes) = 'Object' "
+    "AND NOT (JSONExtractBool(attributes, {trunc_flag:String}) "
+    "AND JSONHas(attributes, {trunc_size:String}))"
+)
+
+# The window only binds its start, and the reads run one after another, so a
+# row arriving between them would reach one query and not the next (a key's
+# runs above runs_total). occurred_at can't close that: the SDK ships decisions
+# late with a past occurred_at. received_at is server-stamped at insert.
+# Bound as epoch milliseconds: the driver renders a datetime parameter to the
+# whole second even for DateTime64, which would drop the current second's rows.
+_SNAPSHOT_SQL = "received_at <= fromUnixTimestamp64Milli({snapshot_ms:Int64}, 'UTC')"
+_MILLIS_PER_SECOND = 1000
+
+# Key names are caller-controlled: an integration writing ids as keys would
+# otherwise return one row per id.
+OBSERVED_KEYS_MAX = 200
+
+# Each run holds its reduced bag in memory until GROUP BY ends; past these
+# limits the read spills to disk or fails with a 503 rather than exhausting
+# the server.
+_MIB = 1024 * 1024
+_CONTEXT_ATTRIBUTES_TIMEOUT_SECONDS = 30
+_CONTEXT_ATTRIBUTES_QUERY_SETTINGS: Final = {
+    "max_memory_usage": 1024 * _MIB,
+    "max_bytes_before_external_group_by": 512 * _MIB,
+    "max_execution_time": _CONTEXT_ATTRIBUTES_TIMEOUT_SECONDS,
+}
+
+
+def _observed_type_sql(raw_value: str) -> str:
+    """SQL mapping one raw JSON value onto an ``ObservedAttributeType`` name."""
+    kind = f"JSONType({raw_value})"
+    string_array = (
+        f"arrayAll(x -> JSONType(x) = 'String', JSONExtractArrayRaw({raw_value}))"
+    )
+    return (
+        f"multiIf({kind} = 'String', 'string', "
+        f"{kind} IN ('Int64', 'UInt64'), 'integer', "
+        f"{kind} = 'Bool', 'boolean', "
+        f"{kind} = 'Array' AND {string_array}, 'array[string]', "
+        "'other')"
+    )
+
+
+def _key_types_sql(bag: str) -> str:
+    return (
+        f"arrayMap(kv -> (kv.1, {_observed_type_sql('kv.2')}), "
+        f"JSONExtractKeysAndValuesRaw({bag}))"
+    )
+
+
+def _runs_sql(where_sql: str) -> str:
+    """One row per run: its latest readable bag, reduced to key → type pairs.
+
+    The bag is reduced on every row, before ``argMax``, so a run carries
+    ``key_types`` rather than its whole bag through the aggregation, and no
+    value leaves this subquery.
+
+    ``run_ref``, not ``run_id``: ClickHouse substitutes a SELECT alias into
+    the same SELECT's expressions, so shadowing ``run_id`` would nest an
+    aggregate inside ``run_key``. The readability filter runs before
+    ``argMax`` so a trailing truncated bag doesn't hide an earlier readable one."""
+    return (
+        f"SELECT {_RUN_KEY_SQL} AS run_key, "
+        f"argMax({_key_types_sql('attributes')}, occurred_at) AS key_types, "
+        "max(occurred_at) AS last_at, "
+        "any(run_id) AS run_ref "
+        "FROM policy_decision "
+        f"WHERE {where_sql} AND {_HAS_BAG_SQL} AND {_READABLE_BAG_SQL} "
+        "GROUP BY run_key"
+    )
+
+
+def _counts_sql(where_sql: str) -> str:
+    """Every run in the window counts, so a run that sent no attributes lowers
+    each key's share instead of vanishing."""
+    return (
+        f"SELECT uniqExact({_RUN_KEY_SQL}) AS runs_total, "
+        f"runs_total - uniqExactIf({_RUN_KEY_SQL}, {_HAS_BAG_SQL}) "
+        "AS runs_without_attributes, "
+        f"uniqExactIf(event_id, {_HAS_BAG_SQL} AND NOT ({_READABLE_BAG_SQL})) "
+        "AS unparsable_rows "
+        f"FROM policy_decision WHERE {where_sql}"
+    )
+
+
+def _keys_sql(where_sql: str) -> str:
+    return (
+        "SELECT attr_key, groupUniqArray(observed) AS types, "
+        "uniqExact(run_key) AS runs, max(last_at) AS last_seen "
+        "FROM ("
+        "SELECT run_key, last_at, attr.1 AS attr_key, attr.2 AS observed "
+        f"FROM ({_runs_sql(where_sql)}) "
+        "ARRAY JOIN key_types AS attr"
+        ") "
+        "GROUP BY attr_key "
+        "ORDER BY runs DESC, attr_key ASC "
+        "LIMIT {lim:UInt32}"
+    )
+
+
+def _recent_sql(where_sql: str) -> str:
+    return (
+        "SELECT run_ref, last_at, key_types "
+        f"FROM ({_runs_sql(where_sql)}) "
+        "ORDER BY last_at DESC, run_key DESC "
+        "LIMIT {lim:UInt32}"
+    )
+
+
+def _observed_key(row: tuple, runs_total: int) -> dict:
+    key, types, runs, last_seen = row
+    return {
+        "key": key,
+        "types": sorted(types),
+        "runs": int(runs),
+        "share": int(runs) / runs_total if runs_total else 0.0,
+        "last_seen": as_utc(last_seen),
+    }
+
+
+def _observed_run(row: tuple) -> dict:
+    run_ref, last_at, key_types = row
+    return {
+        "run_id": None if run_ref == ZERO_RUN_ID else run_ref,
+        "occurred_at": as_utc(last_at),
+        "attributes": dict(key_types),
+    }
+
+
+def context_attributes_seen(
+    client: Client,
+    *,
+    project_id: str,
+    agent: str,
+    since_hours: int,
+    limit: int,
+) -> dict:
+    """Keys and types the agent's callers sent, over the window. Never values.
+
+    Returns ``{runs_total, runs_without_attributes, unparsable_rows, keys,
+    keys_truncated, recent}``;
+    ``keys`` is sorted by run count, then key, and capped at OBSERVED_KEYS_MAX."""
+    # One scope for all three queries, so they share one bound window.
+    where, params = _scope(project_id, since_hours, agent=agent)
+    where.append(_SNAPSHOT_SQL)
+    where_sql = " AND ".join(where)
+    params = {
+        **params,
+        "snapshot_ms": int(datetime.now(timezone.utc).timestamp() * _MILLIS_PER_SECOND),
+        "zero_run": ZERO_RUN_ID,
+        "trunc_flag": _TRUNCATION_FLAG_KEY,
+        "trunc_size": _TRUNCATION_SIZE_KEY,
+    }
+
+    settings = _CONTEXT_ATTRIBUTES_QUERY_SETTINGS
+    runs_total, runs_without_attributes, unparsable_rows = client.query(
+        _counts_sql(where_sql), parameters=params, settings=settings
+    ).result_rows[0]
+    runs_total = int(runs_total)
+    key_rows = client.query(
+        _keys_sql(where_sql),
+        parameters={**params, "lim": OBSERVED_KEYS_MAX + 1},
+        settings=settings,
+    ).result_rows
+    recent_rows = client.query(
+        _recent_sql(where_sql), parameters={**params, "lim": limit}, settings=settings
+    ).result_rows
+
+    return {
+        "runs_total": runs_total,
+        "runs_without_attributes": int(runs_without_attributes),
+        "unparsable_rows": int(unparsable_rows),
+        "keys": [_observed_key(r, runs_total) for r in key_rows[:OBSERVED_KEYS_MAX]],
+        "keys_truncated": len(key_rows) > OBSERVED_KEYS_MAX,
+        "recent": [_observed_run(r) for r in recent_rows],
+    }
 
 
 def _sliding_window_anomalies(
