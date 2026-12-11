@@ -57,6 +57,11 @@ def test_policy_store_example_happy_path(tmp_path):
     }
 
 
+def _verdict(policy_set, role: str, tool: str) -> str:
+    """What a resolved policy set decides for ``role`` calling ``tool``."""
+    return policy_set.evaluate(role=role, tool=tool, args={}).outcome.value
+
+
 def test_admission_reach_and_skills_example_does_what_the_page_says(tmp_path):
     example = _example(PAGE, "Admission, reach and skills")
     assert example.keys() == {"policy.yaml"}
@@ -64,16 +69,13 @@ def test_admission_reach_and_skills_example_does_what_the_page_says(tmp_path):
     entry.write_text(example["policy.yaml"], encoding="utf-8")
     policy_set = resolve_file(entry, agent="support_bot").policy_set
 
-    def outcome(tool: str) -> str:
-        return policy_set.evaluate(role="support", tool=tool, args={}).outcome.value
-
     # support may call billing_bot as a tool but not hand off to it, may start
     # the agent, and may use triage's instructions only.
-    assert outcome("agent.tool:billing_bot") == "allow"
-    assert outcome("agent.handoff:billing_bot") == "deny"
-    assert outcome("agent.run") == "allow"
-    assert outcome("skill:triage") == "allow"
-    assert outcome("skill.script:triage") == "deny"
+    assert _verdict(policy_set, "support", "agent.tool:billing_bot") == "allow"
+    assert _verdict(policy_set, "support", "agent.handoff:billing_bot") == "deny"
+    assert _verdict(policy_set, "support", "agent.run") == "allow"
+    assert _verdict(policy_set, "support", "skill:triage") == "allow"
+    assert _verdict(policy_set, "support", "skill.script:triage") == "deny"
 
 
 @pytest.mark.parametrize(
@@ -120,12 +122,8 @@ def test_two_modes_for_one_target_need_two_scopes(tmp_path):
         "        import: [handoff.yaml]\n"
     )
     policy_set = resolve_file(entry, agent="bot").policy_set
-
-    def outcome(tool: str) -> str:
-        return policy_set.evaluate(role="a", tool=tool, args={}).outcome.value
-
-    assert outcome("agent.tool:helper") == "allow"
-    assert outcome("agent.handoff:helper") == "needs_approval"
+    assert _verdict(policy_set, "a", "agent.tool:helper") == "allow"
+    assert _verdict(policy_set, "a", "agent.handoff:helper") == "needs_approval"
 
 
 def test_a_second_entry_for_a_target_in_one_block_replaces_the_first():
@@ -138,6 +136,41 @@ def test_a_second_entry_for_a_target_in_one_block_replaces_the_first():
     policy_set = resolve_text(text, agent="bot").policy_set
     verdict = policy_set.evaluate(role="a", tool="agent.tool:helper", args={})
     assert verdict.outcome.value == "deny"  # the tool entry is gone
+
+
+def test_removing_the_last_skills_grant_with_no_boundary_turns_skill_gating_off():
+    # The trap the page warns of: with no boundary, gating rests on the grants.
+    roles = "      b: { tools: { view: { mode: allow } } }\n"
+    granted = resolve_text(
+        "agents:\n  bot:\n    roles:\n"
+        "      a: { skills: { triage: { mode: allow } } }\n" + roles,
+        agent="bot",
+    ).policy_set
+    assert granted.declares_skills()
+    assert _verdict(granted, "b", "skill:triage") == "deny"
+    revoked = resolve_text(
+        "agents:\n  bot:\n    roles:\n      a: {}\n" + roles, agent="bot"
+    ).policy_set
+    # Gating off: the runtime lets every role use every skill, while a dry
+    # run still reports deny.
+    assert not revoked.declares_skills()
+    assert _verdict(revoked, "b", "skill:triage") == "deny"
+
+
+def test_boundary_admission_and_skills_take_a_deny_that_keeps_the_gate_on():
+    text = (
+        "boundary:\n"
+        "  admission: { mode: deny }\n"
+        "  skills: { triage: { mode: deny } }\n"
+        "agents:\n  bot:\n    roles:\n"
+        "      a: { admission: { mode: allow }, skills: { triage: { mode: allow } } }\n"
+    )
+    policy_set = resolve_text(text, agent="bot").policy_set
+    # Refused for every role, a grant notwithstanding, and the gates stay on.
+    assert _verdict(policy_set, "a", "agent.run") == "deny"
+    assert _verdict(policy_set, "a", "skill:triage") == "deny"
+    assert policy_set.declares_skills()
+    assert policy_set.declares_admission()
 
 
 def test_boundary_reach_takes_no_deny():
