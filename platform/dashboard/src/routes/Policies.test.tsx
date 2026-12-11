@@ -97,13 +97,13 @@ function baseRoutes(): Record<string, unknown> {
 
 function stubFetch(routes: Record<string, unknown>): void {
   vi.spyOn(window, "fetch").mockImplementation(
-    async (input: RequestInfo | URL) => {
+    async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = (typeof input === "string" ? input : input.toString()).split(
         "?",
       )[0];
       const route = routes[path];
-      // A function answers with its own response (a turn's stream).
-      if (typeof route === "function") return route();
+      // A function answers with its own response (a turn's stream, a Save).
+      if (typeof route === "function") return route(init);
       if (path in routes) {
         return new Response(JSON.stringify(route), {
           status: 200,
@@ -567,6 +567,144 @@ describe("PoliciesPage after the assistant saves a change", () => {
       ).toBe(true),
     );
     expect(marks()).toBe("");
+  });
+
+  describe("over unsaved edits", () => {
+    const BANNER = "Changed by the assistant since you started editing";
+
+    /** Answers a Save of policy.yaml as `answer` does, and keeps the bodies
+     * it was sent. */
+    function onSave(
+      routes: Record<string, unknown>,
+      answer: () => Response = () =>
+        Response.json(stored("policy.yaml", "# mine\n", "h-mine")),
+    ) {
+      const bodies: Record<string, unknown>[] = [];
+      routes[`/v1/projects/${PID}/policy-files/policy.yaml`] = (
+        init?: RequestInit,
+      ) => {
+        bodies.push(JSON.parse(init?.body as string));
+        return answer();
+      };
+      return bodies;
+    }
+
+    async function editThenAsk() {
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(OLD));
+      fireEvent.change(editor, { target: { value: "# mine\n" } });
+      await askForChange();
+      return screen.findByText(BANNER, {}, { timeout: 3000 });
+    }
+
+    it("saves a draft against the version it started from", async () => {
+      const bodies = onSave(stubAssistant());
+      renderWithProviders(<PoliciesPage />);
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(OLD));
+      fireEvent.change(editor, { target: { value: "# mine\n" } });
+      await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
+      await waitFor(() =>
+        expect(bodies).toEqual([{ content: "# mine\n", base_hash: "h-old" }]),
+      );
+    });
+
+    it("says the assistant changed the file, and Reload takes its version", async () => {
+      stubAssistant();
+      renderWithProviders(<PoliciesPage />);
+      await editThenAsk();
+      expect(screen.getByRole("alert")).toHaveTextContent(SUMMARY);
+      // The edits are still there until the user chooses, and Save waits
+      // for that choice.
+      expect(screen.getByLabelText("policy editor")).toHaveValue("# mine\n");
+      const save = screen.getByRole("button", { name: /^save$/i });
+      expect(save).toBeDisabled();
+      // And hovering it says why.
+      expect(save.parentElement).toHaveAttribute(
+        "title",
+        expect.stringMatching(/changed since you started editing/),
+      );
+
+      await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+      expect(screen.getByLabelText("policy editor")).toHaveValue(NEW);
+      expect(screen.queryByText(BANNER)).toBeNull();
+      expect(screen.queryByText(/unsaved changes/i)).toBeNull();
+    });
+
+    it("keeps the edits, and Save replaces the assistant's version knowingly", async () => {
+      const bodies = onSave(stubAssistant());
+      renderWithProviders(<PoliciesPage />);
+      await editThenAsk();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Keep my edits" }),
+      );
+      expect(screen.queryByText(BANNER)).toBeNull();
+      expect(screen.getByLabelText("policy editor")).toHaveValue("# mine\n");
+      await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
+      await waitFor(() =>
+        expect(bodies).toEqual([{ content: "# mine\n", base_hash: "h-new" }]),
+      );
+    });
+
+    it("shows a Save refused as stale as the bar, not as an error", async () => {
+      const routes = stubAssistant();
+      onSave(routes, () => {
+        // Saved from another tab meanwhile: the refetch reads that version.
+        routes[`/v1/projects/${PID}/policy-files`] = [
+          stored("policy.yaml", "# theirs\n", "h-theirs"),
+          stored("caps.yaml", "tools: {}\n", "h-caps"),
+        ];
+        return Response.json({ detail: { code: "stale" } }, { status: 409 });
+      });
+      renderWithProviders(<PoliciesPage />);
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(OLD));
+      fireEvent.change(editor, { target: { value: "# mine\n" } });
+      await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
+
+      expect(
+        await screen.findByText("Changed since you started editing"),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText("policy editor")).toHaveValue("# mine\n");
+      // Not listed as an error in the draft.
+      expect(screen.queryByText(/stale/i)).toBeNull();
+    });
+
+    it("says a file deleted under the draft is, and keeping the edits creates it again", async () => {
+      const routes = stubAssistant();
+      let refused = false;
+      const bodies = onSave(routes, () => {
+        if (refused) {
+          return Response.json(stored("policy.yaml", "# mine\n", "h-mine"));
+        }
+        refused = true;
+        // Deleted elsewhere meanwhile.
+        routes[`/v1/projects/${PID}/policy-files`] = [
+          stored("caps.yaml", "tools: {}\n", "h-caps"),
+        ];
+        return Response.json({ detail: { code: "stale" } }, { status: 409 });
+      });
+      renderWithProviders(<PoliciesPage />);
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(OLD));
+      // Opened by the user, so it stays open once it is gone from the files.
+      await userEvent.click(screen.getAllByText("policy.yaml")[0]);
+      fireEvent.change(editor, { target: { value: "# mine\n" } });
+      await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
+      expect(
+        await screen.findByText("Deleted since you started editing"),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Keep my edits" }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
+      // Created again, only if no one has created it since.
+      await waitFor(() =>
+        expect(bodies.at(-1)).toEqual({ content: "# mine\n", if_absent: true }),
+      );
+    });
   });
 
   it("hides the bar once the file no longer holds the assistant's text", async () => {

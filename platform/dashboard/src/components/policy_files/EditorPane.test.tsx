@@ -68,6 +68,19 @@ describe("EditorPane", () => {
     expect(screen.getByRole("button", { name: /save/i })).toBeEnabled();
   });
 
+  it("spins Save's icon while saving, its label unchanged", async () => {
+    // A Save that never answers.
+    vi.spyOn(window, "fetch").mockImplementation(() => new Promise(() => {}));
+    renderPane({ "policy.yaml": "tools: { a: { mode: allow } }\n" });
+
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    const save = await screen.findByRole("button", { name: "Save" });
+    await waitFor(() => expect(save).toHaveAttribute("aria-busy", "true"));
+    expect(save.querySelector(".animate-spin")).not.toBeNull();
+    expect(save).toBeDisabled();
+  });
+
   it("surfaces a 422 save error inline in the diagnostics bar", async () => {
     stubStatus(422, { detail: "invalid compose document" });
     renderPane({ "policy.yaml": "not: valid: compose\n" });

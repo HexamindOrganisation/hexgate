@@ -1050,10 +1050,29 @@ export const api = {
   listPolicyFiles: (projectId: string) =>
     request<PolicyFileRead[]>(`/v1/projects/${projectId}/policy-files`),
 
-  upsertPolicyFile: (projectId: string, name: string, content: string) =>
+  /** Creates or replaces a file. `base`, when given, is the `text_hash` the
+   * caller started from (null: the file did not exist): the server then
+   * refuses the write, 409 `{code: "stale"}`, if the stored file is no longer
+   * that version. Without it, nothing is checked. */
+  upsertPolicyFile: (
+    projectId: string,
+    name: string,
+    content: string,
+    base?: string | null,
+  ) =>
     request<PolicyFileRead>(
       `/v1/projects/${projectId}/policy-files/${encodePath(name)}`,
-      { method: "PUT", body: JSON.stringify({ content }) },
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          content,
+          ...(base === undefined
+            ? {}
+            : base === null
+              ? { if_absent: true }
+              : { base_hash: base }),
+        }),
+      },
     ),
 
   deletePolicyFile: (projectId: string, name: string) =>

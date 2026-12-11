@@ -221,11 +221,32 @@ export function usePolicyGraph(
   });
 }
 
+/** A Save refused because the stored file is no longer the version the
+ * buffer started from (409 `{code: "stale"}`), as opposed to the 409 of a file
+ * that would break the project's resolution. */
+export function isStaleWrite(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 409) return false;
+  const code = (err.detail as { detail?: { code?: unknown } } | null)?.detail
+    ?.code;
+  return code === "stale";
+}
+
 export function useUpsertFile(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { name: string; content: string }) =>
-      api.upsertPolicyFile(projectId, input.name, input.content),
+    mutationFn: (input: {
+      name: string;
+      content: string;
+      /** The `text_hash` the buffer started from; null: no file then. */
+      base?: string | null;
+    }) =>
+      api.upsertPolicyFile(projectId, input.name, input.content, input.base),
+    onError: (err) => {
+      // Someone saved the file since: fetch it, so the editor can say so.
+      if (isStaleWrite(err)) {
+        qc.invalidateQueries({ queryKey: filesKey(projectId) });
+      }
+    },
     onSuccess: (row) => {
       // Merge the returned row into the cached list (upsert by name) so the
       // tree/tab reflect the new hash without a refetch round-trip.
