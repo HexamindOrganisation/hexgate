@@ -436,6 +436,45 @@ def test_normalize_is_idempotent() -> None:
     assert normalize_attributes_schema(once) == once
 
 
+def test_built_schema_gets_the_key_check() -> None:
+    built = AttributesSchema(
+        attributes={"org-unit": AttributeSpec(type="string", required=True)}
+    )
+    with pytest.raises(ValueError, match="org-unit"):
+        normalize_attributes_schema(built)
+
+
+def test_built_schema_gets_the_key_cap() -> None:
+    spec = AttributeSpec(type="string", required=True)
+    built = AttributesSchema(
+        attributes={f"k{i}": spec for i in range(MAX_CONTEXT_ATTRIBUTES + 1)}
+    )
+    with pytest.raises(ValueError, match="cap"):
+        normalize_attributes_schema(built)
+
+
+def test_built_schema_gets_the_description_cap() -> None:
+    long = "x" * (MAX_ATTRIBUTE_DESCRIPTION_CHARS + 1)
+    built = AttributesSchema(
+        attributes={
+            "note": AttributeSpec(type="string", required=True, description=long)
+        }
+    )
+    description = normalize_attributes_schema(built).attributes["note"].description
+    assert description is not None
+    assert len(description) == MAX_ATTRIBUTE_DESCRIPTION_CHARS
+
+
+def test_attach_checks_a_built_schema() -> None:
+    built = AttributesSchema(
+        attributes={"org-unit": AttributeSpec(type="string", required=True)}
+    )
+    agent = _openai_agent()
+    with pytest.raises(ValueError, match="org-unit"):
+        attach_attributes_schema(agent, built)
+    assert read_attributes_schema(agent) is None
+
+
 def test_empty_model_is_an_empty_schema_not_none() -> None:
     class Empty(BaseModel):
         pass

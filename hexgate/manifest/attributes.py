@@ -73,19 +73,26 @@ def normalize_attributes_schema(source: AttributesSchemaSource) -> AttributesSch
 
     Raises ``TypeError`` on a type ``ctx.*`` cannot carry, ``ValueError`` on a
     key no ``ctx.<key>`` reference can name or past :data:`MAX_CONTEXT_ATTRIBUTES`
-    keys. Keys are field names, never aliases.
+    keys. Keys are field names, never aliases. A built schema goes through the
+    same key check and caps, which an already-normalized one passes unchanged.
     """
-    if isinstance(source, AttributesSchema):
-        return source
-    entries = _entries_of(source)
-    if len(entries) > MAX_CONTEXT_ATTRIBUTES:
+    specs = _specs_of(source)
+    if len(specs) > MAX_CONTEXT_ATTRIBUTES:
         raise ValueError(
-            f"attributes_schema: {len(entries)} attributes exceeds the "
+            f"attributes_schema: {len(specs)} attributes exceeds the "
             f"{MAX_CONTEXT_ATTRIBUTES} cap"
         )
-    for entry in entries:
-        _check_key(entry.key)
-    return AttributesSchema(attributes={e.key: _to_spec(e) for e in entries})
+    for key in specs:
+        _check_key(key)
+    return AttributesSchema(
+        attributes={key: _capped(key, spec) for key, spec in specs.items()}
+    )
+
+
+def _specs_of(source: object) -> dict[str, AttributeSpec]:
+    if isinstance(source, AttributesSchema):
+        return dict(source.attributes)
+    return {entry.key: _to_spec(entry) for entry in _entries_of(source)}
 
 
 def _entries_of(source: object) -> list[_Entry]:
@@ -137,13 +144,21 @@ def _to_spec(entry: _Entry) -> AttributeSpec:
     return AttributeSpec(
         type=shape.type,
         required=not (entry.has_default or shape.nullable),
-        enum=(
-            _truncate(shape.enum, MAX_ATTRIBUTE_ENUM_VALUES, f"enum of {entry.key!r}")
-            if shape.enum is not None
-            else None
-        ),
-        description=_cap_description(entry.key, entry.description),
+        enum=shape.enum,
+        description=entry.description,
     )
+
+
+def _capped(key: str, spec: AttributeSpec) -> AttributeSpec:
+    enum = (
+        _truncate(spec.enum, MAX_ATTRIBUTE_ENUM_VALUES, f"enum of {key!r}")
+        if spec.enum is not None
+        else None
+    )
+    description = _cap_description(key, spec.description)
+    if enum == spec.enum and description == spec.description:
+        return spec
+    return spec.model_copy(update={"enum": enum, "description": description})
 
 
 def _shape_of(key: str, annotation: object) -> _Shape:
