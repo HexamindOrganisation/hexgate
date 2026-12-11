@@ -39,7 +39,7 @@ class CallerAttributes(BaseModel):
 
 
 class BadAttributes(BaseModel):
-    score: float
+    scores: list[int]
 
 
 def _graph(name: str) -> Any:
@@ -140,7 +140,7 @@ def test_serve_main_bad_attributes_schema_exits_cleanly(
 ) -> None:
     """An unsupported contract exits 1 before serve registers anything.
 
-    The message names types like ``list[str]``; Rich must not read them as markup.
+    The message names the rejected ``list[int]``; Rich must not read it as markup.
     """
     built: list[bool] = []
     monkeypatch.setattr(serve, "bootstrap", lambda: None)
@@ -160,7 +160,7 @@ def test_serve_main_bad_attributes_schema_exits_cleanly(
     assert built == []
     out = capsys.readouterr().out
     assert BAD_SCHEMA_SPEC in out
-    assert "list[str]" in out
+    assert "list[int]" in out
 
 
 @pytest.mark.parametrize(

@@ -10,9 +10,11 @@ from __future__ import annotations
 import logging
 import types
 import typing
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from enum import Enum
 from typing import Annotated, Literal, NamedTuple, get_args, get_origin
 
+import typing_extensions
 from pydantic import BaseModel
 
 from hexgate.manifest.models import (
@@ -22,7 +24,6 @@ from hexgate.manifest.models import (
     AttributeSpec,
     AttributesSchema,
     AttributeType,
-    _truncate,
 )
 from hexgate.security.constraints import _IDENT_RE as CTX_KEY_RE
 
@@ -30,19 +31,27 @@ AttributesSchemaSource = type[BaseModel] | Mapping[str, object] | AttributesSche
 
 ATTRIBUTES_SCHEMA_ATTR = "_hexgate_attributes_schema"
 
-_SCALAR_TYPES: Mapping[type, AttributeType] = {
-    str: "string",
-    int: "integer",
-    bool: "boolean",
-}
+_STRING: AttributeType = "string"
+_INTEGER: AttributeType = "integer"
+_BOOLEAN: AttributeType = "boolean"
 _STRING_ARRAY: AttributeType = "array[string]"
-_STRING_ENUM: AttributeType = "string"
+_SCALAR_TYPES: Mapping[type, AttributeType] = {
+    str: _STRING,
+    int: _INTEGER,
+    bool: _BOOLEAN,
+}
+# Containers a model dump sends as a list, so ctx.* reads them as list[str].
+_SEQUENCE_ORIGINS = frozenset({list, set, frozenset, tuple, Sequence})
+_ALIAS_TYPES = (typing.TypeAliasType, typing_extensions.TypeAliasType)
 _DESCRIPTION_MARKER = "…"
 _ACCEPTED_SHAPES = (
-    "str, int, bool, list[str], a Literal of strings, or one of these | None"
+    "str, int, bool, a Literal or Enum of one of those, a list, set or tuple of "
+    "strings, or one of these | None"
 )
 
 _log = logging.getLogger(__name__)
+
+_Classified = tuple[AttributeType, list[str] | None]
 
 
 class _Shape(NamedTuple):
@@ -63,19 +72,32 @@ def normalize_attributes_schema(source: AttributesSchemaSource) -> AttributesSch
 
     Raises ``TypeError`` on a type ``ctx.*`` cannot carry, ``ValueError`` on a
     key no ``ctx.<key>`` reference can name or past :data:`MAX_CONTEXT_ATTRIBUTES`
-    keys. Keys are field names, never aliases.
+    keys. Keys are field names, never aliases. A built schema goes through the
+    same key check and caps, which an already-normalized one passes unchanged.
     """
-    if isinstance(source, AttributesSchema):
-        return source
-    entries = _entries_of(source)
-    if len(entries) > MAX_CONTEXT_ATTRIBUTES:
+    specs = _specs_of(source)
+    origin = _origin_of(source)
+    if len(specs) > MAX_CONTEXT_ATTRIBUTES:
         raise ValueError(
-            f"attributes_schema: {len(entries)} attributes exceeds the "
+            f"attributes_schema: {len(specs)} attributes exceeds the "
             f"{MAX_CONTEXT_ATTRIBUTES} cap"
         )
-    for entry in entries:
-        _check_key(entry.key)
-    return AttributesSchema(attributes={e.key: _to_spec(e) for e in entries})
+    for key in specs:
+        _check_key(key)
+    return AttributesSchema(
+        attributes={key: _capped(origin, key, spec) for key, spec in specs.items()}
+    )
+
+
+def _origin_of(source: object) -> str:
+    """The model (or container type) a warning names, since it has no agent yet."""
+    return source.__name__ if isinstance(source, type) else type(source).__name__
+
+
+def _specs_of(source: object) -> dict[str, AttributeSpec]:
+    if isinstance(source, AttributesSchema):
+        return dict(source.attributes)
+    return {entry.key: _to_spec(entry) for entry in _entries_of(source)}
 
 
 def _entries_of(source: object) -> list[_Entry]:
@@ -88,6 +110,7 @@ def _entries_of(source: object) -> list[_Entry]:
                 description=field.description,
             )
             for name, field in source.model_fields.items()
+            if not field.exclude
         ]
     if isinstance(source, Mapping):
         return [
@@ -114,7 +137,7 @@ def _mapping_key(key: object) -> str:
 
 
 def _check_key(key: str) -> None:
-    if not CTX_KEY_RE.match(key):
+    if not CTX_KEY_RE.fullmatch(key):
         raise ValueError(
             f"attributes_schema: {key!r} cannot be referenced as ctx.<key>; a key "
             "must be a letter or underscore followed by letters, digits or underscores"
@@ -126,25 +149,33 @@ def _to_spec(entry: _Entry) -> AttributeSpec:
     return AttributeSpec(
         type=shape.type,
         required=not (entry.has_default or shape.nullable),
-        enum=(
-            _truncate(shape.enum, MAX_ATTRIBUTE_ENUM_VALUES, f"enum of {entry.key!r}")
-            if shape.enum is not None
-            else None
-        ),
-        description=_cap_description(entry.key, entry.description),
+        enum=shape.enum,
+        description=entry.description,
     )
+
+
+def _capped(origin: str, key: str, spec: AttributeSpec) -> AttributeSpec:
+    enum = _cap_enum(origin, key, spec.enum)
+    description = _cap_description(origin, key, spec.description)
+    if enum == spec.enum and description == spec.description:
+        return spec
+    return spec.model_copy(update={"enum": enum, "description": description})
 
 
 def _shape_of(key: str, annotation: object) -> _Shape:
     base, nullable = _strip_none(key, _unwrap(annotation))
-    attribute_type, enum = _base_type(key, _unwrap(base))
-    return _Shape(type=attribute_type, enum=enum, nullable=nullable)
+    base, literal_none = _strip_literal_none(_unwrap(base))
+    classified = _classify(base)
+    if classified is None:
+        raise _unsupported(key, base)
+    attribute_type, enum = classified
+    return _Shape(type=attribute_type, enum=enum, nullable=nullable or literal_none)
 
 
 def _unwrap(annotation: object) -> object:
     """Strip ``Annotated`` metadata and PEP 695 aliases, which Pydantic leaves nested."""
     while True:
-        if isinstance(annotation, typing.TypeAliasType):
+        if isinstance(annotation, _ALIAS_TYPES):
             annotation = annotation.__value__
         elif get_origin(annotation) is Annotated:
             annotation = get_args(annotation)[0]
@@ -161,16 +192,54 @@ def _strip_none(key: str, annotation: object) -> tuple[object, bool]:
     return others[0], True
 
 
-def _base_type(key: str, annotation: object) -> tuple[AttributeType, list[str] | None]:
-    if isinstance(annotation, type) and annotation in _SCALAR_TYPES:
-        return _SCALAR_TYPES[annotation], None
+def _strip_literal_none(annotation: object) -> tuple[object, bool]:
+    """``Literal["a", None]`` is ``Literal["a"] | None``."""
+    if get_origin(annotation) is not Literal:
+        return annotation, False
+    values = tuple(value for value in get_args(annotation) if value is not None)
+    if not values or len(values) == len(get_args(annotation)):
+        return annotation, False
+    return Literal[values], True
+
+
+def _classify(annotation: object) -> _Classified | None:
+    """The attribute type (and string enum) of ``annotation``, or ``None`` if unsupported."""
+    if isinstance(annotation, type):
+        if annotation in _SCALAR_TYPES:
+            return _SCALAR_TYPES[annotation], None
+        if issubclass(annotation, Enum):
+            return _closed_set_type([member.value for member in annotation])
     origin = get_origin(annotation)
     args = get_args(annotation)
-    if origin is list and len(args) == 1 and _unwrap(args[0]) is str:
+    if origin is Literal:
+        return _closed_set_type(list(args))
+    if origin in _SEQUENCE_ORIGINS and _holds_strings(origin, args):
         return _STRING_ARRAY, None
-    if origin is Literal and all(isinstance(value, str) for value in args):
-        return _STRING_ENUM, list(args)
-    raise _unsupported(key, annotation)
+    return None
+
+
+def _closed_set_type(values: list[object]) -> _Classified | None:
+    """Enum members count by ``.value``; only a set of strings is kept as an enum."""
+    plain = [value.value if isinstance(value, Enum) else value for value in values]
+    if not plain:
+        return None
+    if all(isinstance(value, str) for value in plain):
+        return _STRING, sorted(set(plain))
+    if all(isinstance(value, bool) for value in plain):
+        return _BOOLEAN, None
+    if all(isinstance(value, int) and not isinstance(value, bool) for value in plain):
+        return _INTEGER, None
+    return None
+
+
+def _holds_strings(origin: object, args: tuple[object, ...]) -> bool:
+    items = [arg for arg in args if arg is not Ellipsis] if origin is tuple else args
+    return bool(items) and all(_is_string(item) for item in items)
+
+
+def _is_string(annotation: object) -> bool:
+    classified = _classify(_unwrap(annotation))
+    return classified is not None and classified[0] == _STRING
 
 
 def _unsupported(key: str, annotation: object) -> TypeError:
@@ -181,11 +250,27 @@ def _unsupported(key: str, annotation: object) -> TypeError:
     )
 
 
-def _cap_description(key: str, description: str | None) -> str | None:
+def _cap_enum(origin: str, key: str, enum: list[str] | None) -> list[str] | None:
+    """Drops an oversized enum whole: a truncated one would mark valid values invalid."""
+    if enum is None or len(enum) <= MAX_ATTRIBUTE_ENUM_VALUES:
+        return enum
+    _log.warning(
+        "attributes_schema %s: %r lists %d allowed values, over the %d cap; "
+        "declaring it without them",
+        origin,
+        key,
+        len(enum),
+        MAX_ATTRIBUTE_ENUM_VALUES,
+    )
+    return None
+
+
+def _cap_description(origin: str, key: str, description: str | None) -> str | None:
     if description is None or len(description) <= MAX_ATTRIBUTE_DESCRIPTION_CHARS:
         return description
     _log.warning(
-        "attributes_schema: description of %r exceeds %d characters; truncating",
+        "attributes_schema %s: description of %r exceeds %d characters; truncating",
+        origin,
         key,
         MAX_ATTRIBUTE_DESCRIPTION_CHARS,
     )

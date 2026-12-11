@@ -5,11 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
+from collections.abc import Sequence
+from enum import Enum, IntEnum, StrEnum
 from typing import Annotated, Any, Literal, Optional
 
 import pytest
+import typing_extensions
 from pydantic import BaseModel, Field, StringConstraints, create_model
 
+from hexgate import HexgateContext
 from hexgate.manifest import create_manifest
 from hexgate.manifest.attributes import (
     ATTRIBUTES_SCHEMA_ATTR,
@@ -149,6 +154,16 @@ def test_nullable_or_defaulted_field_is_not_required(
     assert spec.type == expected_type
 
 
+def test_enum_order_does_not_depend_on_the_typing_cache() -> None:
+    """``typing`` caches ``Optional[Literal[...]]`` by unordered equality, so an
+    earlier spelling elsewhere decides what ``get_args`` returns."""
+    _ = Optional[Literal["zeta", "alpha"]]  # noqa: UP045 — the cached spelling
+    spec = normalize_attributes_schema(
+        {"tier": Optional[Literal["alpha", "zeta"]]}  # noqa: UP045
+    ).attributes["tier"]
+    assert spec.enum == ["alpha", "zeta"]
+
+
 def test_description_is_carried() -> None:
     spec = normalize_attributes_schema(CallerAttributes).attributes["department"]
     assert spec.description == "Org unit"
@@ -169,6 +184,14 @@ def test_mapping_form_matches_the_model_form() -> None:
     )
     assert from_mapping == normalize_attributes_schema(M)
     assert all(spec.description is None for spec in from_mapping.attributes.values())
+
+
+def test_excluded_field_is_not_declared() -> None:
+    class M(BaseModel):
+        department: str
+        internal_note: str = Field(exclude=True)
+
+    assert list(normalize_attributes_schema(M).attributes) == ["department"]
 
 
 type _Department = Literal["finance", "hr"]
@@ -222,9 +245,9 @@ def test_unwrapping_still_rejects_the_underlying_type(annotation: Any) -> None:
         normalize_attributes_schema({"score": annotation})
 
 
-@pytest.mark.parametrize("key", ["org-unit", "1st", "dept.name", ""])
+@pytest.mark.parametrize("key", ["org-unit", "1st", "dept.name", "", "dept\n"])
 def test_key_a_ctx_reference_cannot_name_raises(key: str) -> None:
-    with pytest.raises(ValueError, match=repr(key)):
+    with pytest.raises(ValueError, match=re.escape(repr(key))):
         normalize_attributes_schema({key: str})
 
 
@@ -243,9 +266,157 @@ class _Nested(BaseModel):
     x: str
 
 
+class _DepartmentEnum(StrEnum):
+    FINANCE = "finance"
+    HR = "hr"
+
+
+class _Clearance(IntEnum):
+    LOW = 1
+    HIGH = 3
+
+
+class _Region(Enum):
+    EU = "eu"
+    US = "us"
+
+
+class _Tier(Enum):
+    BASIC = 1
+    GOLD = 2
+
+
+class _MixedEnum(Enum):
+    A = "a"
+    B = 1
+
+
+_ExtAlias = typing_extensions.TypeAliasType("_ExtAlias", str)
+
+
+@pytest.mark.parametrize(
+    ("annotation", "expected"),
+    [
+        (
+            _DepartmentEnum,
+            AttributeSpec(type="string", required=True, enum=["finance", "hr"]),
+        ),
+        (_Region, AttributeSpec(type="string", required=True, enum=["eu", "us"])),
+        (_Clearance, AttributeSpec(type="integer", required=True)),
+        (_Tier, AttributeSpec(type="integer", required=True)),
+        (Literal[1, 2, 3], AttributeSpec(type="integer", required=True)),
+        (Literal[True], AttributeSpec(type="boolean", required=True)),
+        (
+            Literal["x", None],
+            AttributeSpec(type="string", required=False, enum=["x"]),
+        ),
+        (
+            Literal[_DepartmentEnum.HR],
+            AttributeSpec(type="string", required=True, enum=["hr"]),
+        ),
+        (list[Literal["a", "b"]], AttributeSpec(type="array[string]", required=True)),
+        (list[_DepartmentEnum], AttributeSpec(type="array[string]", required=True)),
+        (set[str], AttributeSpec(type="array[string]", required=True)),
+        (frozenset[str], AttributeSpec(type="array[string]", required=True)),
+        (tuple[str, ...], AttributeSpec(type="array[string]", required=True)),
+        (tuple[str, str], AttributeSpec(type="array[string]", required=True)),
+        (Sequence[str], AttributeSpec(type="array[string]", required=True)),
+        (_ExtAlias, AttributeSpec(type="string", required=True)),
+        (_Clearance | None, AttributeSpec(type="integer", required=False)),
+    ],
+    ids=lambda value: value if isinstance(value, str) else None,
+)
+@pytest.mark.parametrize("form", ["model", "mapping"])
+def test_shapes_a_model_bag_sends_are_accepted(
+    annotation: Any, expected: AttributeSpec, form: str
+) -> None:
+    source = (
+        create_model("M", value=(annotation, ...))
+        if form == "model"
+        else {"value": annotation}
+    )
+    assert normalize_attributes_schema(source).attributes["value"] == expected
+
+
+_PYTHON_TYPES = {
+    "string": (str,),
+    "integer": (int,),
+    "boolean": (bool,),
+    "array[string]": (list,),
+}
+
+
+class _EveryShape(BaseModel):
+    name: str
+    level: int
+    active: bool
+    groups: list[str]
+    department: _DepartmentEnum
+    clearance: _Clearance
+    tier: _Tier
+    region: _Region | None = None
+    rank: Literal[1, 2, 3]
+    flag: Literal[True]
+    stage: Literal["draft", None] = None
+    tags: set[str]
+    scopes: tuple[str, ...]
+    teams: Sequence[str]
+    roles: list[Literal["admin", "viewer"]]
+
+
+def test_one_model_serves_both_the_contract_and_the_attributes_bag() -> None:
+    """A model valid as the contract sends what the contract declares.
+
+    Dumps the model by value, as ``HexgateContext(attributes=Model(...))`` does,
+    and checks every sent attribute against its declared type.
+    """
+    schema = normalize_attributes_schema(_EveryShape).attributes
+    bag = _EveryShape(
+        name="alice",
+        level=2,
+        active=True,
+        groups=["a"],
+        department=_DepartmentEnum.HR,
+        clearance=_Clearance.HIGH,
+        tier=_Tier.GOLD,
+        region=_Region.EU,
+        rank=2,
+        flag=True,
+        stage="draft",
+        tags={"t"},
+        scopes=("s",),
+        teams=["x"],
+        roles=["admin"],
+    )
+
+    sent = HexgateContext(
+        user_id="alice", attributes=bag.model_dump(mode="json", exclude_none=True)
+    ).attributes
+
+    assert sent.keys() == schema.keys()
+    for key, value in sent.items():
+        spec = schema[key]
+        assert isinstance(value, _PYTHON_TYPES[spec.type]), key
+        assert spec.type != "integer" or not isinstance(value, bool), key
+        assert spec.enum is None or value in spec.enum, key
+
+
 @pytest.mark.parametrize(
     "annotation",
-    [float, dict[str, str], _Nested, list[int], list, Literal[1, 2], str | int, Any],
+    [
+        float,
+        dict[str, str],
+        _Nested,
+        list[int],
+        set[int],
+        tuple[str, int],
+        list,
+        str | int,
+        Literal[1, "a"],
+        Literal[None],
+        _MixedEnum,
+        Any,
+    ],
 )
 def test_rejected_annotations_raise_type_error(annotation: Any) -> None:
     with pytest.raises(TypeError, match="'score'"):
@@ -263,6 +434,45 @@ def test_unsupported_source_raises_type_error(source: Any) -> None:
 def test_normalize_is_idempotent() -> None:
     once = normalize_attributes_schema(CallerAttributes)
     assert normalize_attributes_schema(once) == once
+
+
+def test_built_schema_gets_the_key_check() -> None:
+    built = AttributesSchema(
+        attributes={"org-unit": AttributeSpec(type="string", required=True)}
+    )
+    with pytest.raises(ValueError, match="org-unit"):
+        normalize_attributes_schema(built)
+
+
+def test_built_schema_gets_the_key_cap() -> None:
+    spec = AttributeSpec(type="string", required=True)
+    built = AttributesSchema(
+        attributes={f"k{i}": spec for i in range(MAX_CONTEXT_ATTRIBUTES + 1)}
+    )
+    with pytest.raises(ValueError, match="cap"):
+        normalize_attributes_schema(built)
+
+
+def test_built_schema_gets_the_description_cap() -> None:
+    long = "x" * (MAX_ATTRIBUTE_DESCRIPTION_CHARS + 1)
+    built = AttributesSchema(
+        attributes={
+            "note": AttributeSpec(type="string", required=True, description=long)
+        }
+    )
+    description = normalize_attributes_schema(built).attributes["note"].description
+    assert description is not None
+    assert len(description) == MAX_ATTRIBUTE_DESCRIPTION_CHARS
+
+
+def test_attach_checks_a_built_schema() -> None:
+    built = AttributesSchema(
+        attributes={"org-unit": AttributeSpec(type="string", required=True)}
+    )
+    agent = _openai_agent()
+    with pytest.raises(ValueError, match="org-unit"):
+        attach_attributes_schema(agent, built)
+    assert read_attributes_schema(agent) is None
 
 
 def test_empty_model_is_an_empty_schema_not_none() -> None:
@@ -299,12 +509,18 @@ def test_long_description_is_truncated_with_marker(
     assert any("description" in r.message for r in caplog.records)
 
 
-def test_long_enum_is_truncated(caplog: pytest.LogCaptureFixture) -> None:
+def test_oversized_enum_is_dropped_not_truncated(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     values = tuple(f"v{i}" for i in range(MAX_ATTRIBUTE_ENUM_VALUES + 5))
+    model = create_model("Countries", country=(Literal[values], ...))
     with caplog.at_level(logging.WARNING):
-        spec = normalize_attributes_schema({"tier": Literal[values]}).attributes["tier"]
-    assert spec.enum == list(values[:MAX_ATTRIBUTE_ENUM_VALUES])
-    assert any("cap" in r.message for r in caplog.records)
+        spec = normalize_attributes_schema(model).attributes["country"]
+    assert spec == AttributeSpec(type="string", required=True)
+    assert any(
+        "attributes_schema Countries" in r.message and "'country'" in r.message
+        for r in caplog.records
+    )
 
 
 # --- the stamp ----------------------------------------------------------------
