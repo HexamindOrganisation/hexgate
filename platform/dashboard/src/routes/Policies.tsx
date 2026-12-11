@@ -48,6 +48,7 @@ import { PolicyPanes } from "@/components/policy_files/PolicyPanes";
 import { AssistantChangeBar } from "@/components/assistant/AssistantChangeBar";
 import { AssistantPane } from "@/components/assistant/AssistantPane";
 import { FirstPolicyPrompt } from "@/components/assistant/FirstPolicyPrompt";
+import { Button } from "@/components/ui/button";
 
 const MAX_TABS = 6;
 
@@ -378,12 +379,18 @@ export function PoliciesPage() {
   const assistantOn =
     (assistantConfig.data?.enabled ?? false) &&
     assistantConfig.data?.mode !== "off";
-  const blankAssistant =
-    !filesQuery.isLoading && noFile && canManage && assistantOn;
+  // The files were read at least once. Until then an empty list means nothing:
+  // a failed read must not pass for a blank project, whose prompt (or its
+  // "write policy.yaml by hand") would replace the policy that is there. A
+  // failed refetch keeps the files it had, and the page with them.
+  const filesKnown = filesQuery.data !== undefined;
+  const filesFailed = filesQuery.isError && !filesKnown;
+  const blankAssistant = filesKnown && noFile && canManage && assistantOn;
   // With no file, which page to show waits on whether the assistant is on
   // and the user may edit: until both are known, the page keeps loading
   // rather than flash the usual panes ("No file open.") it would undo.
-  const decidingBlank = noFile && (assistantConfig.isPending || orgs.isPending);
+  const decidingBlank =
+    filesKnown && noFile && (assistantConfig.isPending || orgs.isPending);
   // An agent's tab is never the assistant's open file (its key isn't a path).
   const editorState = { open_file: activeFile, unsaved: [...dirtyKeys] };
 
@@ -419,6 +426,25 @@ export function PoliciesPage() {
             {scope.status === "loading" || loading
               ? "Loading policy…"
               : "No project selected."}
+          </div>
+        ) : filesFailed ? (
+          // No tree, no editor, no assistant: nothing can be created or
+          // saved over files the page could not read.
+          <div className="flex-1 grid place-items-center px-6 text-center">
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                Couldn&apos;t load this project&apos;s policy files.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="cursor-pointer"
+                disabled={filesQuery.isFetching}
+                onClick={() => filesQuery.refetch()}
+              >
+                {filesQuery.isFetching ? "Trying again…" : "Try again"}
+              </Button>
+            </div>
           </div>
         ) : (
           <>

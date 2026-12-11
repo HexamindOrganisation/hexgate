@@ -494,18 +494,22 @@ describe("PoliciesPage on a classic project", () => {
     expect(group()).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("claims neither, and shows no classic banner, when the files fail to load", async () => {
+  it("claims nothing, and shows no classic banner, when the files fail to load", async () => {
     // An empty list would read as "no policy.yaml": enforced, wrongly.
     const routes = classicRoutes();
     delete routes[`/v1/projects/${PID}/policy-files`];
     stubFetch(routes);
     renderWithProviders(<PoliciesPage />);
-    await screen.findByRole(
-      "button",
-      { name: /Generated policies/ },
-      { timeout: 5000 },
-    );
-    expect(group()).toHaveAttribute("aria-expanded", "false");
+    expect(
+      await screen.findByText(
+        "Couldn't load this project's policy files.",
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Generated policies/ }),
+    ).toBeNull();
     expect(
       screen.queryByRole("img", { name: /Enforced|Not enforced/ }),
     ).toBeNull();
@@ -952,6 +956,45 @@ describe("PoliciesPage on a project with no policy file", () => {
     expect(screen.getByText("Loading policy…")).toBeInTheDocument();
     expect(screen.queryByText(/No file open/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Resolved/ })).toBeNull();
+  });
+
+  it("never takes a failed read of the files for a blank project", async () => {
+    // A project that has its policy.yaml, whose files fail to load: the
+    // prompt (or "write policy.yaml by hand") would replace that policy.
+    const routes: Record<string, unknown> = {
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/assistant/config`]: {
+        enabled: true,
+        mode: "read_write",
+        can_write: true,
+        verified: true,
+      },
+    };
+    const files = routes[`/v1/projects/${PID}/policy-files`];
+    delete routes[`/v1/projects/${PID}/policy-files`];
+    stubFetch(routes);
+    renderWithProviders(<PoliciesPage />);
+
+    expect(
+      await screen.findByText(
+        "Couldn't load this project's policy files.",
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Write your first policy")).toBeNull();
+    // Nothing to create or save with: no tree, no editor, no assistant.
+    expect(screen.queryByRole("button", { name: /new file/i })).toBeNull();
+    expect(screen.queryByLabelText("Message the agent")).toBeNull();
+    expect(screen.queryByLabelText("policy editor")).toBeNull();
+
+    // The files answer again: Try again shows them.
+    routes[`/v1/projects/${PID}/policy-files`] = files;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByLabelText("policy editor", {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Write your first policy")).toBeNull();
   });
 
   it("opens on the centred prompt, the inspector hidden", async () => {
