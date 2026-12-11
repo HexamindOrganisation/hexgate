@@ -10,9 +10,11 @@ from __future__ import annotations
 import logging
 import types
 import typing
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from enum import Enum
 from typing import Annotated, Literal, NamedTuple, get_args, get_origin
 
+import typing_extensions
 from pydantic import BaseModel
 
 from hexgate.manifest.models import (
@@ -30,19 +32,27 @@ AttributesSchemaSource = type[BaseModel] | Mapping[str, object] | AttributesSche
 
 ATTRIBUTES_SCHEMA_ATTR = "_hexgate_attributes_schema"
 
-_SCALAR_TYPES: Mapping[type, AttributeType] = {
-    str: "string",
-    int: "integer",
-    bool: "boolean",
-}
+_STRING: AttributeType = "string"
+_INTEGER: AttributeType = "integer"
+_BOOLEAN: AttributeType = "boolean"
 _STRING_ARRAY: AttributeType = "array[string]"
-_STRING_ENUM: AttributeType = "string"
+_SCALAR_TYPES: Mapping[type, AttributeType] = {
+    str: _STRING,
+    int: _INTEGER,
+    bool: _BOOLEAN,
+}
+# Containers a model dump sends as a list, so ctx.* reads them as list[str].
+_SEQUENCE_ORIGINS = frozenset({list, set, frozenset, tuple, Sequence})
+_ALIAS_TYPES = (typing.TypeAliasType, typing_extensions.TypeAliasType)
 _DESCRIPTION_MARKER = "…"
 _ACCEPTED_SHAPES = (
-    "str, int, bool, list[str], a Literal of strings, or one of these | None"
+    "str, int, bool, a Literal or Enum of one of those, a list, set or tuple of "
+    "strings, or one of these | None"
 )
 
 _log = logging.getLogger(__name__)
+
+_Classified = tuple[AttributeType, list[str] | None]
 
 
 class _Shape(NamedTuple):
@@ -138,14 +148,18 @@ def _to_spec(entry: _Entry) -> AttributeSpec:
 
 def _shape_of(key: str, annotation: object) -> _Shape:
     base, nullable = _strip_none(key, _unwrap(annotation))
-    attribute_type, enum = _base_type(key, _unwrap(base))
-    return _Shape(type=attribute_type, enum=enum, nullable=nullable)
+    base, literal_none = _strip_literal_none(_unwrap(base))
+    classified = _classify(base)
+    if classified is None:
+        raise _unsupported(key, base)
+    attribute_type, enum = classified
+    return _Shape(type=attribute_type, enum=enum, nullable=nullable or literal_none)
 
 
 def _unwrap(annotation: object) -> object:
     """Strip ``Annotated`` metadata and PEP 695 aliases, which Pydantic leaves nested."""
     while True:
-        if isinstance(annotation, typing.TypeAliasType):
+        if isinstance(annotation, _ALIAS_TYPES):
             annotation = annotation.__value__
         elif get_origin(annotation) is Annotated:
             annotation = get_args(annotation)[0]
@@ -162,16 +176,54 @@ def _strip_none(key: str, annotation: object) -> tuple[object, bool]:
     return others[0], True
 
 
-def _base_type(key: str, annotation: object) -> tuple[AttributeType, list[str] | None]:
-    if isinstance(annotation, type) and annotation in _SCALAR_TYPES:
-        return _SCALAR_TYPES[annotation], None
+def _strip_literal_none(annotation: object) -> tuple[object, bool]:
+    """``Literal["a", None]`` is ``Literal["a"] | None``."""
+    if get_origin(annotation) is not Literal:
+        return annotation, False
+    values = tuple(value for value in get_args(annotation) if value is not None)
+    if not values or len(values) == len(get_args(annotation)):
+        return annotation, False
+    return Literal[values], True
+
+
+def _classify(annotation: object) -> _Classified | None:
+    """The attribute type (and string enum) of ``annotation``, or ``None`` if unsupported."""
+    if isinstance(annotation, type):
+        if annotation in _SCALAR_TYPES:
+            return _SCALAR_TYPES[annotation], None
+        if issubclass(annotation, Enum):
+            return _closed_set_type([member.value for member in annotation])
     origin = get_origin(annotation)
     args = get_args(annotation)
-    if origin is list and len(args) == 1 and _unwrap(args[0]) is str:
+    if origin is Literal:
+        return _closed_set_type(list(args))
+    if origin in _SEQUENCE_ORIGINS and _holds_strings(origin, args):
         return _STRING_ARRAY, None
-    if origin is Literal and all(isinstance(value, str) for value in args):
-        return _STRING_ENUM, sorted(args)
-    raise _unsupported(key, annotation)
+    return None
+
+
+def _closed_set_type(values: list[object]) -> _Classified | None:
+    """Enum members count by ``.value``; only a set of strings is kept as an enum."""
+    plain = [value.value if isinstance(value, Enum) else value for value in values]
+    if not plain:
+        return None
+    if all(isinstance(value, str) for value in plain):
+        return _STRING, sorted(set(plain))
+    if all(isinstance(value, bool) for value in plain):
+        return _BOOLEAN, None
+    if all(isinstance(value, int) and not isinstance(value, bool) for value in plain):
+        return _INTEGER, None
+    return None
+
+
+def _holds_strings(origin: object, args: tuple[object, ...]) -> bool:
+    items = [arg for arg in args if arg is not Ellipsis] if origin is tuple else args
+    return bool(items) and all(_is_string(item) for item in items)
+
+
+def _is_string(annotation: object) -> bool:
+    classified = _classify(_unwrap(annotation))
+    return classified is not None and classified[0] == _STRING
 
 
 def _unsupported(key: str, annotation: object) -> TypeError:

@@ -6,11 +6,15 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Sequence
+from enum import Enum, IntEnum, StrEnum
 from typing import Annotated, Any, Literal, Optional
 
 import pytest
+import typing_extensions
 from pydantic import BaseModel, Field, StringConstraints, create_model
 
+from hexgate import HexgateContext
 from hexgate.manifest import create_manifest
 from hexgate.manifest.attributes import (
     ATTRIBUTES_SCHEMA_ATTR,
@@ -262,9 +266,157 @@ class _Nested(BaseModel):
     x: str
 
 
+class _DepartmentEnum(StrEnum):
+    FINANCE = "finance"
+    HR = "hr"
+
+
+class _Clearance(IntEnum):
+    LOW = 1
+    HIGH = 3
+
+
+class _Region(Enum):
+    EU = "eu"
+    US = "us"
+
+
+class _Tier(Enum):
+    BASIC = 1
+    GOLD = 2
+
+
+class _MixedEnum(Enum):
+    A = "a"
+    B = 1
+
+
+_ExtAlias = typing_extensions.TypeAliasType("_ExtAlias", str)
+
+
+@pytest.mark.parametrize(
+    ("annotation", "expected"),
+    [
+        (
+            _DepartmentEnum,
+            AttributeSpec(type="string", required=True, enum=["finance", "hr"]),
+        ),
+        (_Region, AttributeSpec(type="string", required=True, enum=["eu", "us"])),
+        (_Clearance, AttributeSpec(type="integer", required=True)),
+        (_Tier, AttributeSpec(type="integer", required=True)),
+        (Literal[1, 2, 3], AttributeSpec(type="integer", required=True)),
+        (Literal[True], AttributeSpec(type="boolean", required=True)),
+        (
+            Literal["x", None],
+            AttributeSpec(type="string", required=False, enum=["x"]),
+        ),
+        (
+            Literal[_DepartmentEnum.HR],
+            AttributeSpec(type="string", required=True, enum=["hr"]),
+        ),
+        (list[Literal["a", "b"]], AttributeSpec(type="array[string]", required=True)),
+        (list[_DepartmentEnum], AttributeSpec(type="array[string]", required=True)),
+        (set[str], AttributeSpec(type="array[string]", required=True)),
+        (frozenset[str], AttributeSpec(type="array[string]", required=True)),
+        (tuple[str, ...], AttributeSpec(type="array[string]", required=True)),
+        (tuple[str, str], AttributeSpec(type="array[string]", required=True)),
+        (Sequence[str], AttributeSpec(type="array[string]", required=True)),
+        (_ExtAlias, AttributeSpec(type="string", required=True)),
+        (_Clearance | None, AttributeSpec(type="integer", required=False)),
+    ],
+    ids=lambda value: value if isinstance(value, str) else None,
+)
+@pytest.mark.parametrize("form", ["model", "mapping"])
+def test_shapes_a_model_bag_sends_are_accepted(
+    annotation: Any, expected: AttributeSpec, form: str
+) -> None:
+    source = (
+        create_model("M", value=(annotation, ...))
+        if form == "model"
+        else {"value": annotation}
+    )
+    assert normalize_attributes_schema(source).attributes["value"] == expected
+
+
+_PYTHON_TYPES = {
+    "string": (str,),
+    "integer": (int,),
+    "boolean": (bool,),
+    "array[string]": (list,),
+}
+
+
+class _EveryShape(BaseModel):
+    name: str
+    level: int
+    active: bool
+    groups: list[str]
+    department: _DepartmentEnum
+    clearance: _Clearance
+    tier: _Tier
+    region: _Region | None = None
+    rank: Literal[1, 2, 3]
+    flag: Literal[True]
+    stage: Literal["draft", None] = None
+    tags: set[str]
+    scopes: tuple[str, ...]
+    teams: Sequence[str]
+    roles: list[Literal["admin", "viewer"]]
+
+
+def test_one_model_serves_both_the_contract_and_the_attributes_bag() -> None:
+    """A model valid as the contract sends what the contract declares.
+
+    Dumps the model by value, as ``HexgateContext(attributes=Model(...))`` does,
+    and checks every sent attribute against its declared type.
+    """
+    schema = normalize_attributes_schema(_EveryShape).attributes
+    bag = _EveryShape(
+        name="alice",
+        level=2,
+        active=True,
+        groups=["a"],
+        department=_DepartmentEnum.HR,
+        clearance=_Clearance.HIGH,
+        tier=_Tier.GOLD,
+        region=_Region.EU,
+        rank=2,
+        flag=True,
+        stage="draft",
+        tags={"t"},
+        scopes=("s",),
+        teams=["x"],
+        roles=["admin"],
+    )
+
+    sent = HexgateContext(
+        user_id="alice", attributes=bag.model_dump(mode="json", exclude_none=True)
+    ).attributes
+
+    assert sent.keys() == schema.keys()
+    for key, value in sent.items():
+        spec = schema[key]
+        assert isinstance(value, _PYTHON_TYPES[spec.type]), key
+        assert spec.type != "integer" or not isinstance(value, bool), key
+        assert spec.enum is None or value in spec.enum, key
+
+
 @pytest.mark.parametrize(
     "annotation",
-    [float, dict[str, str], _Nested, list[int], list, Literal[1, 2], str | int, Any],
+    [
+        float,
+        dict[str, str],
+        _Nested,
+        list[int],
+        set[int],
+        tuple[str, int],
+        list,
+        str | int,
+        Literal[1, "a"],
+        Literal[None],
+        _MixedEnum,
+        Any,
+    ],
 )
 def test_rejected_annotations_raise_type_error(annotation: Any) -> None:
     with pytest.raises(TypeError, match="'score'"):
