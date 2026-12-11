@@ -1827,24 +1827,40 @@ def test_manifest_hash_is_unchanged_by_the_new_field(field: str) -> None:
 def test_sdk_manifest_with_a_contract_survives_the_mirror() -> None:
     """The mirror parses what the SDK posts without dropping the contract.
 
-    Pins the mirror to the SDK model, so the next SDK field that forgets the
-    mirror fails here.
+    The sample sets every ``AttributeSpec`` field and every attribute type, so a
+    value the mirror would drop or reject fails here.
     """
+    from typing import Literal
+
     from hexgate.manifest.attributes import normalize_attributes_schema
     from hexgate.manifest.models import AgentManifest as SdkAgentManifest
+    from pydantic import BaseModel, Field
 
     from hexgate_api.schemas import AgentManifest
 
+    class CallerAttributes(BaseModel):
+        department: Literal["finance", "hr"] = Field(description="Org unit")
+        clearance_level: int | None = None
+        contractor: bool
+        groups: list[str]
+
     sdk = SdkAgentManifest.model_validate(_sample_manifest("contract_bot"))
-    sdk.attributes_schema = normalize_attributes_schema(
-        {"department": str, "clearance_level": int | None, "groups": list[str]}
-    )
+    sdk.attributes_schema = normalize_attributes_schema(CallerAttributes)
 
     mirror = AgentManifest.model_validate(sdk.model_dump())
 
-    assert mirror.model_dump(mode="json", exclude_none=True) == sdk.model_dump(
-        mode="json", exclude_none=True
-    )
+    assert mirror.model_dump(mode="json") == sdk.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("model_name", ["AttributeSpec", "AttributesSchema"])
+def test_attributes_schema_mirror_declares_every_sdk_field(model_name: str) -> None:
+    """A field added to or renamed on the SDK contract models must reach the mirror."""
+    from hexgate.manifest import models as sdk_models
+
+    from hexgate_api import schemas
+
+    mirror_fields = getattr(schemas, model_name).model_fields
+    assert mirror_fields.keys() == getattr(sdk_models, model_name).model_fields.keys()
 
 
 async def test_register_manifest_preserves_resources_none_vs_empty(
