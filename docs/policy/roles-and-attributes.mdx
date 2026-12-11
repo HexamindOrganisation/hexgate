@@ -27,6 +27,29 @@ tools:
 
 A missing `ctx.<key>` fails closed (deny), like any absent reference.
 
+### Checking keys against the agent's declared attributes
+
+An agent can declare the attributes it is sent, as `attributes_schema` on its
+manifest (see [declaring caller attributes](/sdk#declaring-caller-attributes)).
+When it does, validation flags every `ctx.<key>` the declaration doesn't name
+(`unknown-ctx`), and the message lists the keys it does name, so a typo is
+easy to spot:
+
+```text
+a constraint reads ctx.departement, which agent 'claims' doesn't declare; it declares clearance_level, department, region
+```
+
+- Read plainly, an undeclared key is a `warning`: the comparison is false, so
+  the rule fails closed.
+- Under an odd number of `not` it is an `error`. `not ctx.is_contractor` is
+  always true when the integration never sends `is_contractor`, so the rule
+  lets everyone through. A boundary `deny` counts as one `not`.
+
+Each agent is checked against its own declaration only, in every role it runs.
+An agent that declares nothing gets no `unknown-ctx` at all. On the platform, a
+change the policy assistant proposes is refused when it adds an `unknown-ctx`
+error; one the saved policy already has is reported but doesn't block.
+
 <Warning>
 **Attributes are exactly as trustworthy as the code that sets them.** `ctx.*`
 may gate `deny` decisions, but it carries the **same trust contract as

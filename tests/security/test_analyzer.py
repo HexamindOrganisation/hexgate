@@ -45,11 +45,17 @@ def _deny(constraints=None):
     return BaseToolPolicy(mode="deny", constraints=constraints or [])
 
 
-def _manifest(*tools, guards=(), skills=(), subagents=(), name="main"):
+def _manifest(*tools, guards=(), skills=(), subagents=(), name="main", attributes=None):
     """Duck-typed AgentManifest: tools=[(name, [arg, ...]), ...] plus guard,
-    skill and sub-agent names."""
+    skill and sub-agent names, and the declared ctx keys (``None``: no contract)."""
+    schema = (
+        None
+        if attributes is None
+        else SimpleNamespace(attributes=dict.fromkeys(attributes))
+    )
     return SimpleNamespace(
         name=name,
+        attributes_schema=schema,
         tools=[
             SimpleNamespace(
                 name=name,
@@ -2118,3 +2124,152 @@ def test_when_some_agents_tools_are_unknown_then_egress_args_are_still_checked()
     )
 
     assert [(lint.code, lint.severity) for lint in lints] == [("unknown-arg", "error")]
+
+
+# --- unknown-ctx: ctx keys the agent's declared attributes_schema lacks ---------
+
+
+def _ctx_lints(lints):
+    return [lint for lint in lints if lint.code == "unknown-ctx"]
+
+
+def _ctx_policy(*constraints, mode="allow"):
+    return load_policy_set_from_dict(
+        {"tools": {"refund": {"mode": mode, "constraints": list(constraints)}}}
+    )
+
+
+_CONTRACTED = _manifest(("refund", []), name="claims", attributes=["tier", "region"])
+
+
+def test_when_the_manifest_declares_no_contract_then_no_ctx_is_linted():
+    ps = _ctx_policy('ctx.anything == "x"', 'not (ctx.other == "y")')
+    boundary = _mod("b", "boundary", {"refund": _deny(['ctx.anything == "x"'])})
+    cap = _mod("c", "capability", {"refund": _allow(['ctx.other == "y"'])})
+    bare = _manifest(("refund", []))
+
+    assert _ctx_lints(analyze_policy(ps, manifest=bare)) == []
+    assert _ctx_lints(check([boundary], [cap], manifest=bare)) == []
+    assert _ctx_lints(check_project([boundary], [cap], None, manifest=bare)) == []
+    assert (
+        _ctx_lints(check_project([boundary], [cap], None, manifests={"main": bare}))
+        == []
+    )
+
+
+def test_when_a_declared_key_is_read_then_no_ctx_is_linted():
+    ps = _ctx_policy('ctx.tier == "gold"', 'not (ctx.region == "eu")')
+    assert _ctx_lints(analyze_policy(ps, manifest=_CONTRACTED)) == []
+
+
+@pytest.mark.parametrize(
+    ("constraints", "severity"),
+    [
+        (['ctx.teir == "gold"'], "warning"),
+        (['not (ctx.teir == "gold")'], "error"),
+        (['ctx.teir == "gold"', 'not (ctx.teir == "gold")'], "error"),
+    ],
+    ids=["fails closed", "fails open", "worst use wins"],
+)
+def test_when_an_undeclared_key_is_read_then_unknown_ctx_by_its_failure_direction(
+    constraints, severity
+):
+    [lint] = _ctx_lints(analyze_policy(_ctx_policy(*constraints), manifest=_CONTRACTED))
+    assert lint.severity == severity
+    assert lint.message.startswith(
+        "a constraint reads ctx.teir, which agent 'claims' doesn't declare; "
+        "it declares region, tier"
+    )
+    assert ("fails open" in lint.message) == (severity == "error")
+
+
+def test_when_the_contract_is_empty_or_long_then_the_message_says_so():
+    ps = _ctx_policy('ctx.teir == "gold"')
+    empty = _manifest(("refund", []), name="claims", attributes=[])
+    [none] = _ctx_lints(analyze_policy(ps, manifest=empty))
+    assert none.message.endswith("it declares no attributes")
+
+    keys = [f"key_{i:02}" for i in range(25)]
+    many = _manifest(("refund", []), name="claims", attributes=keys)
+    [cut] = _ctx_lints(analyze_policy(ps, manifest=many))
+    assert cut.message.endswith("key_19 and 5 more")
+    assert "key_20" not in cut.message
+
+
+def test_when_one_role_reads_an_undeclared_key_then_the_lint_names_that_role():
+    ps = load_policy_set_from_dict(
+        {
+            "roles": {
+                "default": {"tools": {"refund": {"mode": "allow"}}},
+                "support": {
+                    "tools": {
+                        "refund": {"mode": "allow", "constraints": ['ctx.teir == "x"']}
+                    }
+                },
+            }
+        }
+    )
+    [lint] = _ctx_lints(analyze_policy(ps, manifest=_CONTRACTED))
+    assert lint.role == "support"
+    assert lint.message.startswith("a constraint in role 'support' reads ctx.teir")
+
+
+def test_when_a_resolved_deny_reads_an_undeclared_key_then_no_ctx_is_linted():
+    ps = _ctx_policy('ctx.teir == "gold"', mode="deny")
+    assert _ctx_lints(analyze_policy(ps, manifest=_CONTRACTED)) == []
+
+
+def test_when_a_module_reads_an_undeclared_key_then_its_tier_grades_it():
+    boundary = _mod("org", "boundary", {"refund": _deny(['ctx.teir == "x"'])})
+    cap = _mod("grants", "capability", {"refund": _allow(['ctx.regoin == "eu"'])})
+
+    lints = _ctx_lints(check([boundary], [cap], manifest=_CONTRACTED))
+
+    assert sorted((lint.tier, lint.severity, lint.source) for lint in lints) == [
+        ("boundary", "error", "org.yaml"),
+        ("capability", "warning", "grants.yaml"),
+    ]
+    assert any(lint.message.startswith("'grants' reads ctx.regoin") for lint in lints)
+
+
+def test_when_agents_declare_different_contracts_then_each_cell_is_checked_against_its_own():
+    reads_tier = _mod(
+        "reads_tier", "capability", {"refund": _allow(['ctx.tier == "x"'])}
+    )
+    reads_region = _mod(
+        "reads_region", "capability", {"refund": _allow(['ctx.region == "eu"'])}
+    )
+    roles = {
+        "default": {"*": AgentBinding(capabilities=("reads_tier",))},
+        "member": {"a": AgentBinding(capabilities=("reads_region",))},
+    }
+    manifests = {
+        "a": _manifest(("refund", []), name="a", attributes=["tier"]),
+        "b": _manifest(("refund", []), name="b", attributes=["region"]),
+        "c": _manifest(("refund", []), name="c"),
+    }
+
+    lints = _ctx_lints(
+        check_project([], [reads_tier, reads_region], roles, manifests=manifests)
+    )
+
+    assert sorted(
+        (lint.agent, lint.role, lint.message.split(",")[0]) for lint in lints
+    ) == [
+        ("a", "member", "'reads_region' reads ctx.region"),
+        ("b", "default", "'reads_tier' reads ctx.tier"),
+    ]
+
+
+def test_when_one_manifest_is_given_then_only_its_agents_cells_are_checked():
+    reads_teir = _mod(
+        "reads_teir", "capability", {"refund": _allow(['ctx.teir == "x"'])}
+    )
+    roles = {
+        "default": {"*": AgentBinding()},
+        "member": {"other_bot": AgentBinding(capabilities=("reads_teir",))},
+    }
+
+    lints = check_project([], [reads_teir], roles, manifest=_CONTRACTED)
+
+    assert _ctx_lints(lints) == []

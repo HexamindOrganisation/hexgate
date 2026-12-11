@@ -52,7 +52,10 @@ Checked against the agent's manifest, these are `error`s:
 - a `guards:` rule naming a guard the agent doesn't declare (`unknown-guard`),
   or one two of its guards share (`ambiguous-guard`);
 - a rule on a tool or argument the agent doesn't have that leaves the real tool
-  less restricted than intended (`unknown-tool` / `unknown-arg` at `error`).
+  less restricted than intended (`unknown-tool` / `unknown-arg` at `error`);
+- a `ctx.*` key the agent's declared `attributes_schema` doesn't name, read
+  under an odd number of `not`, where it is always true (`unknown-ctx` at
+  `error`).
 
 The rest of the drift is reported at a lower level: a grant that never fires or an
 argument typo that fails closed is a `warning`, and a deny on a missing tool is
@@ -60,6 +63,11 @@ argument typo that fails closed is a `warning`, and a deny on a missing tool is
 the agent doesn't declare (`unknown-skill`) is a `warning`, or `info` for a deny:
 an unlisted skill is denied either way. It is only checked when the manifest
 lists the agent's skills; a manifest with no `skills` field skips it.
+
+An undeclared `ctx.*` key read plainly (`unknown-ctx`) is a `warning`: it fails
+closed. It is only checked when the manifest declares an `attributes_schema`, so a
+manifest without one reports nothing about `ctx.*`. See
+[checking keys against the agent's declared attributes](/policy/roles-and-attributes#checking-keys-against-the-agents-declared-attributes).
 
 ## The arguments each gate passes
 
