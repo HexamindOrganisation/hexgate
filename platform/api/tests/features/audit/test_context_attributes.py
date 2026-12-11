@@ -60,7 +60,7 @@ def _result(rows: list[tuple]) -> MagicMock:
 
 def _queue(
     fake: MagicMock,
-    counts: tuple = (0, 0),
+    counts: tuple = (0, 0, 0),
     keys: list[tuple] | None = None,
     recent: list[tuple] | None = None,
 ) -> None:
@@ -103,13 +103,22 @@ def test_scope_is_bound_once_and_shared(issued: list[tuple[str, dict]]) -> None:
         assert counts[name] == keys[name] == recent[name], name
 
 
-def test_every_query_filters_by_agent_and_non_empty_bag(
-    issued: list[tuple[str, dict]],
-) -> None:
+def test_every_query_filters_by_agent(issued: list[tuple[str, dict]]) -> None:
     for sql, params in issued:
         assert "agent_name = {agent:String}" in sql
-        assert "attributes != ''" in sql
         assert params["agent"] == _AGENT
+
+
+def test_only_the_bag_queries_drop_runs_without_attributes(
+    issued: list[tuple[str, dict]],
+) -> None:
+    """runs_total keeps runs that sent no attributes; keys and recent read bags."""
+    counts_sql = issued[_COUNTS][0]
+    assert not counts_sql.endswith(f"AND {audit._HAS_BAG_SQL}")
+    assert f"uniqExactIf({audit._RUN_KEY_SQL}, {audit._HAS_BAG_SQL})" in counts_sql
+    assert f"{audit._HAS_BAG_SQL} AND NOT ({audit._READABLE_BAG_SQL})" in counts_sql
+    for sql, _ in issued[_KEYS:]:
+        assert f"AND {audit._HAS_BAG_SQL} AND" in sql
 
 
 def test_every_query_reads_the_same_snapshot(issued: list[tuple[str, dict]]) -> None:
@@ -150,10 +159,10 @@ def test_truncation_marker_keys_bind_from_constants(
 def test_share_divides_by_runs_total() -> None:
     fake = MagicMock()
     row = ("dept", ["string"], 3, datetime(2026, 1, 1))
-    _queue(fake, counts=(4, 1), keys=[row])
+    _queue(fake, counts=(4, 1, 0), keys=[row])
     assert _seen(fake)["keys"][0]["share"] == 0.75
 
-    _queue(fake, counts=(0, 0), keys=[row])
+    _queue(fake, counts=(0, 0, 0), keys=[row])
     assert _seen(fake)["keys"][0]["share"] == 0.0
 
 
@@ -161,13 +170,13 @@ def test_keys_cap_sets_keys_truncated() -> None:
     fake = MagicMock()
     row = ("k", ["string"], 1, datetime(2026, 1, 1))
 
-    _queue(fake, counts=(1, 0), keys=[row] * (OBSERVED_KEYS_MAX + 1))
+    _queue(fake, counts=(1, 0, 0), keys=[row] * (OBSERVED_KEYS_MAX + 1))
     data = _seen(fake)
     assert len(data["keys"]) == OBSERVED_KEYS_MAX
     assert data["keys_truncated"] is True
     assert _call(fake, _KEYS)[1]["lim"] == OBSERVED_KEYS_MAX + 1
 
-    _queue(fake, counts=(1, 0), keys=[row] * OBSERVED_KEYS_MAX)
+    _queue(fake, counts=(1, 0, 0), keys=[row] * OBSERVED_KEYS_MAX)
     assert _seen(fake)["keys_truncated"] is False
 
 
@@ -176,7 +185,7 @@ def test_a_value_where_a_type_belongs_fails_validation() -> None:
     fake = MagicMock()
     _queue(
         fake,
-        counts=(1, 0),
+        counts=(1, 0, 0),
         recent=[(uuid.uuid4(), datetime(2026, 1, 1), [("dept", "finance")])],
     )
     with pytest.raises(ValidationError):
@@ -188,7 +197,7 @@ def test_zero_run_id_reads_as_none_and_types_are_sorted() -> None:
     naive = datetime(2026, 1, 1, 12, 0)
     _queue(
         fake,
-        counts=(1, 0),
+        counts=(1, 0, 0),
         keys=[("level", ["string", "integer"], 1, naive)],
         recent=[(ZERO_RUN_ID, naive, [("level", "integer")])],
     )
@@ -264,6 +273,7 @@ def test_member_is_200(client: TestClient, fake_clickhouse: MagicMock) -> None:
         "agent": _AGENT,
         "window": "7d",
         "runs_total": 0,
+        "runs_without_attributes": 0,
         "unparsable_rows": 0,
         "keys": [],
         "keys_truncated": False,
@@ -436,7 +446,9 @@ def test_real_clickhouse_never_returns_a_value(
     assert "CANARY-PREVIEW" not in r.text
     body = r.json()
     assert body["unparsable_rows"] == 1
-    assert body["runs_total"] == 1
+    # The truncated run still counts: it sent attributes, just none readable.
+    assert body["runs_total"] == 2
+    assert body["runs_without_attributes"] == 0
     # Neither the marker's keys nor anything inside its preview is a key.
     assert {k["key"] for k in body["keys"]} == {"department"}
 
@@ -465,12 +477,40 @@ def test_real_clickhouse_odd_shapes_are_other_or_unparsable(
     )
     data = _seen(clickhouse_client, project_id=project_id)
     assert data["unparsable_rows"] == 2
-    assert data["runs_total"] == 1
+    assert data["runs_total"] == 3
+    assert data["runs_without_attributes"] == 0
     keys = {k["key"]: k for k in data["keys"]}
     assert set(keys) == {"f", "n", "o", "mixed"}
     for key in keys.values():
         assert key["types"] == ["other"]
         assert key["runs"] == 1
+
+
+@pytest.mark.integration
+def test_real_clickhouse_runs_without_attributes_lower_the_share(
+    real_project: tuple[object, str],
+) -> None:
+    clickhouse_client, project_id = real_project
+    attributed, mixed = uuid.uuid4(), uuid.uuid4()
+    _insert(
+        clickhouse_client,
+        project_id,
+        _decision(run_id=attributed, attributes={"department": "finance"}),
+        # A run whose first decision carried no bag still counts as attributed.
+        _decision(run_id=mixed),
+        _decision(run_id=mixed, attributes={"department": "hr"}),
+        *(_decision(run_id=uuid.uuid4()) for _ in range(7)),
+        _decision(run_id=uuid.uuid4(), attributes={}),
+        _decision(),
+    )
+    data = _seen(clickhouse_client, project_id=project_id)
+    assert data["runs_total"] == 11
+    assert data["runs_without_attributes"] == 9
+    assert data["unparsable_rows"] == 0
+    (department,) = data["keys"]
+    assert department["runs"] == 2
+    assert department["share"] == pytest.approx(2 / 11)
+    assert {r["run_id"] for r in data["recent"]} == {attributed, mixed}
 
 
 @pytest.mark.integration

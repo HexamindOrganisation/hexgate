@@ -1541,13 +1541,15 @@ class ObservedAttributeRun(BaseModel):
 class ContextAttributesHistory(BaseModel):
     """Observed ``ctx.*`` keys for one agent, read from ``policy_decision``.
 
-    ``runs_total`` counts runs whose bag was readable; ``share`` divides by it.
+    ``runs_total`` counts every run in the window; ``share`` divides by it.
+    ``runs_without_attributes`` counts runs that sent no attributes at all.
     ``unparsable_rows`` counts decision rows whose bag was skipped (truncated by
     the SDK, not JSON, or not an object)."""
 
     agent: str
     window: AuditWindow
     runs_total: int
+    runs_without_attributes: int
     unparsable_rows: int
     keys: list[ObservedAttributeKey]
     keys_truncated: bool

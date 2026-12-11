@@ -815,6 +815,9 @@ _TRUNCATION_SIZE_KEY = "original_bytes"
 # A run's identity; a decision outside any run (the zero UUID) is its own run.
 _RUN_KEY_SQL = "if(run_id = {zero_run:UUID}, event_id, run_id)"
 
+# The SDK and the span-enricher store a run with no attributes as ''.
+_HAS_BAG_SQL = "attributes != ''"
+
 _READABLE_BAG_SQL = (
     "isValidJSON(attributes) AND JSONType(attributes) = 'Object' "
     "AND NOT (JSONExtractBool(attributes, {trunc_flag:String}) "
@@ -863,16 +866,21 @@ def _runs_sql(where_sql: str) -> str:
         "max(occurred_at) AS last_at, "
         "any(run_id) AS run_ref "
         "FROM policy_decision "
-        f"WHERE {where_sql} AND attributes != '' AND {_READABLE_BAG_SQL} "
+        f"WHERE {where_sql} AND {_HAS_BAG_SQL} AND {_READABLE_BAG_SQL} "
         "GROUP BY run_key"
     )
 
 
 def _counts_sql(where_sql: str) -> str:
+    """Every run in the window counts, so a run that sent no attributes lowers
+    each key's share instead of vanishing."""
     return (
-        f"SELECT uniqExactIf({_RUN_KEY_SQL}, {_READABLE_BAG_SQL}) AS runs_total, "
-        f"uniqExactIf(event_id, NOT ({_READABLE_BAG_SQL})) AS unparsable_rows "
-        f"FROM policy_decision WHERE {where_sql} AND attributes != ''"
+        f"SELECT uniqExact({_RUN_KEY_SQL}) AS runs_total, "
+        f"runs_total - uniqExactIf({_RUN_KEY_SQL}, {_HAS_BAG_SQL}) "
+        "AS runs_without_attributes, "
+        f"uniqExactIf(event_id, {_HAS_BAG_SQL} AND NOT ({_READABLE_BAG_SQL})) "
+        "AS unparsable_rows "
+        f"FROM policy_decision WHERE {where_sql}"
     )
 
 
@@ -933,7 +941,8 @@ def context_attributes_seen(
 ) -> dict:
     """Keys and types the agent's callers sent, over the window. Never values.
 
-    Returns ``{runs_total, unparsable_rows, keys, keys_truncated, recent}``;
+    Returns ``{runs_total, runs_without_attributes, unparsable_rows, keys,
+    keys_truncated, recent}``;
     ``keys`` is sorted by run count, then key, and capped at OBSERVED_KEYS_MAX."""
     # One scope for all three queries, so they share one bound window.
     where, params = _scope(project_id, since_hours, agent=agent)
@@ -947,7 +956,7 @@ def context_attributes_seen(
         "trunc_size": _TRUNCATION_SIZE_KEY,
     }
 
-    runs_total, unparsable_rows = client.query(
+    runs_total, runs_without_attributes, unparsable_rows = client.query(
         _counts_sql(where_sql), parameters=params
     ).result_rows[0]
     runs_total = int(runs_total)
@@ -960,6 +969,7 @@ def context_attributes_seen(
 
     return {
         "runs_total": runs_total,
+        "runs_without_attributes": int(runs_without_attributes),
         "unparsable_rows": int(unparsable_rows),
         "keys": [_observed_key(r, runs_total) for r in key_rows[:OBSERVED_KEYS_MAX]],
         "keys_truncated": len(key_rows) > OBSERVED_KEYS_MAX,
