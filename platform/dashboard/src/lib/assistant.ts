@@ -305,10 +305,26 @@ class TurnRefused extends Error {
   }
 }
 
+/** How long a turn's stream may stay silent before it is given up. The
+ * assistant sends a `: ping` every 15 s while nothing else goes out, so 45 s
+ * of nothing means a dead connection (a laptop that slept mid-answer), not a
+ * slow model. */
+export const STREAM_SILENCE_MS = 45_000;
+
+/** A turn's stream sent nothing, not even a ping, for `STREAM_SILENCE_MS`. */
+class StreamSilent extends Error {
+  constructor() {
+    super("turn stream silent");
+  }
+}
+
 /** The message for an error that ended a turn: the assistant's refusal, read
  * from its HTTP status; a token route refusal, read from its
- * `{detail: {code}}` body; or a network failure. */
+ * `{detail: {code}}` body; a stream gone silent; or a network failure. */
 export function errorMessage(err: unknown): string {
+  if (err instanceof StreamSilent) {
+    return "The connection to the assistant went quiet, so this answer stopped here. A change it already applied stays applied; send your message again.";
+  }
   if (err instanceof TurnRefused) {
     return messageFor(
       String(err.status),
@@ -386,6 +402,25 @@ async function postTurn(
   }
 }
 
+/** The reader's next chunk, or a `StreamSilent` once it has sent nothing for
+ * `STREAM_SILENCE_MS`; the stream is then cancelled, closing the connection. */
+async function readOrGiveUp(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silent = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new StreamSilent()), STREAM_SILENCE_MS);
+  });
+  try {
+    return await Promise.race([reader.read(), silent]);
+  } catch (err) {
+    if (err instanceof StreamSilent) reader.cancel().catch(() => {});
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readStream(
   body: ReadableStream<Uint8Array>,
   turn: AbortController,
@@ -394,7 +429,7 @@ async function readStream(
   const decoder = new TextDecoder();
   const parser = new SseParser();
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readOrGiveUp(reader);
     if (done) return;
     const events = parser.feed(decoder.decode(value, { stream: true }));
     // One store update per chunk, not per event.
