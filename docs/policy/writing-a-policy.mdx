@@ -21,8 +21,10 @@ You need four things before writing anything:
   the requester gave, or ask.
 - **The roles**: who calls.
 - **The caller attributes** available as `ctx.*`: first the agent's declared
-  `attributes_schema` in its manifest; otherwise the ones the integration
-  really sends, as seen in its audit decisions; otherwise ask.
+  `attributes_schema` in its manifest (`agents_list` returns it as
+  `untrusted_attributes_schema`; its keys are the names to use); otherwise the
+  ones the integration really sends, as seen in its audit decisions; otherwise
+  ask.
 - **The layout**: one file, one file per role under `policies/`, or modules
   (see *Layouts* below). Keep the project's existing layout.
 
