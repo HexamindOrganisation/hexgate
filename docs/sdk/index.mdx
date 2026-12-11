@@ -97,6 +97,7 @@ policy sees the same vocabulary the code sends. Declare it with a Pydantic model
 ```python
 from typing import Literal
 
+from agents import Agent
 from pydantic import BaseModel, Field
 
 from hexgate import HexgateContext, attach_attributes_schema, create_agent
@@ -112,7 +113,8 @@ class CallerAttributes(BaseModel):
 # A Hexgate-built agent
 agent, handler = create_agent(..., attributes_schema=CallerAttributes)
 
-# An agent built directly with a framework (OpenAI Agents, ADK, Pydantic-AI, LangGraph)
+# An agent built directly with a framework (here OpenAI Agents; ADK, Pydantic-AI and
+# LangGraph agents work the same way)
 agent = attach_attributes_schema(Agent(name="claims", tools=[...]), CallerAttributes)
 
 async with HexgateContext(
@@ -123,11 +125,26 @@ async with HexgateContext(
 ```
 
 A plain `dict[str, type]` works too: `{"department": str, "clearance_level": int}`.
+It carries no descriptions and no defaults, so every key is required unless its type
+is `X | None`: `beta_features: list[str] = []` in a model is not required, while
+`{"beta_features": list[str]}` is.
 
-- **Accepted types** are the four `ContextAttributeValue` shapes: `str`, `int`, `bool`,
-  `list[str]`. A `Literal` of strings becomes a list of allowed values, and `X | None`
-  (or a field with a default) is declared as not required. Any other type (`float`, a
-  nested model, `dict`) raises a `TypeError` where the contract is attached.
+- **Accepted types** map to the four `ContextAttributeValue` shapes: `str`, `int`,
+  `bool`, `list[str]`.
+  - A `Literal` or an `Enum` counts by its values. String values become a list of
+    allowed values. Integer values (`Literal[1, 2]`, an `IntEnum`) are declared as
+    `integer`, and `Literal[True]` as `boolean`.
+  - A `list`, `set`, `tuple` or `Sequence` of strings (or of string `Literal`s or
+    `Enum`s) is declared as `list[str]`.
+  - `X | None`, `Literal["a", None]` and a field with a default are declared as not
+    required.
+  - `Annotated[...]` and `type X = ...` aliases are unwrapped.
+  - Any other type (`float`, `str | int`, a nested model, `dict`) raises a `TypeError`
+    where the contract is attached.
+- **Fields with `Field(exclude=True)` are left out**, since a model dump never sends them.
+- **Caps.** More than 100 attributes raises a `ValueError`. A `Literal` or `Enum` with
+  more than 100 string values is declared as a plain string, without its allowed
+  values, and a description is truncated to 500 characters. Both log a warning.
 - **No contract and an empty one are different.** Without `attributes_schema` the
   manifest has no contract. An empty model or `{}` declares that the agent is sent no
   attributes.

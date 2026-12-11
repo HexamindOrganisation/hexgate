@@ -148,6 +148,30 @@ hexgate policy test policy.yaml --role default --tool agent.run \
 
 See [constraints](/policy/constraints) for the paths each one exposes.
 
+## A composed `policy.yaml`
+
+`validate` and `test` also read a `policy.yaml` in the composed format, an entry
+file with a `boundary:` and roles that import capability files (see
+[The platform's policy store](/policy/policy-store)). Imports are read relative
+to the entry file.
+
+`validate` resolves the generic agent and every agent the file declares, and
+checks each one. A `--manifest` applies to the agent it names, or to the generic
+agent when the file doesn't declare that agent.
+
+Roles live under a named agent, so pass `--agent` to `test`:
+
+```bash
+hexgate policy validate policy.yaml --manifest manifest.json --max-severity warning
+
+hexgate policy test policy.yaml --agent support_bot --roles support,viewer \
+    --tool refund_order --args '{"amount": 500}'
+```
+
+| Flag | Meaning |
+|---|---|
+| `--agent NAME` | `test` only, composed file only: the executing agent whose roles to test. Default `*`, the generic agent, which only has the `default` role when the file puts its roles under named agents. Ignored for a single-file policy. |
+
 ## Policy modules: `resolve` and `check`
 
 A project can split its policy into modules under `policies/`: boundaries in
