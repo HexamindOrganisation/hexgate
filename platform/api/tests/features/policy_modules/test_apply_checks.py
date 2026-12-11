@@ -467,8 +467,8 @@ async def _analyzer_errors(session, header: str, bad: str, **roles: str) -> list
 @pytest.mark.parametrize(
     ("header", "bad", "code"),
     [
-        ("", _BAD, "unknown-root"),  # analyzer.py:1420
-        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py:1516
+        ("", _BAD, "unknown-root"),  # analyzer.py:1423
+        (_USAGE_DENY, _NEGATED_CAP, "negated-usage-cap"),  # analyzer.py:1519
     ],
 )
 @pytest.mark.parametrize(

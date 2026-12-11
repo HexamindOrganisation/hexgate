@@ -1398,18 +1398,21 @@ def _unknown_roots(policy_set: PolicySet, *, source: str | None) -> list[PolicyL
 
 
 def _role_carriers(
-    policy_set: PolicySet, find: Callable[[list[str]], dict[str, Severity]]
+    policy_set: PolicySet,
+    find: Callable[[list[str]], dict[str, Severity]],
+    runs: Callable[[str], bool] | None = None,
 ) -> list[tuple[str, Severity, str, str | None]]:
     """``(name, severity, where, role)`` for each name ``find`` reports over a
-    reported role's live constraints, at its worst severity. ``where`` names the
-    roles that carry it -- empty when every role does, as a file-level
-    constraint is copied into each -- and ``role`` is the one carrier, if one."""
+    reported role's live constraints (on the tools ``runs`` keeps, if given), at
+    its worst severity. ``where`` names the roles that carry it -- empty when
+    every role does, as a file-level constraint is copied into each -- and
+    ``role`` is the one carrier, if one."""
     roles = _reported_roles(policy_set)
     worst: dict[str, Severity] = {}
     carriers: dict[str, list[str]] = {}
     for role in roles:
         for name, severity in find(
-            _live_constraints(policy_set.policy_for(role))
+            _live_constraints(policy_set.policy_for(role), runs)
         ).items():
             _keep_worst(worst, name, severity)
             carriers.setdefault(name, []).append(role)
@@ -1585,9 +1588,15 @@ def _negated_usage_cap_lint(
     )
 
 
-def _live_constraints(policy: AgentPolicy) -> list[str]:
-    """The constraints that can run: policy-level, and every rule's but a deny's."""
-    rules = [policy.default_policy, *policy.effective_tools.values()]
+def _live_constraints(
+    policy: AgentPolicy, runs: Callable[[str], bool] | None = None
+) -> list[str]:
+    """The constraints that can run: policy-level, and every rule's but a deny's,
+    a tool rule's only when ``runs`` (if given) keeps its tool."""
+    tool_rules = [
+        tp for tool, tp in policy.effective_tools.items() if runs is None or runs(tool)
+    ]
+    rules = [policy.default_policy, *tool_rules]
     return policy.constraints + [
         c for rule in rules if rule.mode != "deny" for c in rule.constraints
     ]
@@ -1609,10 +1618,16 @@ def _unset_path(path: tuple[str, ...]) -> str | None:
 
 @dataclass(frozen=True)
 class _Contract:
-    """The ``ctx.*`` keys one agent declares."""
+    """The ``ctx.*`` keys one agent declares, and the tools it can call."""
 
     agent: str
     keys: frozenset[str]
+    tools: frozenset[str]
+
+    def runs(self, tool: str) -> bool:
+        """Whether a rule on ``tool`` can run for this agent: a reserved or
+        egress key always can, a tool only when the manifest lists it."""
+        return is_reserved_key(tool) or tool in EGRESS_TOOL_ARGS or tool in self.tools
 
     @property
     def listing(self) -> str:
@@ -1631,7 +1646,11 @@ def _contract(manifest: AgentManifest) -> _Contract | None:
     schema = manifest.attributes_schema
     if schema is None:
         return None
-    return _Contract(manifest.name, frozenset(schema.attributes))
+    return _Contract(
+        manifest.name,
+        frozenset(schema.attributes),
+        frozenset(tool.name for tool in manifest.tools),
+    )
 
 
 def _contracts(
@@ -1655,7 +1674,8 @@ def _resolved_unknown_ctx(
     policy_set: PolicySet, contract: _Contract, *, source: str | None
 ) -> list[PolicyLint]:
     """``unknown-ctx`` over a resolved policy set: each key once, at its worst
-    severity, naming the roles that carry it (see :func:`_role_carriers`)."""
+    severity, naming the roles that carry it (see :func:`_role_carriers`). A
+    rule on a tool the agent lacks never runs for it, so it is not read."""
     return [
         _unknown_ctx_lint(
             key,
@@ -1666,7 +1686,9 @@ def _resolved_unknown_ctx(
             role=role,
         )
         for key, severity, where, role in _role_carriers(
-            policy_set, lambda live: _unknown_ctx(live, contract, False)
+            policy_set,
+            lambda live: _unknown_ctx(live, contract, False),
+            contract.runs,
         )
     ]
 
@@ -1699,14 +1721,16 @@ def _modules_unknown_ctx(
     capabilities: list[ModuleContent],
     contract: _Contract,
 ) -> list[PolicyLint]:
-    """``unknown-ctx`` per module, each key once at its worst severity; a
-    boundary deny's constraints run under the ``not`` the linker wraps them in."""
+    """``unknown-ctx`` per module, each key once at its worst severity, over the
+    rules on tools the agent can call; a boundary deny's constraints run under
+    the ``not`` the linker wraps them in."""
     out: list[PolicyLint] = []
     for module, tier in _tiered(boundaries, capabilities):
         worst = _worst_refs(
             (
                 (tp.constraints, _runs_negated(tier, tp.mode))
-                for tp in module.policy.effective_tools.values()
+                for tool, tp in module.policy.effective_tools.items()
+                if contract.runs(tool)
             ),
             lambda c, negated: _unknown_ctx(c, contract, negated),
         )

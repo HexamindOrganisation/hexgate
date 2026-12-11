@@ -2219,6 +2219,29 @@ def test_when_a_resolved_deny_reads_an_undeclared_key_then_no_ctx_is_linted():
     assert _ctx_lints(analyze_policy(ps, manifest=_CONTRACTED)) == []
 
 
+def test_when_a_rule_is_on_a_tool_the_agent_lacks_then_its_ctx_is_not_linted():
+    ps = load_policy_set_from_dict(
+        {
+            "constraints": ['ctx.regoin == "eu"'],
+            "tools": {
+                "refund": {"mode": "allow"},
+                "wire": {"mode": "allow", "constraints": ["not (ctx.teir == true)"]},
+            },
+        }
+    )
+
+    [lint] = _ctx_lints(analyze_policy(ps, manifest=_CONTRACTED))
+
+    assert lint.message.startswith("a constraint reads ctx.regoin")
+
+
+def test_when_a_module_rule_is_on_a_tool_the_agent_lacks_then_its_ctx_is_not_linted():
+    boundary = _mod("org", "boundary", {"wire": _deny(['ctx.teir == "x"'])})
+    cap = _mod("grants", "capability", {"wire": _allow(['ctx.regoin == "eu"'])})
+
+    assert _ctx_lints(check([boundary], [cap], manifest=_CONTRACTED)) == []
+
+
 def test_when_a_module_reads_an_undeclared_key_then_its_tier_grades_it():
     boundary = _mod("org", "boundary", {"refund": _deny(['ctx.teir == "x"'])})
     cap = _mod("grants", "capability", {"refund": _allow(['ctx.regoin == "eu"'])})
