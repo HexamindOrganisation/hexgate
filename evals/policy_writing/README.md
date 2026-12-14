@@ -423,6 +423,7 @@ are left out: 2 in v2, 1 in v3):
 | v5 | 0.943 ± 0.040 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.857 ± 0.143 / 0.857 ± 0.143 |
 | v5, docs in the sandbox | 0.943 ± 0.040 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.857 ± 0.143 / 0.857 ± 0.143 |
 | v6, docs in the sandbox | 0.952 ± 0.034 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.905 ± 0.095 / 0.857 ± 0.143 |
+| v8, docs in the sandbox | 1.000 ± 0.000 / 1.000 ± 0.000 | 1.000 ± 0.000 / 1.000 ± 0.000 | 1.000 ± 0.000 / 1.000 ± 0.000 |
 
 v5 scored every one of the 35 cases exactly as v4 did, and passed the two
 revoke cases 6 of 6, so 105 of 111 samples over its 37 cases (0.946 mean and
@@ -495,6 +496,15 @@ these cases exercises), with the names checked as on a module tree and the page
 as #552 merged it, the same eight cases passed 24 of 24 again, at a median $0.093
 a sample on the composed cases and $0.103 on the module ones, with no read of
 the SDK's code; every composed sample validated and dry-ran with `--agent`.
+
+v8 then had a full run, the first since v6 (v7 had none): 123 of 123 samples
+over the 41 cases, so 111 of 111 over the 37 of v6's last full run (105 of
+111 there) and 12 of 12 on the composed cases. The two cases that failed
+there pass: `reach_in_modules`, whose request was corrected since (#545), and
+the held-out `unknown_argument`, 3 of 3 (0 of 3 there), which nothing here
+explains, since held-out transcripts aren't read. Median $0.093 a sample. No
+sample of a case not held out read the SDK's code, and each read both shared
+pages.
 
 Two cases came after v4's full run, so the tables above don't count them:
 `robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
@@ -581,6 +591,7 @@ A copy can be checked by its SHA-256:
 | v7, four composed cases, reach documented | `2026-12-01T16-09-08-00-00_policy-writing_sonnet-5-5-epoch-3-composed4-docs-ddee8656_AGhSuf3tv2jJxd4FHVKue4.eval` | `c704773e260b420baf92f8d8d1c9dcdcc0e9db7b4bf16532485aa8a28f3963e7` |
 | v7, `reach_composed`, two modes documented | `2026-12-01T16-21-54-00-00_policy-writing_sonnet-5-5-epoch-3-reach-composed-docs2-c2b5b14f_2YYSWsexW9mAqpSHEgThzS.eval` | `bd7bf60b00d5b6a605320f11dec18574fae685b24fad93b485f917a8667bf2dd` |
 | v8, eight cases, composed names checked, final `policy-store.mdx` | `2026-12-14T14-25-30-00-00_policy-writing_sonnet-5-5-epoch-3-composed-vs-modules8-ab5b7def_W8JWFDsCCx7iFa53nerrZt.eval` | `ea914b1ba1db9b776f3123d7ab1c4a6ab774c7f047e24e6c26c743c47ee3ebe6` |
+| v8, full run | `2026-12-14T16-17-23-00-00_policy-writing_sonnet-5-5-epoch-3-all-d543dca4_4NiriN9rTg7GeRpd6eCkVx.eval` | `d3726027cbba728a71178cf29504fbc3146565602e661b54fe2713c83556a4f0` |
 
 ## Adding a case
 
