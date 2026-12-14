@@ -85,7 +85,7 @@ test.each([
 });
 
 // A proxy forwards everything under /api/auth/; none of it may resolve elsewhere.
-test.each(["/api/auth/..\\..\\internal/providers/sso_allow", "/api/auth/%2e%2e/%2e%2e/internal/providers/sso_allow", "/api/auth/sso/callback/../../../internal/providers/sso_allow"])(
+test.each(["//x:99999/", "/api/auth/..\\..\\internal/providers/sso_allow", "/api/auth/%2e%2e/%2e%2e/internal/providers/sso_allow", "/api/auth/sso/callback/../../../internal/providers/sso_allow"])(
   "test_when_path_walks_out_of_api_auth_then_404 %s",
   async path => {
     const status = await new Promise<number>((resolve, reject) => {

@@ -51,8 +51,9 @@ export function createHandler(auth: Auth, config: RouteConfig) {
     // `..`, `%2e`) is refused, so a proxy prefix such as /api/auth/ can never
     // be walked out of into /internal/.
     const path = (req.url ?? "/").split("?")[0];
-    if (new URL(path, "http://auth").pathname !== path) return send(res, 404);
     try {
+      // Inside the try: a path such as //x:99999/ makes the parser throw.
+      if (!URL.canParse(path, "http://auth") || new URL(path, "http://auth").pathname !== path) return send(res, 404);
       if (path === "/healthz" && req.method === "GET") return send(res, 200, { ok: true });
       if (path === "/api/auth/hexgate/handoff-token" && req.method === "GET") return await handoff(auth, config.issuer, req, res);
       if (path === "/api/auth" || path.startsWith("/api/auth/")) return await authHandler(req, res);

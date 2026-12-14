@@ -76,7 +76,7 @@ test.each([
   ["only_xms_edov_false", { email: "a@acme.example", xms_edov: false }, false],
   ["only_xms_edov_string_true", { email: "a@acme.example", xms_edov: "true" }, false],
   ["only_xms_edov_true_another_email", { email: "b@acme.example", xms_edov: true }, false],
-])("test_when_id_token_%s_then_vouches_is_%s", (_, claims, expected) => {
+])("test_when_id_token_%s_then_vouches_as_expected", (_, claims, expected) => {
   expect(idTokenVouchesFor(idToken(claims), "a@acme.example")).toBe(expected);
 });
 
