@@ -160,3 +160,13 @@ export async function signedIn(providerId: string, prefix: string, emailVerified
 export function handoffToken(browser: Browser) {
   return browser.fetch(`${ISSUER}/hexgate/handoff-token`);
 }
+
+/** The Better Auth user id behind an IdP `sub` at `providerId` (stored emails are made up, so look up by account). */
+export async function userIdFor(app: App, providerId: string, sub: string): Promise<string | undefined> {
+  const { adapter } = await app.auth.$context;
+  const account = await adapter.findOne<{ userId: string }>({
+    model: "account",
+    where: [{ field: "providerId", value: providerId }, { field: "accountId", value: sub }],
+  });
+  return account?.userId;
+}

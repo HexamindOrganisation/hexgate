@@ -5,12 +5,11 @@ import { sso } from "@better-auth/sso";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
+import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { isAllowed } from "./allowlist.ts";
-import { captureEmailClaims } from "./claims.ts";
+import { stampSessionClaims } from "./claims.ts";
 import type { AuthConfig } from "./config.ts";
-import { OWNER_USER_ID } from "./internal.ts";
-import { sweepStaleUsers } from "./users.ts";
 
 export type AuthOptions = Pick<AuthConfig, "secret" | "issuer"> & {
   /** Owned by the caller, which closes it. */
@@ -48,6 +47,14 @@ export function createAuth(options: AuthOptions) {
     },
     // One account per user, so the hand-off's provider and sub are unambiguous.
     account: { accountLinking: { enabled: false } },
+    databaseHooks: {
+      // Better Auth finds a returning user by account (provider + sub) first and
+      // by email only when none matches. No user stores an IdP's email, so that
+      // email lookup never finds one: no other IdP's user, and no row left
+      // behind, can hold a person's address and refuse their sign-in.
+      user: { create: { before: async () => ({ data: { email: `${randomUUID()}@sso.invalid` } }) } },
+      session: { create: { before: stampSessionClaims } },
+    },
     plugins: [
       // platform-api owns domains and writes providers through the adapter.
       sso({ providersLimit: 0, domainVerification: { enabled: false } }),
@@ -59,10 +66,7 @@ export function createAuth(options: AuthOptions) {
       before: createAuthMiddleware(async ctx => {
         if (!ctx.request) return;
         if (!isAllowed(ctx.request.method, ctx.path, ctx.body, dashboardOrigin)) throw new APIError("NOT_FOUND");
-        // Before Better Auth looks the signing-in user up by email.
-        if (ctx.path === "/sso/callback/:providerId") await sweepStaleUsers(ctx.context.adapter, [OWNER_USER_ID]);
       }),
-      after: captureEmailClaims,
     },
   });
 }

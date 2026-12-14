@@ -4,7 +4,6 @@
 // the allowlist), this service's own calls included.
 import { constantTimeEqual } from "better-auth/crypto";
 import type { Auth } from "./auth.ts";
-import { deleteUsers } from "./users.ts";
 
 type Adapter = Awaited<Auth["$context"]>["adapter"];
 type Tx = Parameters<Parameters<Adapter["transaction"]>[0]>[0];
@@ -67,9 +66,15 @@ async function deleteProviderUsers(tx: Tx, providerId: string) {
   const accounts = await tx.findMany<{ userId: string }>({
     model: "account",
     where: [{ field: "providerId", value: providerId }],
-    limit: 10_000, // the adapter's default is 100; the sweep keeps far fewer
+    limit: 10_000, // the adapter's default is 100
   });
-  await deleteUsers(tx, [...new Set(accounts.map(a => a.userId))]);
+  // Every user here has an account, so the owner (who has none) never is.
+  const userIds = [...new Set(accounts.map(a => a.userId))];
+  if (!userIds.length) return;
+  const byUser = [{ field: "userId", operator: "in" as const, value: userIds }];
+  await tx.deleteMany({ model: "session", where: byUser });
+  await tx.deleteMany({ model: "account", where: byUser });
+  await tx.deleteMany({ model: "user", where: [{ field: "id", operator: "in", value: userIds }] });
 }
 
 export type UpsertResult = "ok" | "secret_required";
@@ -77,13 +82,16 @@ export type UpsertResult = "ok" | "secret_required";
 /**
  * Creates or replaces the provider. A changed issuer or client id is another
  * IdP registration, so the users of the old one go first (Better Auth state is
- * throwaway; platform-api keeps the lasting identities).
+ * throwaway; platform-api keeps the lasting identities). The stored secret is
+ * kept only while it goes to the same client at the same token endpoint.
  */
 export async function upsertProvider(adapter: Adapter, providerId: string, input: ProviderInput): Promise<UpsertResult> {
   return adapter.transaction(async tx => {
     const existing = await findProvider(tx, providerId);
     const previous = existing && (JSON.parse(existing.oidcConfig) as StoredOIDCConfig);
-    const clientSecret = input.clientSecret ?? previous?.clientSecret;
+    const sameClient =
+      previous?.issuer === input.issuer && previous.clientId === input.clientId && previous.tokenEndpoint === input.tokenEndpoint;
+    const clientSecret = input.clientSecret ?? (sameClient ? previous.clientSecret : undefined);
     if (!clientSecret) return "secret_required";
     const oidcConfig = {
       issuer: input.issuer,
@@ -93,11 +101,13 @@ export async function upsertProvider(adapter: Adapter, providerId: string, input
       tokenEndpoint: input.tokenEndpoint,
       tokenEndpointAuthentication: "client_secret_basic",
       jwksEndpoint: input.jwksEndpoint,
-      userInfoEndpoint: input.userInfoEndpoint,
+      // userInfoEndpoint is accepted and not stored: Better Auth then reads the
+      // profile from the ID token, so a token without email fails at the
+      // callback, and email and email_verified come from one source.
       pkce: true,
       scopes: ["openid", "email", "profile"],
-      // Rewrite the user's email from the IdP at every sign-in, not only the first.
-      overrideUserInfo: true,
+      // Off: user rows keep a made-up email; the hand-off reads the session.
+      overrideUserInfo: false,
     };
     const row = { issuer: input.issuer, domain: input.domain, oidcConfig: JSON.stringify(oidcConfig) };
     if (!previous) {

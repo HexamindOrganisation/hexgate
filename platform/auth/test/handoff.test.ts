@@ -1,8 +1,8 @@
 import { createLocalJWKSet, decodeJwt, jwtVerify, type JWTVerifyGetKey } from "jose";
-import { afterAll, beforeAll, expect, test } from "vitest";
-import { idTokenVouchesFor } from "../src/claims.ts";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { claimsFromIdToken } from "../src/claims.ts";
 import { HANDOFF_AUDIENCE } from "../src/handoff.ts";
-import { APP, acmeProvider, Browser, handoffToken, IDP_ISSUER, internal, signIn, signedIn, startApp, updateIdpUser, type App } from "./harness.ts";
+import { APP, acmeProvider, Browser, handoffToken, IDP_ISSUER, internal, signIn, signedIn, startApp, updateIdpUser, userIdFor, type App } from "./harness.ts";
 
 let app: App;
 let jwks: JWTVerifyGetKey;
@@ -47,7 +47,7 @@ test("test_when_idp_email_unverified_then_email_verified_false", async () => {
   expect((await claimsOf(browser)).email_verified).toBe(false);
 });
 
-// Without overrideUserInfo, Better Auth keeps the email of the first sign-in.
+// The stored user keeps its made-up email; the hand-off carries the ID token's.
 test("test_when_idp_renames_user_then_next_handoff_carries_new_email", async () => {
   const { name, sub } = await signedIn("sso_handoff", "ren");
   await updateIdpUser(sub, { email: `${name}.renamed@acme.example`, emailVerified: false });
@@ -73,21 +73,31 @@ test("test_when_later_sign_in_renames_user_then_earlier_session_keeps_its_own_em
 const idToken = (claims: object) => `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
 
 test.each([
-  ["verified_same_email", { email: "a@acme.example", email_verified: true }, true],
-  ["verified_as_string_true", { email: "a@acme.example", email_verified: "true" }, true],
-  ["verified_case_only_difference", { email: "A@Acme.Example", email_verified: true }, true],
-  ["verified_another_email", { email: "b@acme.example", email_verified: true }, false],
-  ["verified_no_email", { email_verified: true }, false],
-  ["not_verified", { email: "a@acme.example", email_verified: false }, false],
-  ["claim_absent", { email: "a@acme.example" }, false],
-  ["verified_and_xms_edov_false", { email: "a@acme.example", email_verified: true, xms_edov: false }, true],
-  ["not_verified_and_xms_edov_true", { email: "a@acme.example", email_verified: false, xms_edov: true }, false],
-  ["only_xms_edov_true", { email: "a@acme.example", xms_edov: true }, true],
-  ["only_xms_edov_false", { email: "a@acme.example", xms_edov: false }, false],
-  ["only_xms_edov_string_true", { email: "a@acme.example", xms_edov: "true" }, false],
-  ["only_xms_edov_true_another_email", { email: "b@acme.example", xms_edov: true }, false],
-])("test_when_id_token_%s_then_vouches_as_expected", (_, claims, expected) => {
-  expect(idTokenVouchesFor(idToken(claims), "a@acme.example")).toBe(expected);
+  ["verified", { email: "A@Acme.Example", email_verified: true }, { idpEmail: "a@acme.example", idpEmailVerified: true }],
+  ["verified_as_string_true", { email: "a@acme.example", email_verified: "true" }, { idpEmail: "a@acme.example", idpEmailVerified: true }],
+  ["not_verified", { email: "a@acme.example", email_verified: false }, { idpEmail: "a@acme.example", idpEmailVerified: false }],
+  ["both_absent", { email: "a@acme.example" }, { idpEmail: "a@acme.example", idpEmailVerified: false }],
+  ["verified_and_xms_edov_false", { email: "a@acme.example", email_verified: true, xms_edov: false }, { idpEmail: "a@acme.example", idpEmailVerified: true }],
+  ["not_verified_and_xms_edov_true", { email: "a@acme.example", email_verified: false, xms_edov: true }, { idpEmail: "a@acme.example", idpEmailVerified: false }],
+  ["only_xms_edov_true", { email: "a@acme.example", xms_edov: true }, { idpEmail: "a@acme.example", idpEmailVerified: true }],
+  ["only_xms_edov_false", { email: "a@acme.example", xms_edov: false }, { idpEmail: "a@acme.example", idpEmailVerified: false }],
+  ["only_xms_edov_string_true", { email: "a@acme.example", xms_edov: "true" }, { idpEmail: "a@acme.example", idpEmailVerified: false }],
+  ["no_email", { email_verified: true }, { idpEmailVerified: true }],
+])("test_when_id_token_%s_then_claims_as_expected", (_, claims, expected) => {
+  expect(claimsFromIdToken(idToken(claims))).toEqual(expected);
+});
+
+// The callback refuses a token without email first (the profile is read from
+// it); this is the hand-off's own backstop, and its log line names the provider.
+test("test_when_session_has_no_idp_email_then_handoff_refused_and_logged", async () => {
+  const { browser, sub } = await signedIn("sso_handoff", "noem");
+  const { adapter } = await app.auth.$context;
+  const userId = await userIdFor(app, "sso_handoff", sub);
+  await adapter.updateMany({ model: "session", where: [{ field: "userId", value: userId! }], update: { idpEmail: null } });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect((await handoffToken(browser)).status).toBe(500);
+  expect(logged).toHaveBeenCalledWith("hand-off refused:", "provider sso_handoff: ID token has no email claim");
+  logged.mockRestore();
 });
 
 test("test_when_jwt_signed_without_audience_then_not_the_handoff_audience", async () => {
@@ -100,10 +110,9 @@ test("test_when_no_session_then_handoff_401", async () => {
 });
 
 test("test_when_user_has_two_accounts_then_handoff_refused", async () => {
-  const { browser, name } = await signedIn("sso_handoff", "two");
-  const { adapter, internalAdapter } = await app.auth.$context;
-  const found = await internalAdapter.findUserByEmail(`${name}@acme.example`);
+  const { browser, sub } = await signedIn("sso_handoff", "two");
+  const { adapter } = await app.auth.$context;
   const now = new Date();
-  await adapter.create({ model: "account", data: { userId: found!.user.id, providerId: "sso_other", accountId: "x", createdAt: now, updatedAt: now } });
+  await adapter.create({ model: "account", data: { userId: (await userIdFor(app, "sso_handoff", sub))!, providerId: "sso_other", accountId: "x", createdAt: now, updatedAt: now } });
   expect((await handoffToken(browser)).status).toBe(500);
 });

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { bearerMatches, OWNER_USER_ID } from "../src/internal.ts";
-import { APP, acmeProvider, Browser, handoffToken, internal, signIn, signedIn, startApp, type App } from "./harness.ts";
+import { APP, acmeProvider, Browser, handoffToken, IDP_ISSUER, internal, signIn, signedIn, startApp, userIdFor, type App } from "./harness.ts";
 
 let app: App;
 beforeAll(async () => {
@@ -13,9 +13,10 @@ async function betterAuthUserIds(): Promise<string[]> {
   return (await adapter.findMany<{ id: string }>({ model: "user" })).map(u => u.id);
 }
 
-async function userIdOf(name: string) {
-  const { internalAdapter } = await app.auth.$context;
-  return (await internalAdapter.findUserByEmail(`${name}@acme.example`))?.user.id;
+async function storedConfig(providerId: string) {
+  const { adapter } = await app.auth.$context;
+  const row = await adapter.findOne<{ oidcConfig: string }>({ model: "ssoProvider", where: [{ field: "providerId", value: providerId }] });
+  return JSON.parse(row!.oidcConfig) as Record<string, unknown>;
 }
 
 test.each([
@@ -59,6 +60,24 @@ test.each([
   expect((await internal("PUT", "sso_bad", acmeProvider(overrides))).status).toBe(400);
 });
 
+// The stored secret never goes to another client or token endpoint.
+test.each([
+  ["issuer", { issuer: `${IDP_ISSUER}-moved` }],
+  ["client_id", { clientId: "hexgate-2" }],
+  ["token_endpoint", { tokenEndpoint: `${IDP_ISSUER}/protocol/openid-connect/token-moved` }],
+])("test_when_put_changes_%s_without_secret_then_secret_required", async (_, change) => {
+  await internal("PUT", "sso_move", acmeProvider());
+  const res = await internal("PUT", "sso_move", acmeProvider({ ...change, clientSecret: undefined }));
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({ code: "secret_required" });
+  expect(await storedConfig("sso_move")).toMatchObject({ clientId: "hexgate", issuer: IDP_ISSUER });
+});
+
+test("test_when_put_has_userinfo_endpoint_then_not_stored", async () => {
+  expect((await internal("PUT", "sso_noui", acmeProvider())).status).toBe(204);
+  expect(await storedConfig("sso_noui")).not.toHaveProperty("userInfoEndpoint");
+});
+
 test("test_when_put_omits_secret_on_update_then_stored_secret_kept", async () => {
   await internal("PUT", "sso_keep", acmeProvider());
   expect((await internal("PUT", "sso_keep", acmeProvider({ clientSecret: undefined }))).status).toBe(204);
@@ -72,13 +91,13 @@ test("test_when_client_id_changes_then_only_that_providers_users_go", async () =
   await internal("PUT", "sso_bystander", acmeProvider());
   const changed = await signedIn("sso_cid", "cid");
   const bystander = await signedIn("sso_bystander", "bys");
-  const changedId = await userIdOf(changed.name);
+  const changedId = await userIdFor(app, "sso_cid", changed.sub);
   expect(changedId).toBeDefined();
   // Another client of the same realm: a new registration at the same IdP.
   await internal("PUT", "sso_cid", acmeProvider({ clientId: "hexgate-2", clientSecret: "hexgate-test-secret-2" }));
   const ids = await betterAuthUserIds();
   expect(ids).not.toContain(changedId);
-  expect(ids).toEqual(expect.arrayContaining([OWNER_USER_ID, await userIdOf(bystander.name)]));
+  expect(ids).toEqual(expect.arrayContaining([OWNER_USER_ID, await userIdFor(app, "sso_bystander", bystander.sub)]));
   const browser = new Browser();
   expect(await signIn(browser, "sso_cid", changed.name)).toBe(`${APP}/sso/complete`);
   expect((await handoffToken(browser)).status).toBe(200);

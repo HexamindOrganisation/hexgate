@@ -2,7 +2,7 @@
 // with the JWT plugin's EdDSA key, for platform-api's exchange. platform-api
 // believes provider_id, idp_sub and email without asking again, so each is read
 // from the one place that holds it for this sign-in. email and email_verified
-// both come from the session: user.email moves with each later sign-in.
+// come from the session, which took both from this sign-in's ID token.
 import { randomUUID } from "node:crypto";
 import type { Auth } from "./auth.ts";
 
@@ -18,12 +18,12 @@ export async function mintHandoffToken(auth: Auth, issuer: string, headers: Head
   const found = await auth.api.getSession({ headers });
   if (!found) return { status: 401 };
   const { user, session } = found;
-  if (typeof session.idpEmail !== "string") return { status: 500, reason: `session of ${user.id} has no sign-in email` };
   const { adapter, internalAdapter } = await auth.$context;
   // The user has no provider; its single account does (account linking is off).
   const accounts = await internalAdapter.findAccounts(user.id);
   if (accounts.length !== 1) return { status: 500, reason: `user ${user.id} has ${accounts.length} accounts` };
   const [account] = accounts;
+  if (typeof session.idpEmail !== "string") return { status: 500, reason: `provider ${account.providerId}: ID token has no email claim` };
   const provider = await adapter.findOne<{ issuer: string }>({
     model: "ssoProvider",
     where: [{ field: "providerId", value: account.providerId }],

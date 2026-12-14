@@ -1,35 +1,38 @@
-// After each SSO callback, record on the new session the email this sign-in
-// gave and whether the IdP said it is verified. Better Auth stores its users
-// with emailVerified=false whatever the IdP says, and rewrites user.email at
-// every sign-in, so only the session keeps the two together for its sign-in.
-import { createAuthMiddleware } from "better-auth/api";
+// What the IdP said at this sign-in, copied onto the session as it is created.
+// Better Auth keeps one account row per user and rewrites its idToken at every
+// sign-in, so a later read of the account could see another sign-in's token;
+// the session is created in the same transaction as that write, under the
+// provider-row lock, so it reads its own.
+import type { GenericEndpointContext } from "better-auth";
 import { decodeJwt } from "jose";
 
+export interface SessionClaims {
+  /** Absent when the ID token has no email claim; the hand-off then refuses. */
+  idpEmail?: string;
+  idpEmailVerified: boolean;
+}
+
 /**
- * True only when the ID token says the email is verified and that email is the
- * one Better Auth stored for the user. `email_verified` decides when present;
- * Entra sends none, so then its `xms_edov` (a boolean) does. Anything else, or a
- * token whose email differs from the profile's, counts as unverified.
+ * The email and whether it is verified, both from the one ID token.
+ * `email_verified` decides when present; Entra sends none, so then its
+ * `xms_edov` (a boolean) does. Anything else counts as unverified.
  */
-export function idTokenVouchesFor(idToken: string | null | undefined, email: string): boolean {
-  if (!idToken) return false;
+export function claimsFromIdToken(idToken: string | null | undefined): SessionClaims {
+  if (!idToken) return { idpEmailVerified: false };
   const claims = decodeJwt(idToken);
   const verified =
     "email_verified" in claims
       ? claims.email_verified === true || claims.email_verified === "true"
       : claims.xms_edov === true;
-  return verified && typeof claims.email === "string" && claims.email.toLowerCase() === email.toLowerCase();
+  const email = typeof claims.email === "string" && claims.email ? claims.email.toLowerCase() : undefined;
+  return { ...(email && { idpEmail: email }), idpEmailVerified: verified };
 }
 
-export const captureEmailClaims = createAuthMiddleware(async ctx => {
-  if (ctx.path !== "/sso/callback/:providerId") return;
-  const created = ctx.context.newSession;
+/** databaseHooks.session.create.before: stamps an SSO callback's session with its ID token's claims. */
+export async function stampSessionClaims(session: { userId: string }, ctx: GenericEndpointContext | null) {
+  if (ctx?.path !== "/sso/callback/:providerId") return;
   const providerId = ctx.params?.providerId;
-  if (!created || !providerId) return;
-  const accounts = await ctx.context.internalAdapter.findAccounts(created.user.id);
+  const accounts = await ctx.context.internalAdapter.findAccounts(session.userId);
   const account = accounts.find(a => a.providerId === providerId);
-  await ctx.context.internalAdapter.updateSession(created.session.token, {
-    idpEmail: created.user.email.toLowerCase(),
-    idpEmailVerified: idTokenVouchesFor(account?.idToken, created.user.email),
-  });
-});
+  return { data: claimsFromIdToken(account?.idToken) };
+}
