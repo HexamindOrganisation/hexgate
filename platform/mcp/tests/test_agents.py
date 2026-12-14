@@ -12,7 +12,8 @@ GUARD = {"name": "pii", "position": "before", "kind": "official"}
 
 def manifest(text: str) -> dict:
     """A manifest with its free text under `<text>description` and the like.
-    The guard's `label` stands for a field the API adds later."""
+    The guard's and the attributes schema's `label` stand for a field the API
+    adds later."""
     return {
         "name": "support-bot",
         "framework": "langchain",
@@ -43,6 +44,20 @@ def manifest(text: str) -> dict:
             | {f"{text}allowed_tools": [INJECTED], f"{text}additional_tools": []}
         ],
         "guards": [GUARD | {f"{text}label": INJECTED}],
+        "attributes_schema": {
+            f"{text}label": INJECTED,
+            # Attribute names keep their keys, `type` included: a trusted
+            # field name used as an attribute name is a name, not a field.
+            "attributes": {
+                "department": {
+                    "type": "string",
+                    "required": True,
+                    f"{text}description": INJECTED,
+                    f"{text}enum": [INJECTED],
+                },
+                "type": {"type": "boolean", "required": False},
+            },
+        },
     }
 
 

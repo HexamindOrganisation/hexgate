@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from hexgate.agents.enumeration import enumerate_subagents
 from hexgate.agents.factory import HexgateAgent
 from hexgate.guards.attach import resolve_guards
+from hexgate.manifest.attributes import resolve_attributes_schema
 from hexgate.manifest.models import (
     MAX_GUARDS,
     AgentManifest,
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
 
     from hexgate.guards.types import Guard
+    from hexgate.manifest.attributes import AttributesSchemaSource
 
 _log = logging.getLogger(__name__)
 
@@ -34,6 +36,7 @@ def create_manifest(
     system_prompt: object | None = None,
     skills_middleware: object | None = None,
     guards: Sequence[Guard] | None = None,
+    attributes_schema: AttributesSchemaSource | None = None,
 ) -> AgentManifest:
     """Create an AgentManifest from an Agent.
 
@@ -58,6 +61,10 @@ def create_manifest(
     ``guards=`` overrides the stamp (a programmatic caller, or a raw LangGraph with
     nothing stamped). Guards are framework-agnostic, so they attach after the
     dispatch. Kept ``None`` when there are none, for content-hash continuity.
+
+    ``attributes_schema`` (the ``ctx.*`` contract) is read off the agent's stamp
+    (:func:`~hexgate.manifest.attach_attributes_schema`); an explicit one wins,
+    with a warning when it differs.
     """
     manifest = _build_base_manifest(
         agent,
@@ -81,6 +88,7 @@ def create_manifest(
         # run. Truncate the source list, mirroring the skills bound.
         capped = _truncate(list(resolved_guards), MAX_GUARDS, "guards")
         manifest.guards = [_to_guard_manifest(g) for g in capped]
+    manifest.attributes_schema = resolve_attributes_schema(agent, attributes_schema)
     return manifest
 
 
