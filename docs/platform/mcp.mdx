@@ -60,8 +60,9 @@ connection lacks. To change what a client may do, revoke it and connect again.
 | Tool | Scope | What it does |
 |---|---|---|
 | `projects_list` | `projects:read` | The projects you ticked, with the ids every other tool takes. |
-| `agents_list` | `agents:read` | A project's agents with their latest registered manifest. |
+| `agents_list` | `agents:read` | A project's agents with their latest registered manifest, including the caller attributes it declares. |
 | `audit_decisions` | `audit:read` | A project's policy decisions, newest first, filtered by agent, role, tool, user, outcome or session. |
+| `context_attributes_seen` | `audit:read` | The `ctx.*` keys an agent's callers really sent, with their types and how often, never their values. |
 | `policy_list_files`, `policy_read_file` | `policy:read` | The policy files of a project and their contents. |
 | `policy_resolve`, `policy_graph`, `policy_list_roles` | `policy:read` | The effective policy per role, as a graph, and the role bindings. |
 | `policy_check` | `policy:read` | Lint the policy, optionally with unsaved draft files. |
