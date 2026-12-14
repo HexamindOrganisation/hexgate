@@ -1135,9 +1135,10 @@ describe("PoliciesPage on a project with no policy file", () => {
       renderWithProviders(<PoliciesPage />);
       await screen.findByText("Write your first policy", {}, { timeout: 5000 });
       await openThenCloseTheAgent();
-      expect(
-        await screen.findByText("Write your first policy"),
-      ).toBeInTheDocument();
+      // It replaces the panel, so its texts fade in.
+      expect(await screen.findByText("Write your first policy")).toHaveClass(
+        "pg-fade-in",
+      );
       expect(screen.queryByRole("button", { name: /Resolved/ })).toBeNull();
     });
 
@@ -1202,7 +1203,10 @@ describe("PoliciesPage on a project with no policy file", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("Message the agent")).toHaveValue(""),
     );
-    expect(screen.getByText("Write your first policy")).toBeInTheDocument();
+    // Nothing on screen changes, so its texts just show, no fade.
+    expect(screen.getByText("Write your first policy")).not.toHaveClass(
+      "pg-fade-in",
+    );
   });
 
   it("goes back to the centred prompt on a new chat", async () => {
@@ -1215,9 +1219,10 @@ describe("PoliciesPage on a project with no policy file", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "New chat" }),
     );
-    expect(
-      await screen.findByText("Write your first policy"),
-    ).toBeInTheDocument();
+    // It replaces the big chat, so its texts fade in.
+    expect(await screen.findByText("Write your first policy")).toHaveClass(
+      "pg-fade-in",
+    );
   });
 
   it("brings the inspector, the chat in it, once the first file appears", async () => {

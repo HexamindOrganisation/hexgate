@@ -66,12 +66,18 @@ export function FirstPolicyPrompt({
   projectId,
   editor,
   onWriteByHand,
+  fadeIn = false,
 }: {
   projectId: string;
   editor: AssistantEditor;
   /** Opens an empty policy.yaml, for a user who would rather type it. */
   onWriteByHand: () => void;
+  /** Whether it fades in as it shows: when it replaces something on the
+   * same project (the panel, the big chat), not on a load or a project
+   * switch, where nothing on screen changes. Read once, as it shows. */
+  fadeIn?: boolean;
 }) {
+  const [fadesIn] = useState(fadeIn);
   const { streaming, send } = useAssistant({ projectId });
   // In read and write, the assistant saves a change itself once every check
   // passes (no review step); in read only, it drafts and the user saves.
@@ -131,7 +137,8 @@ export function FirstPolicyPrompt({
   // flies, when it comes back from the panel) and fades out as the message
   // leaves.
   const fades = cn(
-    "pg-fade-in transition-opacity duration-200 motion-reduce:transition-none",
+    "transition-opacity duration-200 motion-reduce:transition-none",
+    fadesIn && "pg-fade-in",
     leaving && "opacity-0",
   );
 

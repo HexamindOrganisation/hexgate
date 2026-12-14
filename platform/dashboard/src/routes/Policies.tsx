@@ -418,7 +418,21 @@ export function PoliciesPage() {
   if (wasSettling !== settling) setWasSettling(settling);
   const atOnce =
     !blankAssistant || shownFor !== projectId || settling || wasSettling;
-  if (shownFor !== projectId) setShownFor(projectId);
+  // The project whose prompt, when it next shows, replaces something on
+  // screen and fades in: the panel it comes back from, or the big chat a
+  // New chat empties. A load or a project switch replaces nothing there, so
+  // the prompt just shows; a switch clears it.
+  const [promptFadesFor, setPromptFadesFor] = useState<string | null>(null);
+  const [wasStarted, setWasStarted] = useState(chatStarted);
+  if (wasStarted !== chatStarted) {
+    setWasStarted(chatStarted);
+    // A New chat, on this project (a switch empties the chat too).
+    if (!chatStarted && shownFor === projectId) setPromptFadesFor(projectId);
+  }
+  if (shownFor !== projectId) {
+    setShownFor(projectId);
+    setPromptFadesFor(null);
+  }
   if (atOnce && shownBlank !== blankAssistant) setShownBlank(blankAssistant);
   const leavingToBlank = blankAssistant && !shownBlank;
   const onInspectorExpanded = useCallback(() => {
@@ -430,8 +444,9 @@ export function PoliciesPage() {
       )?.firstElementChild as HTMLElement | null | undefined;
       if (panel) handOffComposer(panel.getBoundingClientRect(), panel);
     }
+    setPromptFadesFor(projectId);
     setShownBlank(true);
-  }, [chatStarted]);
+  }, [chatStarted, projectId]);
 
   if (scope.status === "no-project") {
     return <NoProjectEmptyState resource="policies" />;
@@ -591,6 +606,9 @@ export function PoliciesPage() {
                         projectId={projectId}
                         editor={editorState}
                         onWriteByHand={() => onNewFile(ENTRY_FILE)}
+                        // Back from the panel or the big chat, it fades in;
+                        // on a load or another project, it is just there.
+                        fadeIn={promptFadesFor === projectId}
                       />
                     ) : activeAgent !== null ? (
                       <AgentPolicyPane
