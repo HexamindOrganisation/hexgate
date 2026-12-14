@@ -134,6 +134,7 @@ def test_when_tools_are_listed_then_only_the_policy_writers_write(key):
         "policy_dry_run": read_only,
         "policy_diff": read_only,
         "audit_decisions": read_only,
+        "context_attributes_seen": read_only,
         "agents_list": read_only,
         "policy_save": {
             "destructiveHint": True,
