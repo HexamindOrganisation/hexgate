@@ -84,6 +84,10 @@ interface Props {
    * be; `onInspectorExpanded` then says it is there, for the page to hide
    * it and show the big chat in its place. */
   expandInspector?: boolean;
+  /** What the panes show, the project: when it changes, the inspector takes
+   * its new state at once. A project switch replaces the page; the reveal
+   * would tell of a first file arriving where there was none. */
+  scope?: string | null;
   onInspectorExpanded?: () => void;
 }
 
@@ -93,6 +97,7 @@ export function PolicyPanes({
   inspector,
   hideInspector = false,
   expandInspector = false,
+  scope = null,
   onInspectorExpanded,
 }: Props) {
   const stored = useUi(selectInspectorWidth);
@@ -129,10 +134,16 @@ export function PolicyPanes({
   // it was and only reflows as the column narrows. Only that reveal
   // animates: a drag or a window resize must follow the pointer at once.
   const [reveal, setReveal] = useState<"start" | "moving" | null>(null);
+  const [wasScope, setWasScope] = useState(scope);
+  const switched = wasScope !== scope;
+  if (switched) {
+    setWasScope(scope);
+    setReveal(null);
+  }
   const [wasHidden, setWasHidden] = useState(hideInspector);
   if (wasHidden !== hideInspector) {
     setWasHidden(hideInspector);
-    if (!hideInspector) setReveal("start");
+    if (!hideInspector && !switched) setReveal("start");
   }
   useEffect(() => {
     // The full-width start must be laid out before it moves, and the panel's

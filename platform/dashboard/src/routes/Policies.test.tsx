@@ -1209,6 +1209,16 @@ describe("PoliciesPage on a project with no policy file", () => {
     );
   });
 
+  it("fades the prompt in where it replaces the page loading", async () => {
+    // Not cached: "Loading policy…" shows first, then the prompt.
+    stubBlank();
+    renderWithProviders(<PoliciesPage />);
+    expect(screen.getByText("Loading policy…")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Write your first policy", {}, { timeout: 5000 }),
+    ).toHaveClass("pg-fade-in");
+  });
+
   it("goes back to the centred prompt on a new chat", async () => {
     stubBlank();
     renderWithProviders(<PoliciesPage />);

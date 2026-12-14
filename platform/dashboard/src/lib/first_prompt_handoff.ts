@@ -5,8 +5,10 @@
  * file is made by hand.
  *
  * The centred prompt records them as it leaves; the composer mounted in its
- * place takes them once. A handover left untaken goes stale, so an unrelated
- * later mount never flies in from an old spot. While a composer flies, what
+ * place takes them once, on the same project only: a project switch replaces
+ * the whole page, and a composer there must not fly in from the last one's
+ * prompt. A handover left untaken goes stale, so an unrelated later mount
+ * never flies in from an old spot. While a composer flies, what
  * must follow its landing (the panel narrowing) waits for it.
  */
 
@@ -20,23 +22,31 @@ export interface ComposerHandoff {
   look: HTMLElement;
 }
 
-let pending: (ComposerHandoff & { at: number }) | null = null;
+let pending: (ComposerHandoff & { at: number; projectId: string }) | null =
+  null;
 
 /** Records the centred composer, the first message about to leave: its box
- * and a copy of `composer` as it looks. */
-export function handOffComposer(rect: DOMRect, composer: HTMLElement): void {
+ * and a copy of `composer` as it looks, on `projectId`. */
+export function handOffComposer(
+  rect: DOMRect,
+  composer: HTMLElement,
+  projectId: string,
+): void {
   pending = {
     rect,
     look: composer.cloneNode(true) as HTMLElement,
     at: performance.now(),
+    projectId,
   };
 }
 
-/** What was recorded, once: null when nothing was, or it went stale. */
-export function takeComposerHandoff(): ComposerHandoff | null {
+/** What was recorded on `projectId`, once: null when nothing was, it went
+ * stale, or it came from another project. */
+export function takeComposerHandoff(projectId: string): ComposerHandoff | null {
   const taken = pending;
   pending = null;
-  if (!taken || performance.now() - taken.at > STALE_MS) return null;
+  if (!taken || taken.projectId !== projectId) return null;
+  if (performance.now() - taken.at > STALE_MS) return null;
   return { rect: taken.rect, look: taken.look };
 }
 

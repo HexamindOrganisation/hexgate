@@ -18,7 +18,7 @@ type FakeAnimation = { cancel: () => void; onfinish: (() => void) | null };
 
 function Big() {
   const wrapper = useRef<HTMLDivElement>(null);
-  useComposerFlight(wrapper, true);
+  useComposerFlight(wrapper, true, "p1");
   return (
     <div ref={wrapper}>
       <div data-testid="card">
@@ -46,13 +46,13 @@ describe("useComposerFlight", () => {
   afterEach(() => {
     delete (HTMLElement.prototype as Partial<HTMLElement>).animate;
     vi.restoreAllMocks();
-    takeComposerHandoff();
+    takeComposerHandoff("p1");
   });
 
   function handOff() {
     const centred = document.createElement("div");
     centred.textContent = "centred";
-    handOffComposer(new DOMRect(100, 200, 500, 90), centred);
+    handOffComposer(new DOMRect(100, 200, 500, 90), centred, "p1");
   }
 
   it("flies the real composer, focus kept, under a copy of the centred one", () => {
@@ -98,7 +98,7 @@ describe("useComposerFlight", () => {
   it("flies the panel's composer as the inspector enters, and holds what waits for it", () => {
     function Panel() {
       const wrapper = useRef<HTMLDivElement>(null);
-      useComposerFlight(wrapper, false);
+      useComposerFlight(wrapper, false, "p1");
       return (
         <div ref={wrapper}>
           <div data-testid="card" />
@@ -122,7 +122,7 @@ describe("useComposerFlight", () => {
   it("doesn't fly the panel's composer outside the inspector's entrance", () => {
     function Panel() {
       const wrapper = useRef<HTMLDivElement>(null);
-      useComposerFlight(wrapper, false);
+      useComposerFlight(wrapper, false, "p1");
       return (
         <div ref={wrapper}>
           <div data-testid="card" />

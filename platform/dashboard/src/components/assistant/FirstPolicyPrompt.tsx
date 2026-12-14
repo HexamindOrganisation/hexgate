@@ -85,14 +85,14 @@ export function FirstPolicyPrompt({
   const composer = useRef<HTMLDivElement>(null);
   // Back from the panel (the project blank again in place, the inspector
   // widened away): its composer flies up to here, and the focus with it.
-  useComposerFlight(composer, true);
+  useComposerFlight(composer, true, projectId);
   useLayoutEffect(() => {
-    if (takeComposerFocus()) {
+    if (takeComposerFocus(projectId)) {
       composer.current
         ?.querySelector("textarea")
         ?.focus({ preventScroll: true });
     }
-  }, []);
+  }, [projectId]);
   const [leaving, setLeaving] = useState(false);
   // Whether a first message is on its way, which hands the composer over
   // itself.
@@ -106,10 +106,10 @@ export function FirstPolicyPrompt({
     return () => {
       const card = box?.firstElementChild as HTMLElement | null;
       if (sending.current || !card) return;
-      handOffComposer(card.getBoundingClientRect(), card);
-      if (card.contains(document.activeElement)) passComposerFocus();
+      handOffComposer(card.getBoundingClientRect(), card, projectId);
+      if (card.contains(document.activeElement)) passComposerFocus(projectId);
     };
-  }, []);
+  }, [projectId]);
 
   /** Fades the rest, records the composer's box, then sends `text`. */
   async function sendFirst(text: string): Promise<boolean> {
@@ -118,15 +118,15 @@ export function FirstPolicyPrompt({
     if (!prefersReducedMotion()) {
       await new Promise((resolve) => window.setTimeout(resolve, LEAVE_MS));
       const card = composer.current?.firstElementChild as HTMLElement | null;
-      if (card) handOffComposer(card.getBoundingClientRect(), card);
+      if (card) handOffComposer(card.getBoundingClientRect(), card, projectId);
     }
     // The big chat's composer takes over: typing carries on there, whether
     // this was typed or a starter clicked.
-    passComposerFocus();
+    passComposerFocus(projectId);
     const sent = await send(text, editor);
     // Refused (say a turn still streams): the prompt stays, whole again.
     if (!sent) {
-      takeComposerFocus();
+      takeComposerFocus(projectId);
       sending.current = false;
       setLeaving(false);
     }

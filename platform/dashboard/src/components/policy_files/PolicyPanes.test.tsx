@@ -161,6 +161,28 @@ describe("PolicyPanes", () => {
       );
     });
 
+    it("shows at once, with no entrance, on another project", () => {
+      // A blank project, then one with files: a switch, not a first file.
+      layoutAt(1400);
+      const scoped = (scope: string, hideInspector: boolean) => (
+        <PolicyPanes
+          tree={<p>tree</p>}
+          editor={<p>editor</p>}
+          inspector={<p>inspector</p>}
+          hideInspector={hideInspector}
+          scope={scope}
+        />
+      );
+      const { rerender } = render(scoped("p1", true));
+      rerender(scoped("p2", false));
+      const [tree] = inspectorColumn().split(" ");
+      expect(inspectorColumn()).toBe(
+        `${tree} minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
+      );
+      expect(contentOf().className).not.toContain("inspector-entering");
+      expect(gridOf().className).not.toContain("transition-");
+    });
+
     it("drops back to 0px, with no entrance, when hidden again", () => {
       layoutAt(1400);
       const { rerender } = render(panes(false));

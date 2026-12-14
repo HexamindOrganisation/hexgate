@@ -19,32 +19,40 @@ function composer(): HTMLElement {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  takeComposerHandoff();
+  takeComposerHandoff("p1");
 });
 
 describe("the composer handoff", () => {
   it("gives the recorded box and a copy of the composer, once", () => {
     const el = composer();
-    handOffComposer(BOX, el);
-    const taken = takeComposerHandoff();
+    handOffComposer(BOX, el, "p1");
+    const taken = takeComposerHandoff("p1");
     expect(taken?.rect).toBe(BOX);
     // A copy, so the centred prompt unmounting takes nothing from it.
     expect(taken?.look).not.toBe(el);
     expect(
       taken?.look.querySelector("textarea")?.getAttribute("placeholder"),
     ).toBe("Message the assistant…");
-    expect(takeComposerHandoff()).toBeNull();
+    expect(takeComposerHandoff("p1")).toBeNull();
+  });
+
+  it("gives nothing to another project's composer", () => {
+    // A project switch replaces the page: its composer flies from nowhere.
+    handOffComposer(BOX, composer(), "p1");
+    expect(takeComposerHandoff("p2")).toBeNull();
+    // Taken, even by the wrong one: nothing left for later either.
+    expect(takeComposerHandoff("p1")).toBeNull();
   });
 
   it("gives nothing when nothing was recorded", () => {
-    expect(takeComposerHandoff()).toBeNull();
+    expect(takeComposerHandoff("p1")).toBeNull();
   });
 
   it("drops what was left untaken too long", () => {
     const now = vi.spyOn(performance, "now").mockReturnValue(1000);
-    handOffComposer(BOX, composer());
+    handOffComposer(BOX, composer(), "p1");
     now.mockReturnValue(1000 + 1600);
-    expect(takeComposerHandoff()).toBeNull();
+    expect(takeComposerHandoff("p1")).toBeNull();
   });
 });
 

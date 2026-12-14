@@ -49,6 +49,7 @@ function layer(look: HTMLElement): HTMLElement {
 export function useComposerFlight(
   wrapper: RefObject<HTMLElement | null>,
   enabled: boolean,
+  projectId: string,
 ) {
   // What the handoff gave, kept until the flight lands: React's StrictMode
   // runs the effect, cleans it up and runs it again at once, and the second
@@ -56,7 +57,8 @@ export function useComposerFlight(
   const pending = useRef<ComposerHandoff | null | undefined>(undefined);
   useLayoutEffect(() => {
     if (!enabled && !wrapper.current?.closest(".inspector-entering")) return;
-    if (pending.current === undefined) pending.current = takeComposerHandoff();
+    if (pending.current === undefined)
+      pending.current = takeComposerHandoff(projectId);
     const from = pending.current;
     const target = wrapper.current?.firstElementChild as HTMLElement | null;
     if (!from || !target || prefersReducedMotion()) return;
@@ -122,5 +124,5 @@ export function useComposerFlight(
       flight.onfinish = null;
       land();
     };
-  }, [wrapper, enabled]);
+  }, [wrapper, enabled, projectId]);
 }

@@ -27,7 +27,7 @@ function renderPrompt() {
 
 describe("FirstPolicyPrompt leaving without a message", () => {
   afterEach(() => {
-    takeComposerHandoff();
+    takeComposerHandoff("p1");
     resetAssistant();
   });
 
@@ -36,28 +36,28 @@ describe("FirstPolicyPrompt leaving without a message", () => {
     screen.getByLabelText("Message the agent").focus();
     unmount();
     expect(
-      takeComposerHandoff()?.look.querySelector("textarea"),
+      takeComposerHandoff("p1")?.look.querySelector("textarea"),
     ).not.toBeNull();
-    expect(takeComposerFocus()).toBe(true);
+    expect(takeComposerFocus("p1")).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
   it("keeps the focus where it is when it didn't have it", async () => {
     const { unmount } = renderPrompt();
     unmount();
-    expect(takeComposerHandoff()).not.toBeNull();
-    expect(takeComposerFocus()).toBe(false);
+    expect(takeComposerHandoff("p1")).not.toBeNull();
+    expect(takeComposerFocus("p1")).toBe(false);
   });
 });
 
 describe("FirstPolicyPrompt sending its first message", () => {
   // The previous test's prompt, unmounted after it, hands its composer over.
   beforeEach(() => {
-    takeComposerHandoff();
+    takeComposerHandoff("p1");
   });
 
   afterEach(() => {
-    takeComposerHandoff();
+    takeComposerHandoff("p1");
     resetAssistant();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -86,7 +86,7 @@ describe("FirstPolicyPrompt sending its first message", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     // The focus handed to the big chat is taken back: nothing takes it later.
-    expect(takeComposerFocus()).toBe(false);
+    expect(takeComposerFocus("p1")).toBe(false);
   });
 
   it("hands nothing over when it leaves while its message is on its way", async () => {
@@ -99,7 +99,7 @@ describe("FirstPolicyPrompt sending its first message", () => {
     // Gone during the fade, before it could record where it stood.
     unmount();
     await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(takeComposerHandoff()).toBeNull();
+    expect(takeComposerHandoff("p1")).toBeNull();
   });
 
   it("hands nothing to fly with reduced motion", async () => {
@@ -114,6 +114,6 @@ describe("FirstPolicyPrompt sending its first message", () => {
       "hi{Enter}",
     );
     await waitFor(() => expect(vi.mocked(window.fetch)).toHaveBeenCalled());
-    expect(takeComposerHandoff()).toBeNull();
+    expect(takeComposerHandoff("p1")).toBeNull();
   });
 });

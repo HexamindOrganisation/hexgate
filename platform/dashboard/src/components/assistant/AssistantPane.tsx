@@ -58,20 +58,21 @@ export function AssistantPane({
   const atBottomRef = useRef(true);
   // The big chat's composer flies down from the centred prompt.
   const composerRef = useRef<HTMLDivElement>(null);
-  useComposerFlight(composerRef, wide);
+  useComposerFlight(composerRef, wide, projectId);
   // Typing carries on from the composer this one replaces: the centred
   // prompt's, or the big chat's when the panel takes over. Read once laid
   // out, after the one it replaces has left (in the same commit) and passed
   // the focus; leaving with the focus, this one passes it on in turn.
   useLayoutEffect(() => {
     const composer = composerRef.current;
-    if (takeComposerFocus()) {
+    if (takeComposerFocus(projectId)) {
       composer?.querySelector("textarea")?.focus({ preventScroll: true });
     }
     return () => {
-      if (composer?.contains(document.activeElement)) passComposerFocus();
+      if (composer?.contains(document.activeElement))
+        passComposerFocus(projectId);
     };
-  }, []);
+  }, [projectId]);
   // Once a turn has saved a change, the big chat's project has its first
   // file and the panel is about to take the chat over: the big chat holds
   // still rather than jump to what the change brought, and the panel eases

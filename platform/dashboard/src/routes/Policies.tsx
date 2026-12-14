@@ -433,16 +433,23 @@ export function PoliciesPage() {
     setShownFor(projectId);
     setPromptFadesFor(null);
   }
+  // "Loading policy…" on screen (a project not cached yet): the prompt
+  // replaces it, so it fades in.
+  if (settling && projectId && promptFadesFor !== projectId) {
+    setPromptFadesFor(projectId);
+  }
   if (atOnce && shownBlank !== blankAssistant) setShownBlank(blankAssistant);
   const leavingToBlank = blankAssistant && !shownBlank;
   const onInspectorExpanded = useCallback(() => {
     // No chat yet: the centred prompt comes back, its composer flying up
     // from the panel's (useComposerFlight), as it flew down on the way in.
-    if (!chatStarted) {
+    if (!chatStarted && projectId) {
       const panel = document.querySelector<HTMLElement>(
         '[data-composer="panel"]',
       )?.firstElementChild as HTMLElement | null | undefined;
-      if (panel) handOffComposer(panel.getBoundingClientRect(), panel);
+      if (panel) {
+        handOffComposer(panel.getBoundingClientRect(), panel, projectId);
+      }
     }
     setPromptFadesFor(projectId);
     setShownBlank(true);
@@ -655,6 +662,7 @@ export function PoliciesPage() {
                   </div>
                 </>
               }
+              scope={projectId}
               hideInspector={shownBlank}
               expandInspector={leavingToBlank}
               onInspectorExpanded={onInspectorExpanded}
