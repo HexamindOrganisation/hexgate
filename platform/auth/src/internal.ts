@@ -67,6 +67,7 @@ async function deleteProviderUsers(tx: Tx, providerId: string) {
   const accounts = await tx.findMany<{ userId: string }>({
     model: "account",
     where: [{ field: "providerId", value: providerId }],
+    limit: 10_000, // the adapter's default is 100; the sweep keeps far fewer
   });
   await deleteUsers(tx, [...new Set(accounts.map(a => a.userId))]);
 }

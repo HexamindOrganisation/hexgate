@@ -41,7 +41,10 @@ export function createAuth(options: AuthOptions) {
     // Throwaway: the dashboard exchanges the hand-off token and signs out.
     session: {
       expiresIn: 300,
-      additionalFields: { idpEmailVerified: { type: "boolean", required: false, input: false } },
+      additionalFields: {
+        idpEmail: { type: "string", required: false, input: false },
+        idpEmailVerified: { type: "boolean", required: false, input: false },
+      },
     },
     // One account per user, so the hand-off's provider and sub are unambiguous.
     account: { accountLinking: { enabled: false } },

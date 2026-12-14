@@ -60,6 +60,16 @@ test("test_when_idp_renames_user_then_next_handoff_carries_new_email", async () 
   expect(await claimsOf(again)).toMatchObject({ idp_sub: sub, email: `${name}.renamed@acme.example`, email_verified: true });
 });
 
+// The earlier session keeps its own sign-in's email and flag, never the later
+// sign-in's email under the earlier one's verified flag.
+test("test_when_later_sign_in_renames_user_then_earlier_session_keeps_its_own_email", async () => {
+  const { browser: first, name, sub } = await signedIn("sso_handoff", "two");
+  const taken = `${name}.taken@acme.example`;
+  await updateIdpUser(sub, { email: taken, emailVerified: false });
+  await signIn(new Browser(), "sso_handoff", name);
+  expect(await claimsOf(first)).toMatchObject({ idp_sub: sub, email: `${name}@acme.example`, email_verified: true });
+});
+
 const idToken = (claims: object) => `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
 
 test.each([

@@ -1,7 +1,8 @@
 // The hand-off token: who the current Better Auth session signed in as, signed
 // with the JWT plugin's EdDSA key, for platform-api's exchange. platform-api
 // believes provider_id, idp_sub and email without asking again, so each is read
-// from the one place that holds it for this sign-in.
+// from the one place that holds it for this sign-in. email and email_verified
+// both come from the session: user.email moves with each later sign-in.
 import { randomUUID } from "node:crypto";
 import type { Auth } from "./auth.ts";
 
@@ -17,6 +18,7 @@ export async function mintHandoffToken(auth: Auth, issuer: string, headers: Head
   const found = await auth.api.getSession({ headers });
   if (!found) return { status: 401 };
   const { user, session } = found;
+  if (typeof session.idpEmail !== "string") return { status: 500, reason: `session of ${user.id} has no sign-in email` };
   const { adapter, internalAdapter } = await auth.$context;
   // The user has no provider; its single account does (account linking is off).
   const accounts = await internalAdapter.findAccounts(user.id);
@@ -39,7 +41,7 @@ export async function mintHandoffToken(auth: Auth, issuer: string, headers: Head
         provider_id: account.providerId,
         idp_iss: provider.issuer,
         idp_sub: account.accountId,
-        email: user.email.toLowerCase(),
+        email: session.idpEmail,
         email_verified: session.idpEmailVerified === true,
       },
     },

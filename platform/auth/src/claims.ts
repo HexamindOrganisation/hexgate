@@ -1,7 +1,7 @@
-// After each SSO callback, record on the new session whether the IdP said the
-// email is verified at this sign-in. Better Auth stores its users with
-// emailVerified=false whatever the IdP says, so the session is the only place
-// this sign-in's answer survives until the hand-off reads it.
+// After each SSO callback, record on the new session the email this sign-in
+// gave and whether the IdP said it is verified. Better Auth stores its users
+// with emailVerified=false whatever the IdP says, and rewrites user.email at
+// every sign-in, so only the session keeps the two together for its sign-in.
 import { createAuthMiddleware } from "better-auth/api";
 import { decodeJwt } from "jose";
 
@@ -29,6 +29,7 @@ export const captureEmailClaims = createAuthMiddleware(async ctx => {
   const accounts = await ctx.context.internalAdapter.findAccounts(created.user.id);
   const account = accounts.find(a => a.providerId === providerId);
   await ctx.context.internalAdapter.updateSession(created.session.token, {
+    idpEmail: created.user.email.toLowerCase(),
     idpEmailVerified: idTokenVouchesFor(account?.idToken, created.user.email),
   });
 });
