@@ -338,7 +338,7 @@ function stubFetch(
               needs_approval: 1,
             },
           ]);
-        case `/v1/projects/${PROJECT}/agents/support_bot/context-attributes`:
+        case CONTEXT_ATTRIBUTES_PATH:
           return json(CONTEXT_ATTRIBUTES);
         default:
           return new Response("not found", { status: 404 });

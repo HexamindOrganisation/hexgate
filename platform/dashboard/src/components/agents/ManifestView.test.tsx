@@ -270,14 +270,14 @@ describe("ManifestView — context attributes section", () => {
     const headings = ["Guards", "Context attributes", "Skills"].map((t) =>
       screen.getByText(t),
     );
-    expect(
-      headings[0].compareDocumentPosition(headings[1]) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      headings[1].compareDocumentPosition(headings[2]) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    headings
+      .slice(1)
+      .forEach((heading, i) =>
+        expect(
+          headings[i].compareDocumentPosition(heading) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy(),
+      );
   });
 
   it("says no contract is declared for a manifest without one", async () => {

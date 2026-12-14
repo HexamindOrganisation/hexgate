@@ -9,12 +9,13 @@ import type {
 } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { DocsLink } from "@/components/DocsLink";
+import { RANGE_LABEL } from "@/lib/date-range";
 import { formatAbsolute, formatRelative, pluralise } from "@/lib/format";
 
 /** The window the section reads. C5's default; one constant for the query
  * key, the request and the copy. */
 export const CONTEXT_ATTRIBUTES_WINDOW: AuditWindow = "7d";
-const WINDOW_LABEL = "last 7 days";
+const WINDOW_LABEL = `last ${RANGE_LABEL[CONTEXT_ATTRIBUTES_WINDOW]}`;
 const DECLARING_DOCS_PATH = "/sdk#declaring-caller-attributes";
 /** Below this, a share rounds to 0%: show "<1%" so a key that was seen reads
  * apart from one that wasn't. */
@@ -26,9 +27,9 @@ const UNREGISTERED_COPY =
 const OTHER_TYPE = "other";
 const OTHER_TYPE_TITLE =
   "Not a contract type (float, null, object or mixed array)";
-const DRIFT_TONE = "border-amber-500/30 text-amber-300";
+const DRIFT_TONE = "border-approval/35 text-approval";
 
-export type AttributeDrift = "not-seen" | "undeclared";
+type AttributeDrift = "not-seen" | "undeclared";
 
 const DRIFT_LABEL: Record<AttributeDrift, string> = {
   "not-seen": `not seen in ${WINDOW_LABEL}`,
@@ -41,7 +42,7 @@ const DRIFT_TITLE: Record<AttributeDrift, string> = {
     "Callers sent this key, but the agent's contract doesn't declare it.",
 };
 
-export interface AttributeRow {
+interface AttributeRow {
   key: string;
   declared: AttributeSpec | null;
   observed: ObservedAttributeKey | null;
@@ -68,10 +69,7 @@ export function compareAttributes(
   const contract = declared?.attributes ?? {};
   const observedByKey = new Map(history?.keys.map((k) => [k.key, k]) ?? []);
   const canMarkNotSeen =
-    declared !== null &&
-    history !== undefined &&
-    history.runs_total > 0 &&
-    !history.keys_truncated;
+    history !== undefined && history.runs_total > 0 && !history.keys_truncated;
 
   const declaredRows = Object.entries(contract).map(
     ([key, spec]): AttributeRow => {
@@ -126,20 +124,7 @@ export function ContextAttributesSection({
         )}
       </div>
       <div className="px-5 py-3 text-xs text-muted-foreground flex flex-wrap items-center gap-2">
-        {unregistered ? (
-          UNREGISTERED_COPY
-        ) : declared === null ? (
-          <>
-            <span>No contract declared.</span>
-            <DocsLink
-              compact
-              path={DECLARING_DOCS_PATH}
-              label="Declare caller attributes"
-            />
-          </>
-        ) : (
-          `Declared in the manifest; observed over the ${WINDOW_LABEL}.`
-        )}
+        <SectionSubtitle declared={declared} unregistered={unregistered} />
       </div>
       {rows.length > 0 && (
         <table className="w-full text-xs border-t border-border">
@@ -164,6 +149,29 @@ export function ContextAttributesSection({
       )}
       {observed && <ObservedStatus observed={observed} />}
     </section>
+  );
+}
+
+function SectionSubtitle({
+  declared,
+  unregistered,
+}: {
+  declared: AttributesSchema | null;
+  unregistered: boolean;
+}) {
+  if (unregistered) return UNREGISTERED_COPY;
+  if (declared !== null) {
+    return `Declared in the manifest; observed over the ${WINDOW_LABEL}.`;
+  }
+  return (
+    <>
+      <span>No contract declared.</span>
+      <DocsLink
+        compact
+        path={DECLARING_DOCS_PATH}
+        label="Declare caller attributes"
+      />
+    </>
   );
 }
 
@@ -252,8 +260,7 @@ function ObservedCell({ observed }: { observed: ObservedAttributeKey }) {
 }
 
 function ObservedStatus({ observed }: { observed: ObservedAttributes }) {
-  const { history, error } = observed;
-  const lines = observedStatusLines(history, error);
+  const lines = observedStatusLines(observed);
   return (
     <div className="px-5 py-3 border-t border-border space-y-1 text-[11px] text-muted-foreground">
       {lines.map((line) => (
@@ -263,10 +270,7 @@ function ObservedStatus({ observed }: { observed: ObservedAttributes }) {
   );
 }
 
-function observedStatusLines(
-  history: ContextAttributesHistory | undefined,
-  error: boolean,
-): string[] {
+function observedStatusLines({ history, error }: ObservedAttributes): string[] {
   if (error) return ["Couldn't load the observed attributes."];
   if (!history) return ["Loading observed attributes…"];
   if (history.runs_total === 0) return [`No runs in the ${WINDOW_LABEL}.`];
