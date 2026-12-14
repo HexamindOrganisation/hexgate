@@ -56,6 +56,8 @@ from hexgate.security.compose import (
     parse_entry,
     resolve_entry,
 )
+from hexgate.security.compose.grammar import Entry
+from hexgate.security.compose.lower import lower
 from hexgate.security.constraints import ConstraintParseError
 from hexgate.security.decision import Verdict
 from hexgate.security.models import (
@@ -450,25 +452,36 @@ def _module_drift(
 
 
 def _composed_payload(
-    ws: Path, agent: str, manifests: dict[str, AgentManifest]
+    ws: Path, agent: str, agents: ProjectAgents | None
 ) -> tuple[dict | None, list[PolicyLint], list[str]]:
     """What `hexgate policy validate` runs on a composed `policy.yaml` (an entry
     file with imports, read relative to `ws`): every declared agent and the
     generic one must resolve, compile and lint clean, each against its own
-    manifest. Returns `agent`'s resolved payload, which `effective_policy` then
-    loads as `test` would, with no drift (that comes from `_load`)."""
+    manifest. Returns (`agent`'s resolved payload, drift, failures);
+    `effective_policy` then loads the payload as `test` would.
+
+    The resolved roles alone can't show a wrong name: the boundary is an
+    allow-list, so the fold drops whatever it doesn't list before any lint
+    runs. So each cell's boundary and capabilities, as `lower` builds them
+    before the fold, are also linted as `policy check` lints a module tree's
+    (`check_project`): an invented tool or reach target, or a grant the
+    boundary kills, fails here as it would on the module tree. `validate` and
+    the platform don't run this yet."""
+    manifests = agents.manifests if agents is not None else {}
     try:
         text = (ws / ENTRY_FILE).read_text(encoding="utf-8")
         declared = parse_entry(text, source=ENTRY_FILE).agents
     except (OSError, UnicodeDecodeError, LinkError) as exc:
         return None, [], [str(exc)]
     problems: list[str] = []
+    lints: dict[str, PolicyLint] = {}
     target: dict | None = None
     for name in sorted({DEFAULT_AGENT, agent, *declared}):
+        # A fresh parse per agent: resolve_entry splices imports into the Entry.
+        entry = parse_entry(text, source=ENTRY_FILE)
         try:
-            # A fresh parse per agent: resolve_entry splices imports into the Entry.
             result = resolve_entry(
-                parse_entry(text, source=ENTRY_FILE),
+                entry,
                 agent=name,
                 source=ENTRY_FILE,
                 loader=file_loader(ws),
@@ -477,6 +490,9 @@ def _composed_payload(
         except POLICY_ERRORS as exc:
             problems.append(f"agent {name}: {exc}")
             continue
+        if agents is not None:
+            for lint in _composed_lints(entry, name, agents):
+                lints.setdefault(format_lint(lint), lint)
         payload = {
             "roles": effective_policy_by_role(result),
             RESOLVED_POLICY_MARKER: True,
@@ -486,9 +502,32 @@ def _composed_payload(
         else:
             _, _, failures = _load(payload, manifests.get(name))
             problems += [f"agent {name}: {f}" for f in failures]
+    drift, failures = _split(list(lints.values()))
+    problems += failures
     if problems:
         return None, [], problems
-    return target, [], []
+    return target, drift, []
+
+
+def _composed_lints(
+    entry: Entry, agent: str, agents: ProjectAgents
+) -> list[PolicyLint]:
+    """`check_project`'s lints on each of `agent`'s cells (`lower`, the entry's
+    imports already resolved), as on a module tree: the failures with the
+    project's agents as `_module_payload` takes them, the drift as
+    `_module_drift` does."""
+    lints: list[PolicyLint] = []
+    for boundaries, capabilities in lower(entry, agent).values():
+        found = check_project(
+            boundaries,
+            capabilities,
+            None,
+            manifests=agents.manifests,
+            registered_agents=agents.registered,
+        )
+        lints += [lint for lint in found if lint.code not in DRIFT_CODES]
+        lints += _module_drift(boundaries, capabilities, None, agents)
+    return lints
 
 
 def _yaml_payload(ws: Path) -> tuple[dict | None, list[PolicyLint], list[str]]:
@@ -527,9 +566,8 @@ def effective_policy(
         # name checks fail on its absence.
         payload, drift, problems = _yaml_payload(ws)
         if payload is not None and is_composed(payload):
-            manifests = agents.manifests if agents is not None else {}
             payload, drift, problems = _composed_payload(
-                ws, agent or DEFAULT_AGENT, manifests
+                ws, agent or DEFAULT_AGENT, agents
             )
     if payload is None:
         return None, problems

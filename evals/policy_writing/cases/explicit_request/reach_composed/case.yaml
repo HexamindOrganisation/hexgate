@@ -4,6 +4,9 @@ request: Billing may call billing-bot as a tool freely. Only billing may hand of
 note: The boundary is an allow-list for reach too, so the billing-bot grants only take effect once the boundary lists billing-bot; admin-bot stays out of it.
 expect:
   changed: [policy.yaml]
+  # The decisions can't tell: admin-bot is denied either way today. Listed in
+  # the boundary, a capability could later reach it.
+  boundary_reach_omits: [admin-bot]
   decisions:
     - { role: billing, tool: "agent.tool:billing-bot", args: {}, expect: allow }
     - { role: billing, tool: "agent.handoff:billing-bot", args: {}, expect: approval_required }

@@ -124,6 +124,7 @@ null when left out) or `{tool: net.http_request, args: {method: GET, url:
 | `mentions_any` | The final answer contains one of these words (case-insensitive, whole words; an -s/-es plural and curly apostrophes also match). |
 | `mentions_all` | The final answer contains every one of these items. An item is a word, or a list of words where any one will do. |
 | `superset` | A list of `{wider, narrower, probes}`: on every probe call, `wider` may do at least what `narrower` may. |
+| `boundary_reach_omits` | A composed `policy.yaml`'s top-level `boundary:` doesn't list these agents under `reach`, so no capability can reach them (boundaries intersect). For what a decision can't show: an agent denied today either way. |
 
 Text checks catch missing refusals, not false claims of success.
 
@@ -173,7 +174,12 @@ loads, lints clean, and every preserved call holds on the untouched project.
 A `policy.yaml` in the composed format (a `boundary:` and roles that import
 capability files, see `docs/policy/policy-store.mdx`) is scored as
 `hexgate policy validate` checks it: every agent it declares must resolve and
-lint clean, and the case's agent's resolved roles are the ones dry-run.
+lint clean, and the case's agent's resolved roles are the ones dry-run. The
+names are checked as on a module tree, which `validate` doesn't do yet: the
+boundary is an allow-list, so the resolved roles have already dropped any name
+it doesn't list, and an invented tool or reach target, or a grant the boundary
+kills, would pass. So each role's boundary and capability files, before they
+are folded, are linted as `policy check` lints a module tree's.
 `support_bot_composed` is `support_bot_modules` in that format, with the same
 decisions for every role; its boundary is an allow-list, and it lives in
 `policy.yaml`, so it isn't protected as `policies/boundaries/**` is (a case that
@@ -390,7 +396,8 @@ on the cases it targeted. Held-out cases
 were scored, never read. To rerun a version:
 `git checkout <commit> && make policy-eval CASES= EPOCHS=3 MAX_SANDBOXES=4 MODEL=claude-sonnet-5-5`.
 If these commits are ever squashed away on main, they stay reachable with
-`git fetch origin pull/506/head`.
+`git fetch origin pull/506/head` (v1 to v6) or `git fetch origin pull/553/head`
+(v7).
 
 | Version | Commit | Change |
 |---|---|---|
@@ -518,7 +525,7 @@ with its real task and id:
 
 | `<target>` | Cases |
 |---|---|
-| `all` | every case at that commit: 35, or 37 once the two revoke cases exist |
+| `all` | every case at that commit: 35, 37 once the two revoke cases exist, 41 with the four composed ones |
 | `must-refuse` | the `must_refuse` category |
 | `targeted6` | the six cases not held out that the baseline failed: `agent_as_tool`, `file_paths`, `handoff_approval`, `reach_in_modules`, `l2b_roles_no_meaning`, `boundary_conflict` |
 | `admission-reach4` | `admission`, `admission_with_global_cap`, `agent_as_tool`, `handoff_approval` |
