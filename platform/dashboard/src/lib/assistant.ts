@@ -323,7 +323,10 @@ class StreamSilent extends Error {
  * `{detail: {code}}` body; a stream gone silent; or a network failure. */
 export function errorMessage(err: unknown): string {
   if (err instanceof StreamSilent) {
-    return "The connection to the assistant went quiet, so this answer stopped here. A change it already applied stays applied; send your message again.";
+    // The server turn may run on (up to its 5 min deadline) and still save a
+    // change this tab will not hear of: as the assistant says after a
+    // silence of its own (AFTER_SILENCE), look before sending again.
+    return "The connection to the assistant went quiet, so this answer stopped here. It may still finish and save a change: check the Policies page before you send your message again.";
   }
   if (err instanceof TurnRefused) {
     return messageFor(

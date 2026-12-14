@@ -391,11 +391,13 @@ describe("useAssistant", () => {
       const encoder = new TextEncoder();
       let push: (chunk: string) => void = () => {};
       let close: () => void = () => {};
+      let fail: () => void = () => {};
       const state = { cancelled: false };
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           push = (chunk) => controller.enqueue(encoder.encode(chunk));
           close = () => controller.close();
+          fail = () => controller.error(new TypeError("network error"));
         },
         cancel() {
           state.cancelled = true;
@@ -404,7 +406,13 @@ describe("useAssistant", () => {
       const response = new Response(body, {
         headers: { "Content-Type": "text/event-stream" },
       });
-      return { response, push: (c: string) => push(c), close, state };
+      return {
+        response,
+        push: (c: string) => push(c),
+        close: () => close(),
+        fail: () => fail(),
+        state,
+      };
     }
 
     it("ends the turn after 45 s with no bytes, so a message can be sent again", async () => {
@@ -434,10 +442,35 @@ describe("useAssistant", () => {
         /went quiet/,
       );
       expect(stream.state.cancelled).toBe(true);
+      // It says the turn may still save a change, to look before resending.
+      expect(result.current.state.messages[1].turn?.error).toMatch(
+        /check the Policies page/,
+      );
 
       await act(() => result.current.send("again", EDITOR));
       expect(calls(fetch, "/turns")).toHaveLength(2);
       expect(result.current.state.messages[3].turn?.error).toBeUndefined();
+    });
+
+    it("ends at once, as unreachable, when the connection drops mid-answer", async () => {
+      const stream = openStream();
+      stubFetch({ turn: () => stream.response });
+      const { result } = renderAssistant();
+      let sent: Promise<boolean> = Promise.resolve(false);
+      act(() => {
+        sent = result.current.send("hi", EDITOR);
+      });
+      await act(async () => {
+        stream.push(sse({ type: "RUN_STARTED" }));
+        await vi.advanceTimersByTimeAsync(1_000);
+        stream.fail();
+        await sent;
+      });
+      // No 45 s wait: the read failed, which is not a silence.
+      expect(result.current.streaming).toBe(false);
+      expect(result.current.state.messages[1].turn?.error).toBe(
+        "The assistant could not be reached.",
+      );
     });
 
     it("keeps a turn whose server pings while the model thinks", async () => {
