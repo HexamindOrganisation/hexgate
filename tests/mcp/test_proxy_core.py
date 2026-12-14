@@ -98,6 +98,38 @@ def test_envelope_includes_structured_content() -> None:
     assert '"ts": "1700000000.001"' in env["content"]
 
 
+def test_envelope_does_not_repeat_structured_content_text_block() -> None:
+    """A server returning structuredContent also sends its JSON in a text
+    block, as the spec asks and the official SDK does (indented). The
+    envelope carries the structure once, not twice."""
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text='{\n  "channel_id": "C123",\n  "ts": "17"\n}')
+        ],
+        structuredContent={"channel_id": "C123", "ts": "17"},
+        isError=False,
+    )
+    env = _result_to_envelope("mcp-slack-send", result)
+    assert env == {"ok": True, "content": '{"channel_id": "C123", "ts": "17"}'}
+
+
+def test_envelope_keeps_text_blocks_that_differ_from_structured_content() -> None:
+    """Only the block that serializes structuredContent is dropped; other
+    text (a summary, a different JSON value) still reaches the LLM."""
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text="Posted to #general"),
+            TextContent(type="text", text='{"channel_id": "C999"}'),
+        ],
+        structuredContent={"channel_id": "C123"},
+        isError=True,
+    )
+    env = _result_to_envelope("mcp-slack-send", result)
+    assert env["error"]["message"] == (
+        '{"channel_id": "C123"}\nPosted to #general\n{"channel_id": "C999"}'
+    )
+
+
 def test_envelope_extracts_text_from_embedded_resource() -> None:
     """EmbeddedResource wrapping a text-typed resource must reach the LLM."""
     resource = TextResourceContents(
