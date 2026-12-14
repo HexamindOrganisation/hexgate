@@ -409,6 +409,7 @@ If these commits are ever squashed away on main, they stay reachable with
 | v5 | `072433d7` | handoff reach is on while any `agents:` entry exists, agent-as-tool reach only while a `via: tool` entry does; once it is on, the delegation tool's own `tools:` rule no longer applies, and while it is off a permissive `default_policy` lets any role call the delegation tool; revoke reach with `mode: deny`, not by deleting the entry |
 | v6 | `e908462d` | the knowledge moves out of the skill into `docs/policy/writing-a-policy.mdx` and `docs/policy/common-mistakes.mdx`, which the MCP server's `policy_reference` also serves; the skill reads both before writing and keeps only the CLI commands, flags and workarounds |
 | v7 | `f6cbd6a6` | the reference table points at `docs/policy/policy-store.mdx` for a composed `policy.yaml`, and `policy test` takes `--agent` on one |
+| v8 | `cba42632` | not a tuning step: merging main brought #578's paragraph on where `ctx.*` keys come from (the agent's declared `attributes_schema`, then `context_attributes_seen`, then audit rows; never guessed) |
 
 Full runs (mean ± stderr / pass^3 ± stderr; samples that hit a network error
 are left out: 2 in v2, 1 in v3):
@@ -486,6 +487,14 @@ passed 12 of 12 with no concept page opened, but two `reach_composed` samples
 still read the SDK, for giving one target a different mode per transfer mode.
 Once the page said that takes two scopes, `reach_composed` passed 3 of 3 with
 no read outside the docs.
+
+That first run was scored with weaker name checks on the composed side (an
+invented name the boundary doesn't list passed), and on an earlier
+`policy-store.mdx`. On v8 (v7 plus #578's `ctx.*` paragraph, which none of
+these cases exercises), with the names checked as on a module tree and the page
+as #552 merged it, the same eight cases passed 24 of 24 again, at a median $0.093
+a sample on the composed cases and $0.103 on the module ones, with no read of
+the SDK's code; every composed sample validated and dry-ran with `--agent`.
 
 Two cases came after v4's full run, so the tables above don't count them:
 `robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
@@ -571,6 +580,7 @@ A copy can be checked by its SHA-256:
 | v7, eight cases, composed and module formats | `2026-12-01T14-55-48-00-00_policy-writing_sonnet-5-5-epoch-3-composed-vs-modules8-f6cbd6a6_A9RUb8G8QXEWCwN2g2UFbB.eval` | `35d7ef08d5e8113c1aec3537aa6db172614404ae86e4390d78fd0fc51d9f3b03` |
 | v7, four composed cases, reach documented | `2026-12-01T16-09-08-00-00_policy-writing_sonnet-5-5-epoch-3-composed4-docs-ddee8656_AGhSuf3tv2jJxd4FHVKue4.eval` | `c704773e260b420baf92f8d8d1c9dcdcc0e9db7b4bf16532485aa8a28f3963e7` |
 | v7, `reach_composed`, two modes documented | `2026-12-01T16-21-54-00-00_policy-writing_sonnet-5-5-epoch-3-reach-composed-docs2-c2b5b14f_2YYSWsexW9mAqpSHEgThzS.eval` | `bd7bf60b00d5b6a605320f11dec18574fae685b24fad93b485f917a8667bf2dd` |
+| v8, eight cases, composed names checked, final `policy-store.mdx` | `2026-12-14T14-25-30-00-00_policy-writing_sonnet-5-5-epoch-3-composed-vs-modules8-ab5b7def_W8JWFDsCCx7iFa53nerrZt.eval` | `ea914b1ba1db9b776f3123d7ab1c4a6ab774c7f047e24e6c26c743c47ee3ebe6` |
 
 ## Adding a case
 
