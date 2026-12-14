@@ -12,6 +12,7 @@ import {
   type AssistantMessage,
   type AssistantToolCall,
 } from "@/lib/assistant";
+import { focusComposer } from "@/lib/composer_drafts";
 import { passComposerFocus, takeComposerFocus } from "@/lib/composer_focus";
 import { nextFrame } from "@/lib/next_frame";
 import { cn } from "@/lib/utils";
@@ -66,7 +67,7 @@ export function AssistantPane({
   useLayoutEffect(() => {
     const composer = composerRef.current;
     if (takeComposerFocus(projectId)) {
-      composer?.querySelector("textarea")?.focus({ preventScroll: true });
+      focusComposer(composer?.querySelector("textarea"), projectId);
     }
     return () => {
       if (composer?.contains(document.activeElement))
@@ -186,6 +187,9 @@ export function AssistantPane({
             }}
             agentName="the assistant"
             disabled={streaming}
+            // The project's draft, shared with the composer this one replaces
+            // or that replaces it (the centred prompt, the big chat, the panel).
+            draftKey={projectId}
             identity={
               <button
                 type="button"

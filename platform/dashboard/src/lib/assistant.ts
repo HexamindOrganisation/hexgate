@@ -17,6 +17,8 @@
 import { useCallback, useEffect, useReducer } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
+
+import { clearComposerDrafts } from "./composer_drafts";
 import { useShallow } from "zustand/react/shallow";
 
 import type {
@@ -349,6 +351,7 @@ function updateFromTurn(
 export function resetAssistant(): void {
   scope = null;
   clearStore();
+  clearComposerDrafts();
 }
 
 function ensureScope(orgId: string | null, projectId: string): void {

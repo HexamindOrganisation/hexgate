@@ -1235,6 +1235,124 @@ describe("PoliciesPage on a project with no policy file", () => {
     );
   });
 
+  describe("keeps what is typed when a composer replaces another", () => {
+    function blankRoutes(): Record<string, unknown> {
+      return {
+        ...baseRoutes(),
+        [`/v1/projects/${PID}/policy-files`]: [],
+        [`/v1/projects/${PID}/assistant/config`]: {
+          enabled: true,
+          mode: "read_write",
+          can_write: true,
+          verified: true,
+        },
+        [`/v1/projects/${PID}/assistant/token`]: {
+          token: "t",
+          expires_at: "x",
+          can_write: true,
+        },
+      };
+    }
+
+    it("gives a refused first message back in the big chat's composer", async () => {
+      const routes = blankRoutes();
+      // The message reaches the chat, then the assistant refuses it.
+      routes[`/v1/assistant/projects/${PID}/turns`] = () =>
+        new Response(JSON.stringify({ detail: "busy" }), { status: 409 });
+      stubFetch(routes);
+      renderWithProviders(<PoliciesPage />);
+      await userEvent.type(
+        await screen.findByLabelText(
+          "Message the agent",
+          {},
+          { timeout: 5000 },
+        ),
+        "write it{Enter}",
+      );
+      // The big chat has taken over from the prompt, and has the text back.
+      await waitFor(() =>
+        expect(screen.getByLabelText("Message the agent")).toHaveValue(
+          "write it",
+        ),
+      );
+      expect(screen.queryByText("Write your first policy")).toBeNull();
+    });
+
+    it("keeps a reply typed in the big chat once the panel takes it over", async () => {
+      const routes = blankRoutes();
+      const encoder = new TextEncoder();
+      let turn!: ReadableStreamDefaultController<Uint8Array>;
+      routes[`/v1/assistant/projects/${PID}/turns`] = () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              turn = c;
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
+      stubFetch(routes);
+      renderWithProviders(<PoliciesPage />);
+      await userEvent.type(
+        await screen.findByLabelText(
+          "Message the agent",
+          {},
+          { timeout: 5000 },
+        ),
+        "write it{Enter}",
+      );
+      await waitFor(() =>
+        expect(screen.queryByText("Write your first policy")).toBeNull(),
+      );
+      // Typed while the first file's turn streams, the caret then moved back
+      // to after "and".
+      const big =
+        screen.getByLabelText<HTMLTextAreaElement>("Message the agent");
+      await userEvent.type(big, "and more");
+      big.setSelectionRange(3, 3);
+      fireEvent.select(big);
+
+      // The first file is saved: the panel takes the chat over.
+      routes[`/v1/projects/${PID}/policy-files`] = [
+        { ...file("policy.yaml", "import: [ caps.yaml ]\n"), text_hash: "h1" },
+      ];
+      await act(async () => {
+        const event = {
+          type: "CUSTOM",
+          name: "change",
+          value: {
+            change_id: "chg_kept",
+            summary: "A first policy",
+            files: [
+              { name: "policy.yaml", before_hash: null, after_hash: "h1" },
+            ],
+            checks: [],
+          },
+        };
+        turn.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify(event)}\n\ndata: ${JSON.stringify({ type: "RUN_FINISHED" })}\n\n`,
+          ),
+        );
+        turn.close();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(
+        await screen.findByRole(
+          "button",
+          { name: /Resolved/ },
+          { timeout: 5000 },
+        ),
+      ).toBeInTheDocument();
+      const panel =
+        screen.getByLabelText<HTMLTextAreaElement>("Message the agent");
+      expect(panel).toHaveValue("and more");
+      // Focused, its caret where it was, not at the start.
+      expect(panel).toHaveFocus();
+      expect([panel.selectionStart, panel.selectionEnd]).toEqual([3, 3]);
+    });
+  });
+
   it("brings the inspector, the chat in it, once the first file appears", async () => {
     const routes: Record<string, unknown> = {
       ...baseRoutes(),

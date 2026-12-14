@@ -7,6 +7,7 @@ import {
   useAssistantConfig,
   type AssistantEditor,
 } from "@/lib/assistant";
+import { focusComposer, useComposerDraft } from "@/lib/composer_drafts";
 import { passComposerFocus, takeComposerFocus } from "@/lib/composer_focus";
 import { ENTRY_FILE } from "@/lib/file_tree";
 import {
@@ -84,6 +85,7 @@ export function FirstPolicyPrompt({
 }) {
   const [fadesIn] = useState(fadeIn);
   const { streaming, send } = useAssistant({ projectId });
+  const [, setDraft] = useComposerDraft(projectId);
   // In read and write, the assistant saves a change itself once every check
   // passes (no review step); in read only, it drafts and the user saves.
   const canWrite = useAssistantConfig(projectId).data?.can_write ?? false;
@@ -93,9 +95,7 @@ export function FirstPolicyPrompt({
   useComposerFlight(composer, true, projectId);
   useLayoutEffect(() => {
     if (takeComposerFocus(projectId)) {
-      composer.current
-        ?.querySelector("textarea")
-        ?.focus({ preventScroll: true });
+      focusComposer(composer.current?.querySelector("textarea"), projectId);
     }
   }, [projectId]);
   const [leaving, setLeaving] = useState(false);
@@ -129,8 +129,15 @@ export function FirstPolicyPrompt({
     // this was typed or a starter clicked.
     passComposerFocus(projectId);
     const sent = await send(text, editor);
-    // Refused (say a turn still streams): the prompt stays, whole again.
     if (!sent) {
+      // Not sent. The text comes back in the project's draft, so whichever
+      // composer shows has it: this one, or the big chat's when the message
+      // had reached the chat before it failed (a refusal, a network error),
+      // which has replaced this prompt already. A starter too, which never
+      // was in the box. Something typed since stays.
+      setDraft((now) => (now === "" ? text : now));
+      // Ignored before reaching the chat (a turn still streams): the prompt
+      // is still here, whole again. Gone, these touch nothing.
       takeComposerFocus(projectId);
       sending.current = false;
       setLeaving(false);
@@ -166,6 +173,9 @@ export function FirstPolicyPrompt({
             onSubmit={sendFirst}
             agentName="the assistant"
             disabled={streaming || leaving}
+            // The project's draft: refused once the big chat has taken over,
+            // the message comes back there.
+            draftKey={projectId}
             identity={
               <span className="text-xs text-muted-foreground">
                 The editor opens with your first file.
