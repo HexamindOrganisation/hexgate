@@ -107,6 +107,9 @@ export interface PolicyEditorProps {
   onOpenImport?: (path: string) => void;
   readOnly?: boolean;
   className?: string;
+  /** Grow with the text up to this height, then scroll, rather than fill
+   * the parent's height (a CSS length, such as "440px"). */
+  maxHeight?: string;
 }
 
 export function PolicyEditor({
@@ -119,6 +122,7 @@ export function PolicyEditor({
   onOpenImport,
   readOnly = false,
   className,
+  maxHeight,
 }: PolicyEditorProps) {
   const dark = useIsDark();
   const theme = useMemo(() => codeTheme(dark), [dark]);
@@ -183,7 +187,8 @@ export function PolicyEditor({
       theme={theme}
       basicSetup={BASIC_SETUP}
       className={className}
-      height="100%"
+      height={maxHeight ? undefined : "100%"}
+      maxHeight={maxHeight}
     />
   );
 }

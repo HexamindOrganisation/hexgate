@@ -16,6 +16,7 @@ from hexgate_api.constants import OAUTH_SCOPE_KEY
 from hexgate_api.features.audit.service import (
     AuditPayloadTooLarge,
     anomalies,
+    context_attributes_seen,
     insert_ban_enforcement,
     insert_decision,
     list_ban_enforcements,
@@ -44,6 +45,7 @@ from hexgate_api.schemas import (
     BanEnforcementAccepted,
     BanEnforcementEvent,
     BanEnforcementPage,
+    ContextAttributesHistory,
     DecisionAccepted,
     DecisionEvent,
 )
@@ -288,6 +290,43 @@ async def api_audit_decisions(
     except ClickHouseError:
         raise _audit_unavailable()
     return page
+
+
+# Observed ctx.* keys per agent. Agent-scoped path (the resource is the agent's
+# caller contract), served here because it reads policy_decision; the OAuth
+# scope is per route (deps/identity.py), not per router.
+_CONTEXT_ATTRIBUTES_DEFAULT_WINDOW: AuditWindow = "7d"
+_CONTEXT_ATTRIBUTES_DEFAULT_RECENT = 20
+_CONTEXT_ATTRIBUTES_MAX_RECENT = 100
+
+
+@router.get(
+    "/projects/{project_id}/agents/{name}/context-attributes",
+    response_model=ContextAttributesHistory,
+    openapi_extra={OAUTH_SCOPE_KEY: "audit:read"},
+    dependencies=[Depends(require_org_member)],
+    tags=["audit"],
+)
+async def api_context_attributes(
+    project_id: str,
+    name: str,
+    window: AuditWindow = _CONTEXT_ATTRIBUTES_DEFAULT_WINDOW,
+    limit: int = _CONTEXT_ATTRIBUTES_DEFAULT_RECENT,
+    clickhouse_client=Depends(require_clickhouse),
+) -> ContextAttributesHistory:
+    """Keys and types the agent's callers sent in ``ctx.*``, never their values."""
+    try:
+        data = await asyncio.to_thread(
+            context_attributes_seen,
+            clickhouse_client,
+            project_id=project_id,
+            agent=name,
+            since_hours=WINDOW_HOURS[window],
+            limit=max(1, min(limit, _CONTEXT_ATTRIBUTES_MAX_RECENT)),
+        )
+    except ClickHouseError:
+        raise _audit_unavailable()
+    return ContextAttributesHistory(agent=name, window=window, **data)
 
 
 # Ban enforcements read on their own admin-gated endpoint (like ban CRUD),

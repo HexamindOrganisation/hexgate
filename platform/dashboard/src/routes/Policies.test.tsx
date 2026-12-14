@@ -385,6 +385,152 @@ describe("PoliciesPage", () => {
   });
 });
 
+describe("PoliciesPage on a classic project", () => {
+  const OWN = "version: 1\n# support_bot's own policy\n";
+
+  function agent(name: string, policy_yaml: string) {
+    return {
+      id: `a-${name}`,
+      name,
+      agent_yaml: `name: ${name}\n`,
+      policy_yaml,
+      system_md: "",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+  }
+
+  function classicRoutes(): Record<string, unknown> {
+    return {
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy-files`]: [],
+      [`/v1/projects/${PID}/agents`]: [
+        agent("support_bot", OWN),
+        agent("admin_bot", "version: 1\n"),
+      ],
+    };
+  }
+
+  beforeEach(() => {
+    act(() => {
+      useActive.setState({ activeOrgId: ORG.id, activeProjectId: PID });
+    });
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("lists the agents' own policies, and opens one read only", async () => {
+    stubFetch(classicRoutes());
+    renderWithProviders(<PoliciesPage />);
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "support_bot" },
+        {
+          timeout: 5000,
+        },
+      ),
+    );
+    const editor = screen.getByLabelText("policy editor");
+    expect(editor).toHaveValue(OWN);
+    expect(editor).toHaveAttribute("readonly");
+    expect(screen.getByText(/generated policy, read only/)).toBeInTheDocument();
+    // Its tab is named after the agent (the tree's row says the same on
+    // hover), never by its internal key, with no file's Save.
+    const tab = screen
+      .getAllByTitle("support_bot's own policy")
+      .find((el) => within(el).queryByTitle("Close tab"));
+    expect(tab).toHaveTextContent("support_bot");
+    expect(screen.queryByTitle(/agent:/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
+  });
+
+  /** The group's toggle, named by its title and its dot. */
+  const group = () =>
+    screen.getByRole("button", { name: /Generated policies/ });
+
+  it("marks them enforced, open, on a classic project", async () => {
+    stubFetch(classicRoutes());
+    renderWithProviders(<PoliciesPage />);
+    await screen.findByRole(
+      "button",
+      { name: "support_bot" },
+      {
+        timeout: 5000,
+      },
+    );
+    expect(group()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("img", { name: "Enforced" })).toBeInTheDocument();
+  });
+
+  it("folds them, marked not enforced, once the project has a policy.yaml", async () => {
+    const qc = makeQueryClient();
+    stubFetch(classicRoutes());
+    renderWithProviders(<PoliciesPage />, { client: qc });
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "support_bot" },
+        {
+          timeout: 5000,
+        },
+      ),
+    );
+    act(() =>
+      qc.setQueryData(
+        ["policy-files", PID],
+        [file("policy.yaml", "import: [ caps.yaml ]\n")],
+      ),
+    );
+    await waitFor(() =>
+      expect(group()).toHaveAttribute("aria-expanded", "false"),
+    );
+    expect(
+      screen.getAllByRole("img", { name: "Not enforced" }).length,
+    ).toBeGreaterThan(0);
+    // The open tab stays, as a reference that says it no longer applies.
+    expect(screen.getByText(/Kept as its fallback/)).toBeInTheDocument();
+    // Still there to open by hand.
+    fireEvent.click(group());
+    expect(group()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("claims neither, and shows no classic banner, when the files fail to load", async () => {
+    // An empty list would read as "no policy.yaml": enforced, wrongly.
+    const routes = classicRoutes();
+    delete routes[`/v1/projects/${PID}/policy-files`];
+    stubFetch(routes);
+    renderWithProviders(<PoliciesPage />);
+    await screen.findByRole(
+      "button",
+      { name: /Generated policies/ },
+      { timeout: 5000 },
+    );
+    expect(group()).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("img", { name: /Enforced|Not enforced/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/classic/i)).toBeNull();
+  });
+
+  it("lists them folded on a composed project", async () => {
+    stubFetch({
+      ...classicRoutes(),
+      [`/v1/projects/${PID}/policy-files`]:
+        baseRoutes()[`/v1/projects/${PID}/policy-files`],
+    });
+    renderWithProviders(<PoliciesPage />);
+    await waitFor(() =>
+      expect(screen.getByLabelText("policy editor")).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(group()).toHaveAttribute("aria-expanded", "false"),
+    );
+    expect(
+      screen.getByRole("img", { name: "Not enforced" }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("PoliciesPage after the assistant saves a change", () => {
   const OLD = "import: [ caps.yaml ]\n";
   const NEW = "import: [ caps.yaml ]\n# lowered by the assistant\n";
