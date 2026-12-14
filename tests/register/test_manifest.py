@@ -437,6 +437,116 @@ def test_hexgate_manifest_schema():
     assert manifest == expected_manifest
 
 
+def _refund(
+    order_id: str, amount: float | None = None, count: int | None = None
+) -> str:
+    """Refund an order."""
+    return order_id
+
+
+def _noop_graph():
+    from langgraph.graph import END, START, StateGraph
+
+    builder = StateGraph(dict)
+    builder.add_node("noop", lambda state: state)
+    builder.add_edge(START, "noop")
+    builder.add_edge("noop", END)
+    return builder.compile(name="test-agent")
+
+
+def _openai_refund_manifest():
+    from agents import Agent, function_tool
+
+    return create_openai_manifest(
+        Agent(name="test-agent", tools=[function_tool(_refund)])
+    )
+
+
+def _google_refund_manifest():
+    from google.adk.agents import Agent
+
+    return create_google_manifest(
+        Agent(name="test_agent", model="gemini-2.0-flash", tools=[_refund])
+    )
+
+
+def _pydantic_ai_refund_manifest():
+    from pydantic_ai import Agent
+    from pydantic_ai.models.test import TestModel
+
+    return create_pydantic_ai_manifest(
+        Agent(TestModel(), name="test-agent", tools=[_refund])
+    )
+
+
+def _langchain_refund_manifest():
+    from langchain_core.tools import StructuredTool
+
+    tool = StructuredTool.from_function(_refund)
+    return create_langchain_manifest(_noop_graph(), [tool])
+
+
+def _hexgate_refund_manifest():
+    agent = HexgateAgent(
+        graph=_noop_graph(),
+        model="test-model",
+        tools=[_refund],
+        system_prompt=None,
+        name="test-agent",
+    )
+    return create_hexgate_manifest(agent)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        _openai_refund_manifest,
+        _google_refund_manifest,
+        _pydantic_ai_refund_manifest,
+        _langchain_refund_manifest,
+        _hexgate_refund_manifest,
+    ],
+    ids=["openai", "google", "pydantic_ai", "langchain", "hexgate"],
+)
+def test_manifest_records_the_type_of_an_optional_argument(build):
+    """An optional argument's schema is anyOf the type and null, with no
+    top-level type; it used to be recorded as "string", so an optional
+    amount never counted as a number."""
+    [definition] = build().tools
+    types = {name: p.type for name, p in definition.input_schema.properties.items()}
+    assert types == {"order_id": "string", "amount": "number", "count": "integer"}
+
+
+def test_manifest_records_the_type_of_a_nullable_json_schema_argument():
+    """A raw JSON Schema (an MCP server's, an OpenAI-style tool dict) may spell
+    a nullable argument as a list of types or as anyOf."""
+    spec = {
+        "type": "function",
+        "function": {
+            "name": "refund",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "amount": {"type": ["number", "null"]},
+                    "count": {"anyOf": [{"type": "null"}, {"type": "integer"}]},
+                    "note": {"description": "free text"},
+                },
+            },
+        },
+    }
+    agent = HexgateAgent(
+        graph=_noop_graph(),
+        model="test-model",
+        tools=[spec],
+        system_prompt=None,
+        name="test-agent",
+    )
+
+    [definition] = create_hexgate_manifest(agent).tools
+    types = {name: p.type for name, p in definition.input_schema.properties.items()}
+    assert types == {"amount": "number", "count": "integer", "note": "string"}
+
+
 def test_hexgate_manifest_system_message_prompt():
     """SystemMessage system prompts are flattened to their text content."""
     from langchain_core.messages import SystemMessage
