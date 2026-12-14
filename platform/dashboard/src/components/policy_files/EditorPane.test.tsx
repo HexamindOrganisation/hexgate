@@ -54,6 +54,30 @@ function renderPane(drafts: Record<string, string> = {}) {
 }
 
 describe("EditorPane", () => {
+  it("takes its unsaved overlay back from the inspector when it goes", () => {
+    // An agent's tab opening in its place: the inspector must not keep
+    // previewing a buffer no longer on screen, or no longer in the project.
+    const onDraftChange = vi.fn();
+    const { unmount } = renderWithProviders(
+      <EditorPane
+        projectId="p1"
+        name="policy.yaml"
+        files={FILES}
+        lints={[]}
+        canManage
+        onDraftChange={onDraftChange}
+        drafts={{ "policy.yaml": "tools: { a: { mode: allow } }\n" }}
+        onPersist={noop}
+      />,
+    );
+    expect(onDraftChange).toHaveBeenLastCalledWith(
+      { name: "policy.yaml", content: "tools: { a: { mode: allow } }\n" },
+      true,
+    );
+    unmount();
+    expect(onDraftChange).toHaveBeenLastCalledWith(null, true);
+  });
+
   it("shows no unsaved indicator and a disabled Save when clean", () => {
     // The file name lives in the tab now, not this pane — so the toolbar is
     // just the save affordance, quiet until there's an edit.

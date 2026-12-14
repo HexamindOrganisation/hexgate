@@ -133,6 +133,12 @@ export function EditorPane({
     onDraftChange({ name, content: draft }, true);
   }, [draft, dirty, parse.ok, name, onDraftChange]);
 
+  // Gone (an agent's tab opened in its place, no file open): take the
+  // overlay back, so the inspector shows the stored files again rather than
+  // the buffer of a file no longer on screen, or no longer in the project.
+  // Reopening the file publishes it again.
+  useEffect(() => () => onDraftChange(null, true), [onDraftChange]);
+
   const handleChange = (next: string) => {
     setDraft(next);
     setSaveError(null);

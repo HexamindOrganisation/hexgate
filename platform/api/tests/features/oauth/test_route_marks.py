@@ -55,6 +55,9 @@ REGISTRY = {
     ("GET", f"{_P}/policy/changes/{{change_id}}"): _READ,
     ("PUT", f"{_P}/policy-files/{{name:path}}"): {OAUTH_SCOPE_KEY: "policy:write"},
     ("GET", f"{_P}/audit/decisions"): {OAUTH_SCOPE_KEY: "audit:read"},
+    ("GET", f"{_P}/agents/{{name}}/context-attributes"): {
+        OAUTH_SCOPE_KEY: "audit:read"
+    },
     ("GET", f"{_P}/agents/manifest"): {OAUTH_SCOPE_KEY: "agents:read"},
     ("GET", _P): {OAUTH_SCOPE_KEY: "projects:read"},
     ("GET", "/v1/orgs"): _FIND,

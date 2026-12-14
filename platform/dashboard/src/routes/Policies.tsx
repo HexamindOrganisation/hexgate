@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { Bot, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -22,6 +22,7 @@ import {
   useAssistantChanges,
   useClosedChangeBars,
 } from "@/lib/assistant";
+import { agentOfTab, useProjectAgents } from "@/lib/agent_policies";
 import { useEmptyFolders } from "@/lib/empty_folders";
 import { composeAgentNames, referencesImport } from "@/lib/imports";
 import { baseName, ENTRY_FILE, isModular } from "@/lib/file_tree";
@@ -35,6 +36,7 @@ import {
   ClassicProjectBanner,
   ComposeStatusBar,
 } from "@/components/policy_files/ComposeStatus";
+import { AgentPolicyPane } from "@/components/policy_files/AgentPolicyPane";
 import { FileTree } from "@/components/policy_files/FileTree";
 import { EditorPane } from "@/components/policy_files/EditorPane";
 import { InspectorTabs } from "@/components/policy_files/InspectorTabs";
@@ -61,6 +63,10 @@ export function PoliciesPage() {
   const filesQuery = usePolicyFiles(projectId);
   const files = useMemo(() => filesQuery.data ?? [], [filesQuery.data]);
   const modular = isModular(files);
+  // Whether the agents' own policies apply, once the files are known: null
+  // while they load or when they failed to, as the hub does. An empty list
+  // there would read as "no policy.yaml" and claim they are enforced.
+  const agentPoliciesEnforced = filesQuery.data ? !modular : null;
 
   // The open file (its name), the open tabs, and the per-file unsaved buffers.
   // A tab may name a not-yet-saved file (an "untitled" buffer) — it lives only
@@ -76,6 +82,21 @@ export function PoliciesPage() {
   const active = selection ?? (modular ? ENTRY_FILE : (files[0]?.name ?? null));
   const activeTabs =
     openTabs.length || active === null ? openTabs : [active as string];
+  // A tab may show an agent's own policy rather than a file (classic project):
+  // `activeFile` is the open file proper, null on such a tab.
+  const activeAgent = agentOfTab(active);
+  const activeFile = activeAgent === null ? active : null;
+
+  // Each agent's own policy: the tree lists them under the files, and a tab
+  // shows one, read only. A classic project enforces them; a composed one
+  // enforces its files instead, and keeps them as fallbacks, still listed as
+  // a reference (folded, marked not enforced).
+  const agentsQuery = useProjectAgents(projectId);
+  const agents = agentsQuery.data;
+  const ownPolicyAgents = useMemo(
+    () => (agents ?? []).map((a) => a.name),
+    [agents],
+  );
 
   const openFile = useCallback((name: string) => {
     setSelection(name);
@@ -253,13 +274,13 @@ export function PoliciesPage() {
   const closedBars = useClosedChangeBars(projectId);
   // The bar over the open file, and the lines its change wrote, show together.
   const changeShown =
-    active === null
+    activeFile === null
       ? null
       : shownChange({
-          last: lastChangeTo(assistantChanges, active),
-          file: active,
-          storedHash: files.find((f) => f.name === active)?.text_hash,
-          dirty: dirtyKeys.has(active),
+          last: lastChangeTo(assistantChanges, activeFile),
+          file: activeFile,
+          storedHash: files.find((f) => f.name === activeFile)?.text_hash,
+          dirty: dirtyKeys.has(activeFile),
           closed: closedBars.closed,
         });
 
@@ -350,7 +371,7 @@ export function PoliciesPage() {
       <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm">
         {/* Classic projects need the CTA up top; compose-active ones get a
             quiet status strip at the bottom instead (see below). */}
-        {!loading && !modular && (
+        {agentPoliciesEnforced && (
           <ClassicProjectBanner
             trailing={
               <DocsLink path={DOC_PATHS.policies} label="Policy docs" />
@@ -381,6 +402,8 @@ export function PoliciesPage() {
                   projectId={projectId}
                   canManage={canManage}
                   dirtyKeys={dirtyKeys}
+                  agents={ownPolicyAgents}
+                  agentPoliciesEnforced={agentPoliciesEnforced}
                 />
               }
               editor={
@@ -389,11 +412,14 @@ export function PoliciesPage() {
                     {activeTabs.map((tab) => {
                       const isActive = active === tab;
                       const isDirty = dirtyKeys.has(tab);
+                      const tabAgent = agentOfTab(tab);
                       return (
                         <div
                           key={tab}
                           onClick={() => setSelection(tab)}
-                          title={tab}
+                          title={
+                            tabAgent !== null ? `${tabAgent}'s own policy` : tab
+                          }
                           className={cn(
                             // Only the active tab carries a rounded border;
                             // inactive tabs are borderless and muted.
@@ -405,7 +431,12 @@ export function PoliciesPage() {
                               : "border-transparent text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          <span className="truncate">{baseName(tab)}</span>
+                          {tabAgent !== null && (
+                            <Bot className="size-3 shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {tabAgent ?? baseName(tab)}
+                          </span>
                           {isDirty && (
                             <span
                               className="size-1.5 shrink-0 rounded-full bg-approval group-hover:hidden"
@@ -436,7 +467,15 @@ export function PoliciesPage() {
                     onDismiss={closedBars.close}
                   />
                   <div className="flex-1 overflow-hidden">
-                    {active === null ? (
+                    {activeAgent !== null ? (
+                      <AgentPolicyPane
+                        name={activeAgent}
+                        agent={agents?.find((a) => a.name === activeAgent)}
+                        loading={agentsQuery.isPending}
+                        failed={agentsQuery.isError}
+                        enforced={agentPoliciesEnforced}
+                      />
+                    ) : active === null ? (
                       <div className="h-full grid place-items-center px-6 text-center">
                         <p className="text-xs text-muted-foreground">
                           No file open. Add a{" "}
@@ -479,7 +518,7 @@ export function PoliciesPage() {
                   agentNames={agentNames}
                   inspectAgent={inspectAgent}
                   onInspectAgentChange={setInspectAgent}
-                  editor={{ open_file: active, unsaved: [...dirtyKeys] }}
+                  editor={{ open_file: activeFile, unsaved: [...dirtyKeys] }}
                 />
               }
             />
