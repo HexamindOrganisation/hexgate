@@ -113,6 +113,14 @@ describe("compareAttributes", () => {
     expect(rows.find((r) => r.key === "a")?.drift).toBeNull();
   });
 
+  it("U5b: claims nothing 'not seen' when some bags were unreadable", () => {
+    const rows = compareAttributes(
+      contract("a"),
+      history([seen("b")], { unparsable_rows: 1 }),
+    );
+    expect(rows.find((r) => r.key === "a")?.drift).toBeNull();
+  });
+
   it("U6: shows the contract unmarked while the history isn't loaded", () => {
     const rows = compareAttributes(contract("a"), undefined);
     expect(rows).toEqual([
@@ -233,6 +241,22 @@ describe("ContextAttributesSection", () => {
     expect(
       screen.getByText(
         "Showing the most frequent keys only; 'not seen' markers are off.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/not seen in/)).toBeNull();
+  });
+
+  it("R6b: says the markers are off when some bags were unreadable", () => {
+    renderWithProviders(
+      <ContextAttributesSection
+        declared={contract("tenant")}
+        unregistered={false}
+        observed={loaded(history([seen("other_key")], { unparsable_rows: 1 }))}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Some bags were unreadable; 'not seen' markers are off.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/not seen in/)).toBeNull();

@@ -58,9 +58,9 @@ export interface ObservedAttributes {
 /**
  * Declared keys first, in contract order, then observed keys the contract
  * lacks, in server order. Markers only when a contract exists, and "not seen"
- * only when the history is evidence: some runs, and no keys dropped by the
+ * only when the history is evidence: some runs, no keys dropped by the
  * server's cap (it drops the least-seen first, so a rare declared key may be
- * there).
+ * there), and no unreadable bags (their keys are never extracted).
  */
 export function compareAttributes(
   declared: AttributesSchema | null,
@@ -69,7 +69,10 @@ export function compareAttributes(
   const contract = declared?.attributes ?? {};
   const observedByKey = new Map(history?.keys.map((k) => [k.key, k]) ?? []);
   const canMarkNotSeen =
-    history !== undefined && history.runs_total > 0 && !history.keys_truncated;
+    history !== undefined &&
+    history.runs_total > 0 &&
+    !history.keys_truncated &&
+    history.unparsable_rows === 0;
 
   const declaredRows = Object.entries(contract).map(
     ([key, spec]): AttributeRow => {
@@ -290,6 +293,8 @@ function observedStatusLines({ history, error }: ObservedAttributes): string[] {
     lines.push(
       "Showing the most frequent keys only; 'not seen' markers are off.",
     );
+  } else if (history.unparsable_rows > 0) {
+    lines.push("Some bags were unreadable; 'not seen' markers are off.");
   }
   return lines;
 }
