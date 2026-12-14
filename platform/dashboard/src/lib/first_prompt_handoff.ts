@@ -26,8 +26,9 @@ export interface ComposerHandoff {
 let pending: (ComposerHandoff & { at: number; projectId: string }) | null =
   null;
 
-/** Records the centred composer, the first message about to leave: its box
- * and a copy of `composer` as it looks, on `projectId`. */
+/** Records the leaving composer (the centred one as the first message leaves,
+ * or the panel's as the project is blank again): its box and a copy of
+ * `composer` as it looks, on `projectId`. */
 export function handOffComposer(
   rect: DOMRect,
   composer: HTMLElement,
@@ -39,6 +40,17 @@ export function handOffComposer(
     at: performance.now(),
     projectId,
   };
+}
+
+/** Records `composer` where it stands now, if it is there: a composer that
+ * has already gone hands nothing over. */
+export function handOffComposerOf(
+  composer: HTMLElement | null | undefined,
+  projectId: string,
+): void {
+  if (composer) {
+    handOffComposer(composer.getBoundingClientRect(), composer, projectId);
+  }
 }
 
 /** What was recorded on `projectId`, once: null when nothing was, it went

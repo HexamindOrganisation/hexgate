@@ -89,6 +89,31 @@ describe("FirstPolicyPrompt sending its first message", () => {
     expect(takeComposerFocus("p1")).toBe(false);
   });
 
+  it("gives a refused starter back, unless something is typed in the box", async () => {
+    refuse();
+    renderPrompt();
+    const box = screen.getByLabelText("Message the agent");
+    // Typed, not sent: a refused starter leaves it as it is.
+    await userEvent.type(box, "mine");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Read-only for every role" }),
+    );
+    // The rest fades as the message leaves, and shows again once refused.
+    const heading = screen.getByRole("heading", {
+      name: "Write your first policy",
+    });
+    expect(heading.className).toContain("opacity-0");
+    await waitFor(() => expect(heading.className).not.toContain("opacity-0"));
+    expect(box).toHaveValue("mine");
+    // An empty box gets the starter's text back.
+    await userEvent.clear(box);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Read-only for every role" }),
+    );
+    await waitFor(() => expect(box).not.toHaveValue(""));
+    expect((box as HTMLTextAreaElement).value).toMatch(/read/i);
+  });
+
   it("hands nothing over when it leaves while its message is on its way", async () => {
     refuse();
     const { unmount } = renderPrompt();

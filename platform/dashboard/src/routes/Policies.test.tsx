@@ -1026,9 +1026,15 @@ describe("PoliciesPage on a project with no policy file", () => {
     expect(screen.queryByLabelText("Message the agent")).toBeNull();
     expect(screen.queryByLabelText("policy editor")).toBeNull();
 
-    // The files answer again: Try again shows them.
-    routes[`/v1/projects/${PID}/policy-files`] = files;
+    // The files answer again, slowly: Try again loads, then shows them.
+    let answer!: () => void;
+    routes[`/v1/projects/${PID}/policy-files`] = () =>
+      new Promise<Response>((resolve) => {
+        answer = () => resolve(Response.json(files));
+      });
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Loading policy…")).toBeInTheDocument();
+    act(() => answer());
     expect(
       await screen.findByLabelText("policy editor", {}, { timeout: 5000 }),
     ).toBeInTheDocument();

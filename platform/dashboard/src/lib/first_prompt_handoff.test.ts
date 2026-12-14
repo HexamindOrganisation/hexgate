@@ -4,6 +4,7 @@ import {
   composerLanded,
   composerTakingOff,
   handOffComposer,
+  handOffComposerOf,
   onComposerLanded,
   takeComposerHandoff,
 } from "./first_prompt_handoff";
@@ -41,6 +42,15 @@ describe("the composer handoff", () => {
     handOffComposer(BOX, composer(), "p1");
     expect(takeComposerHandoff("p2")).toBeNull();
     // Taken, even by the wrong one: nothing left for later either.
+    expect(takeComposerHandoff("p1")).toBeNull();
+  });
+
+  it("records a composer where it stands, and nothing for one gone", () => {
+    const el = composer();
+    vi.spyOn(el, "getBoundingClientRect").mockReturnValue(BOX);
+    handOffComposerOf(el, "p1");
+    expect(takeComposerHandoff("p1")?.rect).toBe(BOX);
+    handOffComposerOf(null, "p1");
     expect(takeComposerHandoff("p1")).toBeNull();
   });
 

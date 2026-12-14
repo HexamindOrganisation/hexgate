@@ -12,6 +12,7 @@ import { passComposerFocus, takeComposerFocus } from "@/lib/composer_focus";
 import { ENTRY_FILE } from "@/lib/file_tree";
 import {
   handOffComposer,
+  handOffComposerOf,
   prefersReducedMotion,
 } from "@/lib/first_prompt_handoff";
 import { cn } from "@/lib/utils";
@@ -123,7 +124,7 @@ export function FirstPolicyPrompt({
     if (!prefersReducedMotion()) {
       await new Promise((resolve) => window.setTimeout(resolve, LEAVE_MS));
       const card = composer.current?.firstElementChild as HTMLElement | null;
-      if (card) handOffComposer(card.getBoundingClientRect(), card, projectId);
+      handOffComposerOf(card, projectId);
     }
     // The big chat's composer takes over: typing carries on there, whether
     // this was typed or a starter clicked.

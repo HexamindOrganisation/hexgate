@@ -49,7 +49,7 @@ import { AssistantChangeBar } from "@/components/assistant/AssistantChangeBar";
 import { AssistantPane } from "@/components/assistant/AssistantPane";
 import { FirstPolicyPrompt } from "@/components/assistant/FirstPolicyPrompt";
 import { Button } from "@/components/ui/button";
-import { handOffComposer } from "@/lib/first_prompt_handoff";
+import { handOffComposerOf } from "@/lib/first_prompt_handoff";
 
 const MAX_TABS = 6;
 
@@ -444,12 +444,11 @@ export function PoliciesPage() {
     // No chat yet: the centred prompt comes back, its composer flying up
     // from the panel's (useComposerFlight), as it flew down on the way in.
     if (!chatStarted && projectId) {
-      const panel = document.querySelector<HTMLElement>(
-        '[data-composer="panel"]',
-      )?.firstElementChild as HTMLElement | null | undefined;
-      if (panel) {
-        handOffComposer(panel.getBoundingClientRect(), panel, projectId);
-      }
+      handOffComposerOf(
+        document.querySelector<HTMLElement>('[data-composer="panel"]')
+          ?.firstElementChild as HTMLElement | null | undefined,
+        projectId,
+      );
     }
     setPromptFadesFor(projectId);
     setShownBlank(true);
@@ -500,10 +499,11 @@ export function PoliciesPage() {
                 size="sm"
                 variant="outline"
                 className="cursor-pointer"
-                disabled={filesQuery.isFetching}
+                // Trying again, the page shows "Loading policy…" (the query
+                // is pending again, having no files).
                 onClick={() => filesQuery.refetch()}
               >
-                {filesQuery.isFetching ? "Trying again…" : "Try again"}
+                Try again
               </Button>
             </div>
           </div>
