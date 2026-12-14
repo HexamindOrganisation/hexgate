@@ -119,6 +119,25 @@ const DECISION = {
   attributes: null,
   run_id: null,
 };
+const CONTEXT_ATTRIBUTES = {
+  agent: "support_bot",
+  window: "7d",
+  runs_total: 4,
+  runs_without_attributes: 0,
+  unparsable_rows: 0,
+  keys: [
+    {
+      key: "tenant",
+      types: ["string"],
+      runs: 4,
+      share: 1,
+      last_seen: "2026-06-01T12:00:00Z",
+    },
+  ],
+  keys_truncated: false,
+  recent: [],
+};
+const CONTEXT_ATTRIBUTES_PATH = `/v1/projects/${PROJECT}/agents/support_bot/context-attributes`;
 // Every URL the stub served, for asserting the query a tab sent.
 const fetched: URL[] = [];
 
@@ -319,6 +338,8 @@ function stubFetch(
               needs_approval: 1,
             },
           ]);
+        case `/v1/projects/${PROJECT}/agents/support_bot/context-attributes`:
+          return json(CONTEXT_ATTRIBUTES);
         default:
           return new Response("not found", { status: 404 });
       }
@@ -914,6 +935,52 @@ describe("AgentHub", () => {
       summaryError: true,
     });
     expect(await screen.findByText("calls unavailable")).toBeInTheDocument();
+  });
+
+  it("shows the agent's observed context attributes over 7 days", async () => {
+    renderHub("support_bot", { tab: "/resources" });
+    expect(await screen.findByText("tenant")).toBeInTheDocument();
+    const req = fetched.find((u) => u.pathname === CONTEXT_ATTRIBUTES_PATH);
+    expect(req?.searchParams.get("window")).toBe("7d");
+  });
+
+  it("encodes the agent name as one path segment", async () => {
+    stubFetch("admin");
+    const name = "team/bot#1";
+    answer(`/v1/projects/${PROJECT}/agents/manifest`, [
+      { ...MANIFEST, name, manifest: { ...MANIFEST.manifest, name } },
+    ]);
+    renderWithProviders(<Routes>{agentHubRoute()}</Routes>, {
+      initialRoute: `/agents/${encodeURIComponent(name)}/resources`,
+    });
+    await screen.findByText("Context attributes");
+    await waitFor(() =>
+      expect(fetched.map((u) => u.pathname)).toContain(
+        `/v1/projects/${PROJECT}/agents/team%2Fbot%231/context-attributes`,
+      ),
+    );
+  });
+
+  it("keeps the tools when the observed attributes fail", async () => {
+    stubFetch("admin");
+    answer(CONTEXT_ATTRIBUTES_PATH, { detail: "x" }, 503);
+    renderWithProviders(<Routes>{agentHubRoute()}</Routes>, {
+      initialRoute: "/agents/support_bot/resources",
+    });
+    expect(
+      await screen.findByText("Couldn't load the observed attributes."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("refund")).toBeInTheDocument();
+  });
+
+  it("doesn't fetch context attributes outside the Resources tab", async () => {
+    renderHub("support_bot");
+    expect(
+      await screen.findByRole("heading", { name: "support_bot" }),
+    ).toBeInTheDocument();
+    expect(fetched.some((u) => u.pathname === CONTEXT_ATTRIBUTES_PATH)).toBe(
+      false,
+    );
   });
 
   it("says when the manifest records no sub-agents", async () => {

@@ -246,3 +246,59 @@ describe("ManifestView — guards section", () => {
     expect(screen.getByText("No guards declared.")).toBeInTheDocument();
   });
 });
+
+describe("ManifestView — context attributes section", () => {
+  it("renders the declared contract between Guards and Skills", async () => {
+    const agent = {
+      ...MANIFEST,
+      manifest: {
+        ...MANIFEST.manifest,
+        attributes_schema: {
+          attributes: {
+            tenant: {
+              type: "string",
+              required: true,
+              enum: null,
+              description: null,
+            },
+          },
+        },
+      },
+    } as AgentManifestView;
+    renderWithProviders(<ManifestView agent={agent} />);
+    expect(await screen.findByText("tenant")).toBeInTheDocument();
+    const headings = ["Guards", "Context attributes", "Skills"].map((t) =>
+      screen.getByText(t),
+    );
+    expect(
+      headings[0].compareDocumentPosition(headings[1]) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      headings[1].compareDocumentPosition(headings[2]) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("says no contract is declared for a manifest without one", async () => {
+    renderWithProviders(<ManifestView agent={MANIFEST as AgentManifestView} />);
+    expect(
+      await screen.findByText("No contract declared."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the not-registered copy inside the section", async () => {
+    renderWithProviders(
+      <ManifestView
+        agent={{ ...MANIFEST, manifest: null } as AgentManifestView}
+      />,
+    );
+    const heading = await screen.findByText("Context attributes");
+    const section = heading.closest("section")!;
+    expect(
+      within(section).getByText(
+        "Agent not registered yet — run `hexgate register` to populate.",
+      ),
+    ).toBeInTheDocument();
+  });
+});
