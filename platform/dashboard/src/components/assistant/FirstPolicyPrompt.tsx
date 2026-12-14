@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { Composer } from "@/components/chat/Composer";
+import { useComposerFlight } from "@/components/assistant/useComposerFlight";
 import {
   useAssistant,
   useAssistantConfig,
@@ -76,6 +77,16 @@ export function FirstPolicyPrompt({
   // passes (no review step); in read only, it drafts and the user saves.
   const canWrite = useAssistantConfig(projectId).data?.can_write ?? false;
   const composer = useRef<HTMLDivElement>(null);
+  // Back from the panel (the project blank again in place, the inspector
+  // widened away): its composer flies up to here, and the focus with it.
+  useComposerFlight(composer, true);
+  useLayoutEffect(() => {
+    if (takeComposerFocus()) {
+      composer.current
+        ?.querySelector("textarea")
+        ?.focus({ preventScroll: true });
+    }
+  }, []);
   const [leaving, setLeaving] = useState(false);
   // Whether a first message is on its way, which hands the composer over
   // itself.

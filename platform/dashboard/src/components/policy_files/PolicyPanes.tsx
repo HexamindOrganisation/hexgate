@@ -28,7 +28,10 @@ import {
   treeColumn,
   useLaptop,
 } from "@/lib/focus_mode";
-import { onComposerLanded } from "@/lib/first_prompt_handoff";
+import {
+  onComposerLanded,
+  prefersReducedMotion,
+} from "@/lib/first_prompt_handoff";
 import { afterLayout } from "@/lib/next_frame";
 import { cn } from "@/lib/utils";
 
@@ -76,6 +79,12 @@ interface Props {
   editor: ReactNode;
   inspector: ReactNode;
   hideInspector?: boolean;
+  /** The reverse of the reveal: the inspector widens over the editor, its
+   * left edge sliding back to the tree's border, where the big chat will
+   * be; `onInspectorExpanded` then says it is there, for the page to hide
+   * it and show the big chat in its place. */
+  expandInspector?: boolean;
+  onInspectorExpanded?: () => void;
 }
 
 export function PolicyPanes({
@@ -83,6 +92,8 @@ export function PolicyPanes({
   editor,
   inspector,
   hideInspector = false,
+  expandInspector = false,
+  onInspectorExpanded,
 }: Props) {
   const stored = useUi(selectInspectorWidth);
   const max = useUi((s) => s.inspectorMaxWidth);
@@ -145,6 +156,49 @@ export function PolicyPanes({
     }
   }, [reveal]);
 
+  // The way back (the project blank again), the reveal in reverse: the
+  // inspector widens from its width to everything right of the tree,
+  // covering the editor, its tab bar riding along; there, the bar (which
+  // the big chat has not) slides up out of sight, and the page swaps the
+  // inspector for the big chat. Laid out at its width in pixels first, so
+  // the transition has two ends to run between.
+  const [leave, setLeave] = useState<"start" | "moving" | "folding" | null>(
+    null,
+  );
+  const [wasExpanding, setWasExpanding] = useState(expandInspector);
+  if (wasExpanding !== expandInspector) {
+    setWasExpanding(expandInspector);
+    setLeave(expandInspector ? "start" : null);
+  }
+  const expanded = useRef(onInspectorExpanded);
+  useEffect(() => {
+    expanded.current = onInspectorExpanded;
+  }, [onInspectorExpanded]);
+  // With nothing to widen over (unmeasured, or the editor already gone), or
+  // reduced motion, it is there at once.
+  const canWiden =
+    gridWidth !== null && gridWidth - tree > width && !prefersReducedMotion();
+  useEffect(() => {
+    if (leave === "start") {
+      if (!canWiden) {
+        expanded.current?.();
+        return;
+      }
+      return afterLayout(() => setLeave("moving"));
+    }
+    if (leave === "moving") {
+      const there = window.setTimeout(
+        () => setLeave("folding"),
+        REVEAL_MS + 50,
+      );
+      return () => window.clearTimeout(there);
+    }
+    if (leave === "folding") {
+      const done = window.setTimeout(() => expanded.current?.(), FOLD_MS + 30);
+      return () => window.clearTimeout(done);
+    }
+  }, [leave, canWiden]);
+
   // One observer for the page's life: a tree drag changes `tree` on every
   // move, and the maxes below follow it without re-observing.
   useEffect(() => {
@@ -177,6 +231,11 @@ export function PolicyPanes({
         ? `${tree}px 0px ${room}px`
         : `${tree}px ${room - width}px ${width}px`;
     }
+    if (leave && room > width) {
+      return leave === "start"
+        ? `${tree}px ${room - width}px ${width}px`
+        : `${tree}px 0px ${room}px`;
+    }
     return `${tree}px minmax(0,1fr) ${width}px`;
   }
 
@@ -185,7 +244,7 @@ export function PolicyPanes({
       ref={grid}
       className={cn(
         "flex-1 grid overflow-hidden",
-        reveal === "moving" &&
+        (reveal === "moving" || leave === "moving") &&
           "transition-[grid-template-columns] duration-[600ms] ease-[cubic-bezier(0.65,0,0.35,1)] motion-reduce:transition-none",
       )}
       style={{ gridTemplateColumns: columns() }}
@@ -239,7 +298,8 @@ export function PolicyPanes({
           // Against the tree before it moves, its border lies on the tree's
           // rather than beside it, which would read as one line twice as
           // thick; moving, it comes out of the tree's.
-          reveal === "start" && "-ml-px",
+          // Widened back to the tree, likewise.
+          (reveal === "start" || (leave && leave !== "start")) && "-ml-px",
         )}
       >
         {!hideInspector && (
@@ -267,7 +327,13 @@ export function PolicyPanes({
               }}
               onReset={reset}
             />
-            <div className={cn("h-full", reveal && "inspector-entering")}>
+            <div
+              className={cn(
+                "h-full",
+                reveal && "inspector-entering",
+                leave === "folding" && "inspector-leaving",
+              )}
+            >
               {inspector}
             </div>
           </>
@@ -280,3 +346,7 @@ export function PolicyPanes({
 /** How long the inspector's reveal takes; matches `duration-[600ms]` above
  * and `.inspector-entering` in index.css. */
 const REVEAL_MS = 600;
+
+/** How long the tab bar takes to slide up once the inspector has widened
+ * back; matches `.inspector-leaving` in index.css. */
+const FOLD_MS = 300;

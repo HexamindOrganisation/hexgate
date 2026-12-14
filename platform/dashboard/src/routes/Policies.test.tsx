@@ -1090,6 +1090,81 @@ describe("PoliciesPage on a project with no policy file", () => {
     expect(screen.getByLabelText("Message the agent")).toHaveFocus();
   });
 
+  describe("when the last tab, a generated policy's, closes", () => {
+    /** The blank routes, with an agent whose generated policy opens. */
+    function stubBlankWithAgent(): void {
+      stubBlank();
+      const fetch = vi.mocked(window.fetch);
+      const blank = fetch.getMockImplementation()!;
+      fetch.mockImplementation(async (input, init) =>
+        String(input).split("?")[0] === `/v1/projects/${PID}/agents`
+          ? Response.json([
+              {
+                id: "a1",
+                name: "support_bot",
+                agent_yaml: "name: support_bot\n",
+                policy_yaml: "version: 1\n",
+                system_md: "",
+                updated_at: "2026-01-01T00:00:00Z",
+              },
+            ])
+          : blank(input, init),
+      );
+    }
+
+    async function openThenCloseTheAgent() {
+      await userEvent.click(
+        await screen.findByRole(
+          "button",
+          { name: "support_bot" },
+          { timeout: 5000 },
+        ),
+      );
+      // The usual panes, the agent's policy in the editor.
+      expect(
+        await screen.findByText(/generated policy, read only/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Resolved/ }),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByTitle("Close tab"));
+    }
+
+    it("comes back to the centred prompt, with no chat yet", async () => {
+      stubBlankWithAgent();
+      renderWithProviders(<PoliciesPage />);
+      await screen.findByText("Write your first policy", {}, { timeout: 5000 });
+      await openThenCloseTheAgent();
+      expect(
+        await screen.findByText("Write your first policy"),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Resolved/ })).toBeNull();
+    });
+
+    it("comes back to the big chat once the chat has started", async () => {
+      stubBlankWithAgent();
+      renderWithProviders(<PoliciesPage />);
+      await userEvent.type(
+        await screen.findByLabelText(
+          "Message the agent",
+          {},
+          { timeout: 5000 },
+        ),
+        "hello{Enter}",
+      );
+      await waitFor(() =>
+        expect(screen.queryByText("Write your first policy")).toBeNull(),
+      );
+      await openThenCloseTheAgent();
+      // The big chat, alone again: the inspector hidden.
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /Resolved/ })).toBeNull(),
+      );
+      expect(screen.getByText("hello")).toBeInTheDocument();
+      expect(screen.queryByText("Write your first policy")).toBeNull();
+    });
+  });
+
   it("goes back to the centred prompt on a new chat", async () => {
     stubBlank();
     renderWithProviders(<PoliciesPage />);

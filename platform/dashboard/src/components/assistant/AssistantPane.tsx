@@ -164,8 +164,15 @@ export function AssistantPane({
           </div>
         )}
       </div>
-      <div className={cn("p-2", !wide && "border-t border-border")}>
-        <div ref={composerRef} className="mx-auto w-full max-w-2xl">
+      <div
+        data-composer-bar
+        className={cn("p-2", !wide && "border-t border-border")}
+      >
+        <div
+          ref={composerRef}
+          data-composer={wide ? "wide" : "panel"}
+          className="mx-auto w-full max-w-2xl"
+        >
           <Composer
             onSubmit={(text) => {
               // Show the sent message and its answer, even after scrolling up.

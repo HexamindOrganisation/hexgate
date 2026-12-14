@@ -515,9 +515,37 @@
     opacity: 1;
   }
 }
+/* The way back (a project blank again): once the inspector has widened to
+   where the big chat will be, the bar (which the big chat has not) rises out
+   of sight. Its wrapper's one row closes with the bar held at its foot, so
+   the bar's top leaves first and the chat below rises along; it stays gone
+   until the big chat takes over. */
+[data-inspector-tabs-wrap] {
+  grid-template-rows: 1fr;
+}
+.inspector-leaving [data-inspector-tabs-wrap] {
+  animation: inspector-tabs-rise 0.3s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+@keyframes inspector-tabs-rise {
+  from {
+    grid-template-rows: 1fr;
+  }
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+/* Its composer's top border, which the big chat's has not, fades with it. */
+.inspector-leaving [data-composer-bar] {
+  border-top-color: transparent;
+  transition: border-top-color 0.3s cubic-bezier(0.65, 0, 0.35, 1);
+}
 @media (prefers-reduced-motion: reduce) {
-  .inspector-entering [data-inspector-tabs] {
+  .inspector-entering [data-inspector-tabs],
+  .inspector-leaving [data-inspector-tabs-wrap] {
     animation: none;
+  }
+  .inspector-leaving [data-composer-bar] {
+    transition: none;
   }
 }
 

@@ -170,6 +170,74 @@ describe("PolicyPanes", () => {
       expect(screen.queryByText("inspector")).toBeNull();
     });
 
+    describe("widening it back over the editor", () => {
+      const expanding = (expand: boolean, onExpanded: () => void) => (
+        <PolicyPanes
+          tree={<p>tree</p>}
+          editor={<p>editor</p>}
+          inspector={<p>inspector</p>}
+          expandInspector={expand}
+          onInspectorExpanded={onExpanded}
+        />
+      );
+
+      it("widens from its width to the tree's border, then says it is there", () => {
+        vi.useFakeTimers();
+        layoutAt(1400);
+        const onExpanded = vi.fn();
+        const { rerender } = render(expanding(false, onExpanded));
+        const [tree] = inspectorColumn().split(" ");
+        const room = 1400 - parseInt(tree, 10);
+        const width = INSPECTOR_WIDTH.default;
+        rerender(expanding(true, onExpanded));
+        // Its width, in pixels, for the transition to start from.
+        expect(inspectorColumn()).toBe(`${tree} ${room - width}px ${width}px`);
+        expect(gridOf().className).not.toContain("transition-");
+        // Laid out, it widens over the editor, back to the tree's border.
+        act(() => vi.advanceTimersByTime(50));
+        expect(inspectorColumn()).toBe(`${tree} 0px ${room}px`);
+        expect(gridOf().className).toContain(
+          "transition-[grid-template-columns]",
+        );
+        expect(contentOf().parentElement!.className).toContain("-ml-px");
+        // Its tab bar rides along, whole, while it widens.
+        expect(contentOf().className).not.toContain("inspector-leaving");
+        // There, the bar (which the big chat has not) slides up out of sight.
+        act(() => vi.advanceTimersByTime(700));
+        expect(inspectorColumn()).toBe(`${tree} 0px ${room}px`);
+        expect(contentOf().className).toContain("inspector-leaving");
+        expect(onExpanded).not.toHaveBeenCalled();
+        // Then the page takes over.
+        act(() => vi.advanceTimersByTime(350));
+        expect(onExpanded).toHaveBeenCalledTimes(1);
+      });
+
+      it("says it is there at once with nothing to widen over", () => {
+        // Unmeasured: no room known to widen across.
+        const onExpanded = vi.fn();
+        const { rerender } = render(expanding(false, onExpanded));
+        rerender(expanding(true, onExpanded));
+        expect(onExpanded).toHaveBeenCalledTimes(1);
+      });
+
+      it("stops, at its width, when told to stay before it is there", () => {
+        vi.useFakeTimers();
+        layoutAt(1400);
+        const onExpanded = vi.fn();
+        const { rerender } = render(expanding(false, onExpanded));
+        rerender(expanding(true, onExpanded));
+        act(() => vi.advanceTimersByTime(50));
+        // A tab opened again meanwhile.
+        rerender(expanding(false, onExpanded));
+        act(() => vi.advanceTimersByTime(700));
+        expect(onExpanded).not.toHaveBeenCalled();
+        const [tree] = inspectorColumn().split(" ");
+        expect(inspectorColumn()).toBe(
+          `${tree} minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
+        );
+      });
+    });
+
     it("doesn't animate an inspector shown from the start", () => {
       render(panes(false));
       expect(gridOf().className).not.toContain("transition-");

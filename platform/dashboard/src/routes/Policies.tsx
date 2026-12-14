@@ -49,6 +49,7 @@ import { AssistantChangeBar } from "@/components/assistant/AssistantChangeBar";
 import { AssistantPane } from "@/components/assistant/AssistantPane";
 import { FirstPolicyPrompt } from "@/components/assistant/FirstPolicyPrompt";
 import { Button } from "@/components/ui/button";
+import { handOffComposer } from "@/lib/first_prompt_handoff";
 
 const MAX_TABS = 6;
 
@@ -402,6 +403,36 @@ export function PoliciesPage() {
   // An agent's tab is never the assistant's open file (its key isn't a path).
   const editorState = { open_file: activeFile, unsaved: [...dirtyKeys] };
 
+  // What the page shows of the blank project. It follows `blankAssistant` at
+  // once coming in (the first file: the inspector's own entrance), on a load
+  // and on a project switch; but a project becoming blank again in place
+  // (the last tab closed, a generated policy's) first has the inspector
+  // widen over the editor, back to the tree's border, and only then shows
+  // the big chat (or the prompt) where it ends.
+  const [shownBlank, setShownBlank] = useState(blankAssistant);
+  const [shownFor, setShownFor] = useState(projectId);
+  // Loading now, or in the last render: no panes were up to widen, so the
+  // page that loads shows at once.
+  const settling = filesQuery.isLoading || decidingBlank;
+  const [wasSettling, setWasSettling] = useState(settling);
+  if (wasSettling !== settling) setWasSettling(settling);
+  const atOnce =
+    !blankAssistant || shownFor !== projectId || settling || wasSettling;
+  if (shownFor !== projectId) setShownFor(projectId);
+  if (atOnce && shownBlank !== blankAssistant) setShownBlank(blankAssistant);
+  const leavingToBlank = blankAssistant && !shownBlank;
+  const onInspectorExpanded = useCallback(() => {
+    // No chat yet: the centred prompt comes back, its composer flying up
+    // from the panel's (useComposerFlight), as it flew down on the way in.
+    if (!chatStarted) {
+      const panel = document.querySelector<HTMLElement>(
+        '[data-composer="panel"]',
+      )?.firstElementChild as HTMLElement | null | undefined;
+      if (panel) handOffComposer(panel.getBoundingClientRect(), panel);
+    }
+    setShownBlank(true);
+  }, [chatStarted]);
+
   if (scope.status === "no-project") {
     return <NoProjectEmptyState resource="policies" />;
   }
@@ -482,7 +513,7 @@ export function PoliciesPage() {
                       "scrollbar-hover flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1",
                       // No tab can open in a blank project: the big chat
                       // starts at the top, level with the panel it hands to.
-                      blankAssistant && "hidden",
+                      shownBlank && "hidden",
                     )}
                   >
                     {activeTabs.map((tab) => {
@@ -543,7 +574,7 @@ export function PoliciesPage() {
                     onDismiss={closedBars.close}
                   />
                   <div className="flex-1 overflow-hidden">
-                    {blankAssistant && chatStarted ? (
+                    {shownBlank && chatStarted ? (
                       <AssistantPane
                         // A draft belongs to its project: another starts empty.
                         key={projectId}
@@ -551,7 +582,7 @@ export function PoliciesPage() {
                         editor={editorState}
                         layout="wide"
                       />
-                    ) : blankAssistant ? (
+                    ) : shownBlank ? (
                       <FirstPolicyPrompt
                         projectId={projectId}
                         editor={editorState}
@@ -567,7 +598,14 @@ export function PoliciesPage() {
                       />
                     ) : active === null ? (
                       <div className="h-full grid place-items-center px-6 text-center">
-                        <p className="text-xs text-muted-foreground">
+                        {/* Not while the inspector widens over it, on its
+                            way to the big chat: it would flash past. */}
+                        <p
+                          className={cn(
+                            "text-xs text-muted-foreground",
+                            leavingToBlank && "invisible",
+                          )}
+                        >
                           No file open. Add a{" "}
                           <span className="font-mono">{ENTRY_FILE}</span> to
                           start the compose policy.
@@ -595,7 +633,9 @@ export function PoliciesPage() {
                   </div>
                 </>
               }
-              hideInspector={blankAssistant}
+              hideInspector={shownBlank}
+              expandInspector={leavingToBlank}
+              onInspectorExpanded={onInspectorExpanded}
               inspector={
                 <InspectorTabs
                   projectId={projectId}
