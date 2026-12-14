@@ -534,6 +534,36 @@
     grid-template-rows: 0fr;
   }
 }
+/* Texts that come and go with the blank project's flow fade rather than
+   pop: the prompt's parts as it shows (`backwards`, so once done the prompt's
+   own fade-out on sending still applies), and the panel's empty-chat line
+   as the inspector enters and as it leaves for the big chat. */
+.pg-fade-in {
+  animation: pg-fade-in 0.35s ease-out backwards;
+}
+.inspector-entering [data-chat-empty] {
+  animation: pg-fade-in 0.6s ease-out backwards;
+}
+.inspector-leaving [data-chat-empty] {
+  animation: pg-fade-out 0.3s ease-in both;
+}
+@keyframes pg-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pg-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-fade-in,
+  .inspector-entering [data-chat-empty],
+  .inspector-leaving [data-chat-empty] {
+    animation: none;
+  }
+}
 /* Its composer's top border, which the big chat's has not, fades with it. */
 .inspector-leaving [data-composer-bar] {
   border-top-color: transparent;

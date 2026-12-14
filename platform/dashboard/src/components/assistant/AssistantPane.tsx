@@ -153,7 +153,11 @@ export function AssistantPane({
         className="flex-1 overflow-y-auto scrollbar-thin px-3 py-3"
       >
         {empty ? (
-          <p className="pt-6 text-center text-xs text-muted-foreground">
+          // Fades in as the inspector enters, out as it leaves (index.css).
+          <p
+            data-chat-empty
+            className="pt-6 text-center text-xs text-muted-foreground"
+          >
             Ask about this project's policy, or ask for a change.
           </p>
         ) : (

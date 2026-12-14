@@ -127,9 +127,11 @@ export function FirstPolicyPrompt({
     return sent;
   }
 
-  // Everything but the composer fades as the message leaves.
+  // Everything but the composer fades in as the prompt shows (the composer
+  // flies, when it comes back from the panel) and fades out as the message
+  // leaves.
   const fades = cn(
-    "transition-opacity duration-200 motion-reduce:transition-none",
+    "pg-fade-in transition-opacity duration-200 motion-reduce:transition-none",
     leaving && "opacity-0",
   );
 
