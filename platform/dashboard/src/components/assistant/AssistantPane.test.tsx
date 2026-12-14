@@ -610,6 +610,54 @@ describe("AssistantPane", () => {
       expect(el.scrollTop).toBe(1000);
     });
 
+    it("hands the panel taking over where it stood, from the bottom", async () => {
+      // jsdom lays nothing out: every transcript 1000px tall in a 100px view.
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
+        1000,
+      );
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
+        100,
+      );
+      const turn = liveTurn();
+      stubChat([turn.open]);
+      const { container, unmount } = wide();
+      await ask("write it");
+      // The user scrolls up to read, 300px from the bottom.
+      const el = transcriptOf(container);
+      for (const top of [900, 600]) {
+        el.scrollTop = top;
+        fireEvent.scroll(el);
+      }
+      // The first file: the big chat holds still, then the panel takes over.
+      await turn.push(...say("Saved."), CHANGE);
+      unmount();
+      const panel = renderWithProviders(
+        <AssistantPane projectId="p1" editor={EDITOR} />,
+      );
+      // Where the user was, and staying there: they were reading.
+      expect(transcriptOf(panel.container).scrollTop).toBe(600);
+    });
+
+    it("goes to the end at once, not eased, with reduced motion", async () => {
+      vi.spyOn(window, "matchMedia").mockImplementation(
+        (query: string) =>
+          ({ matches: query.includes("reduce") }) as MediaQueryList,
+      );
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
+        1000,
+      );
+      stubChat([sseResponse(...say("Hi."), { type: "RUN_FINISHED" })]);
+      const { container } = renderWithProviders(
+        // As inside the inspector while it enters.
+        <div className="inspector-entering">
+          <AssistantPane projectId="p1" editor={EDITOR} />
+        </div>,
+      );
+      await ask("hello");
+      await screen.findByText("Hi.");
+      expect(transcriptOf(container).scrollTop).toBe(1000);
+    });
+
     it("holds still for a first file saved after a New chat", async () => {
       const turn = liveTurn();
       stubChat([

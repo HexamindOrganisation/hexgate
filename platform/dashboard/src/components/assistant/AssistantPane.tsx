@@ -14,6 +14,7 @@ import {
 } from "@/lib/assistant";
 import { focusComposer } from "@/lib/composer_drafts";
 import { passComposerFocus, takeComposerFocus } from "@/lib/composer_focus";
+import { prefersReducedMotion } from "@/lib/first_prompt_handoff";
 import { nextFrame } from "@/lib/next_frame";
 import { cn } from "@/lib/utils";
 
@@ -36,8 +37,9 @@ const DISALLOWED = ["a", "img"];
  * file, its composer flown down from the centred prompt. Both layouts keep
  * the chat in one centred column, at most as wide as the big chat's: the
  * panel is narrower and fills it, and when the panel takes over from the
- * big chat, narrowing from its width, the chat stays where it was and only
- * reflows.
+ * big chat, narrowing from its width, the chat starts where the big chat
+ * left it and eases on to its end as it reflows (at once with reduced
+ * motion), or stays there if the user had scrolled up to read.
  */
 export function AssistantPane({
   projectId,
@@ -99,6 +101,35 @@ export function AssistantPane({
   // down, so steps of a pixel or two add up; scroll anchoring leaves the gap
   // as it was.
   const gapRef = useRef(0);
+
+  // The big chat handing the chat over to the panel (a blank project's first
+  // file): it leaves where it stood, from the bottom, and whether it was
+  // following; the panel, mounted in its place in the same commit, starts
+  // there rather than at the chat's top, and eases on to the end (toBottom)
+  // as it narrows, or stays put if the user had scrolled up to read.
+  useLayoutEffect(() => {
+    const el = transcriptRef.current;
+    if (!wide && el) {
+      const spot = takeTranscriptSpot(projectId);
+      if (spot) {
+        el.scrollTop = Math.max(
+          0,
+          el.scrollHeight - el.clientHeight - spot.gap,
+        );
+        atBottomRef.current = spot.following;
+        scrollTopRef.current = el.scrollTop;
+        gapRef.current = spot.gap;
+      }
+    }
+    return () => {
+      if (wide && el && handingOverRef.current) {
+        handTranscriptSpot(projectId, {
+          gap: el.scrollHeight - el.scrollTop - el.clientHeight,
+          following: atBottomRef.current,
+        });
+      }
+    };
+  }, [projectId, wide]);
 
   // Follow the answer as it streams, unless the user has scrolled up to read;
   // back on the tab, catch up with what streamed meanwhile.
@@ -216,16 +247,39 @@ const ENTER_SCROLL_MS = 600;
 const easeInOut = (t: number) =>
   t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 
+/** Where the big chat left the transcript, by project, for the panel taking
+ * it over: the distance from the bottom, and whether it followed new content.
+ * Taken once; left untaken, it goes stale, so a later unrelated panel never
+ * starts from it. */
+interface TranscriptSpot {
+  gap: number;
+  following: boolean;
+}
+const SPOT_STALE_MS = 1500;
+const spots = new Map<string, TranscriptSpot & { at: number }>();
+
+function handTranscriptSpot(projectId: string, spot: TranscriptSpot): void {
+  spots.set(projectId, { ...spot, at: performance.now() });
+}
+
+function takeTranscriptSpot(projectId: string): TranscriptSpot | null {
+  const spot = spots.get(projectId);
+  spots.delete(projectId);
+  if (!spot || performance.now() - spot.at > SPOT_STALE_MS) return null;
+  return { gap: spot.gap, following: spot.following };
+}
+
 /** Transcripts easing to their end, with when each started. */
 const easing = new WeakMap<HTMLElement, number>();
 
 /** Scrolls the transcript to its end: at once, but eased over the reveal
  * while the inspector enters (a blank project's first file), when the panel
- * takes the chat over and what arrived with the file would otherwise jerk
- * it up. The end is read again each frame, as the narrowing column reflows
- * the chat. */
+ * takes the chat over, from where the big chat left it, and what arrived
+ * with the file would otherwise jerk it up. The end is read again each
+ * frame, as the narrowing column reflows the chat. At once with reduced
+ * motion. */
 function toBottom(el: HTMLElement) {
-  if (!el.closest(".inspector-entering")) {
+  if (!el.closest(".inspector-entering") || prefersReducedMotion()) {
     el.scrollTop = el.scrollHeight;
     return;
   }

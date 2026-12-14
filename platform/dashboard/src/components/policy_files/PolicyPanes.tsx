@@ -130,8 +130,9 @@ export function PolicyPanes({
   // The inspector enters when it shows after being hidden (a blank project's
   // first file): it starts as wide as everything right of the tree, where the
   // big chat was, and narrows to its width, its left edge sliding over from
-  // the tree's border and uncovering the editor. The chat in it stays where
-  // it was and only reflows as the column narrows. Only that reveal
+  // the tree's border and uncovering the editor. The chat in it starts where
+  // the big chat left it and eases on to its end (AssistantPane) as the
+  // column narrows and reflows it. Only that reveal
   // animates: a drag or a window resize must follow the pointer at once.
   const [reveal, setReveal] = useState<"start" | "moving" | null>(null);
   const [wasScope, setWasScope] = useState(scope);
