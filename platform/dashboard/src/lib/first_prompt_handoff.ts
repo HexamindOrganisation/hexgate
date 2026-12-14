@@ -2,9 +2,10 @@
  * Where the blank project's centred composer stood when it left, and a copy
  * of how it looked, for the composer that replaces it to fly down from there:
  * the big chat's, on a first message, or the inspector panel's, when a first
- * file is made by hand.
+ * file is made by hand. The other way too: the panel's, when the project is
+ * blank again in place, for the centred prompt's to fly up from.
  *
- * The centred prompt records them as it leaves; the composer mounted in its
+ * The leaving side records them; the composer mounted in its
  * place takes them once, on the same project only: a project switch replaces
  * the whole page, and a composer there must not fly in from the last one's
  * prompt. A handover left untaken goes stale, so an unrelated later mount

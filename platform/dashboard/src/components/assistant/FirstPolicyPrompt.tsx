@@ -16,8 +16,8 @@ import {
 import { cn } from "@/lib/utils";
 
 /** How long the prompt's other parts take to fade before the message leaves
- * and the inspector takes over. */
-const LEAVE_MS = 180;
+ * and the big chat takes over; the fade's `duration-200` below. */
+const LEAVE_MS = 200;
 
 /** Requests a first policy often starts from; one click sends it. */
 const FIRST_POLICY_STARTERS = [
@@ -54,13 +54,18 @@ function AssistantMark({ className }: { className?: string }) {
 
 /**
  * The Policies page of a project with no policy file yet: one centred box to
- * ask the assistant for a first policy. The inspector stays hidden until the
- * first message is sent; the chat then carries on in its Assistant tab (the
- * chat lives in the module store, so nothing is lost when this unmounts).
+ * ask the assistant for a first policy. The inspector stays hidden until a
+ * first file exists.
  *
  * Sending first fades everything but the composer, then records the
- * composer's box and sends: the inspector's own composer flies in from there
- * (AssistantPane), as the inspector slides in.
+ * composer's box and sends: the big chat replaces this, in the centre, its
+ * composer flying down from there (AssistantPane). The chat lives in the
+ * module store, so nothing is lost when this unmounts. The first file, the
+ * assistant's or one written by hand ("write policy.yaml by hand", whose
+ * panel composer flies from here too), brings the inspector in, the chat
+ * carrying on in its Assistant tab. The project blank again in place (its
+ * last tab closed, a New chat), this comes back: fading in, its composer
+ * flying up from the panel's when it was there.
  */
 export function FirstPolicyPrompt({
   projectId,
@@ -163,7 +168,7 @@ export function FirstPolicyPrompt({
             disabled={streaming || leaving}
             identity={
               <span className="text-xs text-muted-foreground">
-                The assistant opens on the right once you send.
+                The editor opens with your first file.
               </span>
             }
           />
