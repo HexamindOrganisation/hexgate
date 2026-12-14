@@ -48,7 +48,14 @@ an existing policy allows today, restate the intent as a decision table, write,
 validate and prove, report. With the CLI, they map to these commands.
 
 **Inputs.** Take tool and argument names from the agent code or its manifest
-JSON; keep the manifest file to pass to `validate`.
+JSON; keep the manifest file to pass to `validate`. Take `ctx.*` keys from the
+agent's declared `attributes_schema` (in its manifest, or the
+`attributes_schema=` it is built with) first; otherwise from the keys its
+callers really sent (`context_attributes_seen` on the Hexgate MCP server, when
+connected); otherwise from the `attributes` keys of audit rows you were given (a
+local `audit.json` or an `audit_decisions` export); otherwise ask. A key the
+request names outright counts as given. Never guess a key, and say so when the
+declared and the seen keys disagree.
 
 **Record what the policy allows today**, and **prove** it, with `policy test`:
 
