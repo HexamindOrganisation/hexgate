@@ -42,6 +42,17 @@ test("test_when_same_idp_user_signs_in_twice_then_one_user_and_one_account", asy
   expect((await handoffClaims(browser)).idp_sub).toBe(sub);
 });
 
+test("test_after_sign_in_account_holds_no_idp_tokens", async () => {
+  const { browser, name, sub } = await signedIn("sso_users", "tok");
+  const blank = { idToken: null, accessToken: null, refreshToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null };
+  expect((await rows("account", "accountId", sub))[0]).toMatchObject(blank);
+  expect((await handoffClaims(browser)).email).toBe(`${name}@acme.example`);
+  const again = new Browser();
+  expect(await signIn(again, "sso_users", name)).toBe(`${APP}/sso/complete`);
+  expect((await rows("account", "accountId", sub))[0]).toMatchObject(blank);
+  expect((await handoffClaims(again)).email).toBe(`${name}@acme.example`);
+});
+
 // Another company's IdP user who sets the victim's address on themselves, and
 // signs in twice: a returning sign-in must not rewrite the stored email.
 test("test_when_another_providers_user_has_the_email_then_both_sign_in", async () => {

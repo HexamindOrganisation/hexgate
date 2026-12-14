@@ -28,11 +28,19 @@ export function claimsFromIdToken(idToken: string | null | undefined): SessionCl
   return { ...(email && { idpEmail: email }), idpEmailVerified: verified };
 }
 
-/** databaseHooks.session.create.before: stamps an SSO callback's session with its ID token's claims. */
+const NO_TOKENS = { idToken: null, accessToken: null, refreshToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null };
+
+/**
+ * databaseHooks.session.create.before: stamps an SSO callback's session with
+ * its ID token's claims, then blanks the account's IdP tokens. Nothing reads
+ * them afterwards, so the service keeps none.
+ */
 export async function stampSessionClaims(session: { userId: string }, ctx: GenericEndpointContext | null) {
   if (ctx?.path !== "/sso/callback/:providerId") return;
   const providerId = ctx.params?.providerId;
   const accounts = await ctx.context.internalAdapter.findAccounts(session.userId);
   const account = accounts.find(a => a.providerId === providerId);
-  return { data: claimsFromIdToken(account?.idToken) };
+  const claims = claimsFromIdToken(account?.idToken);
+  if (account) await ctx.context.internalAdapter.updateAccount(account.id, NO_TOKENS);
+  return { data: claims };
 }
