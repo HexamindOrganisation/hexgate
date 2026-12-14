@@ -255,6 +255,23 @@ export interface SubagentRef {
   via: "tool" | "handoff";
 }
 
+/** The four shapes a declared caller attribute can take, mirroring
+ * AttributeSpec.type in platform/api/schemas.py. */
+export type AttributeType = "string" | "integer" | "boolean" | "array[string]";
+
+/** One declared `ctx.*` key. `description` and `enum` are developer text. */
+export interface AttributeSpec {
+  type: AttributeType;
+  required: boolean;
+  enum: string[] | null;
+  description: string | null;
+}
+
+/** The `ctx.*` contract an agent declares, mirroring AttributesSchema. */
+export interface AttributesSchema {
+  attributes: Record<string, AttributeSpec>;
+}
+
 /**
  * Registered manifest body, mirroring AgentManifest in platform/api/schemas.py.
  */
@@ -271,6 +288,9 @@ export interface AgentManifest {
   skills: SkillDefinition[] | null;
   /** Null when the agent declares no guards, and for pre-guards manifests. */
   guards: GuardDefinition[] | null;
+  /** Null when the agent declares no contract, and for older manifests. An
+   * empty `attributes` is a contract: "this agent sends none". */
+  attributes_schema?: AttributesSchema | null;
 }
 
 /**
@@ -440,6 +460,40 @@ export interface PolicyTestResponse {
 // --- Audit dashboard (mirrors platform/api/schemas.py) ----------------------
 
 export type AuditWindow = "24h" | "7d" | "30d" | "90d";
+
+/** The four contract types plus "other" (float, null, object, mixed array):
+ * a type no contract can declare. */
+export type ObservedAttributeType = AttributeType | "other";
+
+export interface ObservedAttributeKey {
+  key: string;
+  types: ObservedAttributeType[];
+  runs: number;
+  /** runs / runs_total, 0–1. */
+  share: number;
+  last_seen: string;
+}
+
+export interface ObservedAttributeRun {
+  /** Null for a decision made outside a run. */
+  run_id: string | null;
+  occurred_at: string;
+  attributes: Record<string, ObservedAttributeType>;
+}
+
+/** GET …/agents/{name}/context-attributes: key names and types the agent's
+ * callers sent, never values. `keys` is sorted by run count, then key, and
+ * capped server-side (`keys_truncated`). */
+export interface ContextAttributesHistory {
+  agent: string;
+  window: AuditWindow;
+  runs_total: number;
+  runs_without_attributes: number;
+  unparsable_rows: number;
+  keys: ObservedAttributeKey[];
+  keys_truncated: boolean;
+  recent: ObservedAttributeRun[];
+}
 export type AuditOutcome = "allow" | "deny" | "needs_approval";
 
 export interface OutcomeCounts {
@@ -978,6 +1032,17 @@ export const api = {
   listBanEnforcements: (filters: BanEnforcementFilters, projectId: string) =>
     request<BanEnforcementPage>(
       `/v1/projects/${projectId}/audit/ban-enforcements${qs({ ...filters })}`,
+    ),
+
+  // `encodeURIComponent`: `{name}` is one path segment (see the classification
+  // routes below for why not `encodePath`).
+  getContextAttributes: (
+    name: string,
+    window: AuditWindow,
+    projectId: string,
+  ) =>
+    request<ContextAttributesHistory>(
+      `/v1/projects/${projectId}/agents/${encodeURIComponent(name)}/context-attributes${qs({ window })}`,
     ),
 
   listBans: (projectId: string, includeRevoked = false) =>

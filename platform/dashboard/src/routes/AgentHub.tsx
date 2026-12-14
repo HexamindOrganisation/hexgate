@@ -68,6 +68,7 @@ import {
 import { ResolvedGrid } from "@/components/policy_files/InspectorTabs";
 import { DetailDrawer } from "@/components/audit/drawer";
 import { EventsTable } from "@/components/audit/pieces";
+import { CONTEXT_ATTRIBUTES_WINDOW } from "@/components/agents/ContextAttributes";
 import { ManifestView } from "@/components/agents/ManifestView";
 import { PolicyEditor } from "@/components/PolicyEditor";
 import { Badge } from "@/components/ui/badge";
@@ -497,10 +498,30 @@ export function AgentOverviewTab() {
  * sub-agents it reaches. */
 export function AgentResourcesTab() {
   const ctx = useOutletContext<HubContext>();
+  const { projectId } = useProjectScoped();
+  // In the tab, not the hub: only Resources shows it, so the other tabs don't
+  // pay for the scan. No polling: it's a 7-day aggregate.
+  const history = useQuery({
+    queryKey: [
+      "audit",
+      "context-attributes",
+      projectId,
+      ctx.agent.name,
+      { window: CONTEXT_ATTRIBUTES_WINDOW },
+    ],
+    enabled: !!projectId,
+    queryFn: () =>
+      api.getContextAttributes(
+        ctx.agent.name,
+        CONTEXT_ATTRIBUTES_WINDOW,
+        projectId!,
+      ),
+  });
   return (
     <ManifestView
       agent={ctx.agent}
       roleModes={ctx.roleModes}
+      observedAttributes={{ history: history.data, error: history.isError }}
       reaches={
         <ReachesSection
           subAgents={ctx.subAgents}
