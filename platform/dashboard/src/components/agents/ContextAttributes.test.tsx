@@ -121,6 +121,18 @@ describe("compareAttributes", () => {
     expect(rows.find((r) => r.key === "a")?.drift).toBeNull();
   });
 
+  it("U8: lists observed keys named like Object.prototype members", () => {
+    const rows = compareAttributes(
+      contract("a"),
+      history([seen("a"), seen("constructor"), seen("toString")]),
+    );
+    expect(rows.map((r) => [r.key, r.drift])).toEqual([
+      ["a", null],
+      ["constructor", "undeclared"],
+      ["toString", "undeclared"],
+    ]);
+  });
+
   it("U6: shows the contract unmarked while the history isn't loaded", () => {
     const rows = compareAttributes(contract("a"), undefined);
     expect(rows).toEqual([

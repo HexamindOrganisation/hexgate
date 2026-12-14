@@ -86,7 +86,7 @@ export function compareAttributes(
     },
   );
   const extraRows = (history?.keys ?? [])
-    .filter((k) => !(k.key in contract))
+    .filter((k) => !Object.hasOwn(contract, k.key))
     .map(
       (observed): AttributeRow => ({
         key: observed.key,
