@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from typing import TYPE_CHECKING, Any
 
-from hexgate.cli._common import load_spec
+from hexgate.cli._common import (
+    add_attributes_schema_flag,
+    load_attributes_schema,
+    load_spec,
+)
 from hexgate.cli.register.register import register_agent, register_tree
+from hexgate.cloud.client import HexgateError
 
 if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
@@ -75,6 +81,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
             "string or a path to a .md / .txt / .jinja file (loaded as text)."
         ),
     )
+    add_attributes_schema_flag(parser, other_command="serve")
     parser.add_argument(
         "--register-subagents",
         dest="register_subagents",
@@ -112,6 +119,13 @@ def main(args: argparse.Namespace) -> int:
         if args.system_prompt is not None
         else None
     )
+    try:
+        attributes_schema = load_attributes_schema(
+            getattr(args, "attributes_schema", None)
+        )
+    except HexgateError as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        return 1
 
     if getattr(args, "register_subagents", False):
         register_tree(
@@ -120,6 +134,7 @@ def main(args: argparse.Namespace) -> int:
             tools=tools,
             model=args.model,
             system_prompt=system_prompt,
+            attributes_schema=attributes_schema,
             force=getattr(args, "force", False),
         )
     else:
@@ -129,6 +144,7 @@ def main(args: argparse.Namespace) -> int:
             tools=tools,
             model=args.model,
             system_prompt=system_prompt,
+            attributes_schema=attributes_schema,
         )
     return 0
 
