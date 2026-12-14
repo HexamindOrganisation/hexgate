@@ -72,7 +72,7 @@ def _set_state(demo: demos.Demo, state: str, take: str | None) -> None:
         if demos.app_post(demo, "/api/admin/reset"):
             ui.ok("app state reset (services, chats)")
     elif state != "after":
-        raise SystemExit(f"unknown scene state {state!r} in {demo.src / 'demo.toml'}")
+        raise SystemExit(f"unknown scene state {state!r} in {demo.home / 'demo.toml'}")
 
 
 def _encode(raw: str, out: Path) -> None:

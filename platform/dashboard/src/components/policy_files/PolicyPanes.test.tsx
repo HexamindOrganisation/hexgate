@@ -1,14 +1,15 @@
 /**
  * PolicyPanes tests — the grid measures itself and keeps the editor its
  * floor: a stored width too wide for the window is shown narrower, and the
- * stored width is left as it was.
+ * stored width is left as it was. The tree resizes from its right edge and
+ * folds to a rail, keeping its width for when it unfolds.
  */
 
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import { EDITOR_MIN_WIDTH, INSPECTOR_WIDTH, useUi } from "@/lib/ui";
+import { EDITOR_MIN_WIDTH, INSPECTOR_WIDTH, TREE_WIDTH, useUi } from "@/lib/ui";
 import { PolicyPanes } from "./PolicyPanes";
 
 /** A fake ResizeObserver over a grid `width` px wide; the returned function
@@ -39,7 +40,16 @@ function renderPanes() {
   render(
     <PolicyPanes tree={<p>tree</p>} editor={<p>editor</p>} inspector={null} />,
   );
-  return screen.getByRole("separator");
+  return screen.getByRole("separator", { name: "Resize inspector" });
+}
+
+const treeHandle = () =>
+  screen.queryByRole("separator", { name: "Resize files" });
+
+function drag(handle: HTMLElement, fromX: number, toX: number) {
+  fireEvent.pointerDown(handle, { button: 0, clientX: fromX });
+  fireEvent.pointerMove(window, { clientX: toX });
+  fireEvent.pointerUp(window);
 }
 
 const inspectorColumn = () =>
@@ -53,6 +63,9 @@ describe("PolicyPanes", () => {
     useUi.setState({
       inspectorWidth: INSPECTOR_WIDTH.default,
       inspectorMaxWidth: INSPECTOR_WIDTH.max,
+      treeWidth: TREE_WIDTH.default,
+      treeMaxWidth: TREE_WIDTH.max,
+      treeCollapsed: false,
       focus: false,
     });
   });
@@ -232,6 +245,144 @@ describe("PolicyPanes", () => {
       expect(inspectorColumn()).toBe(
         `240px minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
       );
+    });
+  });
+
+  describe("the file tree", () => {
+    it("widens on a drag of its right edge, and the inspector measures with it", () => {
+      layoutAt(1200);
+      renderPanes();
+      drag(treeHandle()!, 240, 300);
+      expect(useUi.getState().treeWidth).toBe(300);
+      expect(inspectorColumn()).toBe(
+        `300px minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
+      );
+      expect(useUi.getState().inspectorMaxWidth).toBe(
+        1200 - EDITOR_MIN_WIDTH - 300,
+      );
+    });
+
+    it("holds a drag under the max that leaves the editor and the inspector their floors", () => {
+      layoutAt(1000);
+      renderPanes();
+      const treeMax = 1000 - EDITOR_MIN_WIDTH - INSPECTOR_WIDTH.min;
+      drag(treeHandle()!, 240, 2000);
+      expect(useUi.getState().treeWidth).toBe(treeMax);
+      expect(treeHandle()).toHaveAttribute("aria-valuemax", String(treeMax));
+    });
+
+    it("puts its handle beside the editor, off the tree's scrollbar", () => {
+      layoutAt(1500);
+      renderPanes();
+      const column = treeHandle()!.parentElement!;
+      expect(column).toContainElement(screen.getByText("editor"));
+      expect(column).not.toContainElement(screen.getByText("tree"));
+    });
+
+    it("resets its width on a double-click", () => {
+      useUi.setState({ treeWidth: 400 });
+      layoutAt(1500);
+      renderPanes();
+      fireEvent.doubleClick(treeHandle()!);
+      expect(useUi.getState().treeWidth).toBe(TREE_WIDTH.default);
+    });
+
+    it("folds to a rail with no handle, and the rail unfolds it at the width it had", () => {
+      useUi.setState({ treeWidth: 320, treeCollapsed: true });
+      layoutAt(1500);
+      renderPanes();
+      expect(inspectorColumn()).toBe(
+        `40px minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
+      );
+      expect(screen.getByText("tree")).not.toBeVisible();
+      expect(treeHandle()).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Show the files" }));
+      expect(useUi.getState().treeCollapsed).toBe(false);
+      expect(inspectorColumn()).toBe(
+        `320px minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
+      );
+      expect(screen.getByText("tree")).toBeVisible();
+    });
+
+    it("shows a rail when folded on a laptop too", () => {
+      useUi.setState({ treeCollapsed: true });
+      vi.stubGlobal("innerWidth", 1280);
+      layoutAt(1200);
+      renderPanes();
+      expect(
+        screen.getByRole("button", { name: "Show the files" }),
+      ).toHaveAttribute("title", "Show the files");
+    });
+
+    it("has no handle in Focus, and its rail there leaves Focus unfolded", () => {
+      useUi.setState({ treeCollapsed: true, focus: true });
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      renderPanes();
+      expect(treeHandle()).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Show the files" }));
+      expect(useUi.getState().focus).toBe(false);
+      expect(useUi.getState().treeCollapsed).toBe(false);
+      expect(treeHandle()).toBeInTheDocument();
+    });
+  });
+
+  describe("keyboard focus across a fold", () => {
+    /** A tree whose header button folds it, as FileTree's does. */
+    function renderWithToggle() {
+      render(
+        <PolicyPanes
+          tree={
+            <button
+              data-tree-toggle
+              onClick={() => useUi.getState().setTreeCollapsed(true)}
+            >
+              Hide the files
+            </button>
+          }
+          editor={<p>editor</p>}
+          inspector={null}
+        />,
+      );
+    }
+    const hide = () => screen.getByRole("button", { name: "Hide the files" });
+    const rail = () => screen.getByRole("button", { name: "Show the files" });
+
+    beforeEach(() => {
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+    });
+
+    it("moves to the rail on a fold, and back to the hide button on unfold", () => {
+      renderWithToggle();
+      hide().focus();
+      fireEvent.click(hide());
+      expect(rail()).toHaveFocus();
+      fireEvent.click(rail());
+      expect(hide()).toHaveFocus();
+    });
+
+    it("lands on the hide button when the rail leaves Focus", () => {
+      useUi.setState({ focus: true });
+      renderWithToggle();
+      rail().focus();
+      fireEvent.click(rail());
+      expect(hide()).toHaveFocus();
+    });
+
+    it("takes no focus for a fold restored on load", () => {
+      useUi.setState({ treeCollapsed: true });
+      renderWithToggle();
+      expect(document.body).toHaveFocus();
+    });
+
+    it("takes no focus when Focus mode starts or ends on its own", () => {
+      renderWithToggle();
+      act(() => useUi.getState().setFocus(true));
+      expect(document.body).toHaveFocus();
+      act(() => useUi.getState().setFocus(false));
+      expect(document.body).toHaveFocus();
     });
   });
 });

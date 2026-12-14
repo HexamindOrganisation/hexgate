@@ -35,6 +35,7 @@ from kit.paths import (
     ASSISTANT_RESOURCE_URL,
     ASSISTANT_URL,
     COLLECTOR_PORT,
+    COLLECTOR_URL,
     ENV_FILE,
     MCP_PORT,
     MCP_RESOURCE_URL,
@@ -544,7 +545,7 @@ def up() -> None:
             REPO / "platform/api",
             {**env, "DATABASE_URL": POSTGRES_DSN},
         )
-    if procs.wait_http("collector", f"http://localhost:{COLLECTOR_PORT}", 60):
+    if procs.wait_http("collector", COLLECTOR_URL, 60):
         ui.ok(f"audit pipeline    collector :{COLLECTOR_PORT} + enricher")
 
 

@@ -6,7 +6,7 @@
  * collapse survives a reload.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   EDITOR_MIN_WIDTH,
@@ -14,6 +14,9 @@ import {
   inspectorMaxFor,
   selectInspectorWidth,
   selectSidebarCollapsed,
+  selectTreeWidth,
+  TREE_WIDTH,
+  treeMaxFor,
   useUi,
 } from "@/lib/ui";
 
@@ -28,10 +31,14 @@ describe("useUi", () => {
       quickstartStep: 0,
       inspectorWidth: INSPECTOR_WIDTH.default,
       inspectorMaxWidth: INSPECTOR_WIDTH.max,
+      treeWidth: TREE_WIDTH.default,
+      treeMaxWidth: TREE_WIDTH.max,
+      treeCollapsed: false,
     });
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     window.localStorage.clear();
   });
 
@@ -134,5 +141,57 @@ describe("useUi", () => {
     useUi.getState().setInspectorWidth(512);
     const state = JSON.parse(window.localStorage.getItem("hexgate-ui")!).state;
     expect(state.inspectorWidth).toBe(512);
+  });
+
+  it("clamps the tree's width to its bounds and the current max", () => {
+    const { setTreeWidth, setTreeMaxWidth } = useUi.getState();
+    setTreeWidth(0);
+    expect(useUi.getState().treeWidth).toBe(TREE_WIDTH.min);
+    setTreeWidth(10_000);
+    expect(useUi.getState().treeWidth).toBe(TREE_WIDTH.max);
+    setTreeMaxWidth(300);
+    setTreeWidth(10_000);
+    // At the shown cap already: the wider stored width is kept.
+    expect(useUi.getState().treeWidth).toBe(TREE_WIDTH.max);
+    expect(selectTreeWidth(useUi.getState())).toBe(300);
+  });
+
+  it("derives the tree's max with the editor and the inspector at their floors", () => {
+    expect(treeMaxFor(2000)).toBe(TREE_WIDTH.max);
+    expect(treeMaxFor(1000)).toBe(
+      1000 - EDITOR_MIN_WIDTH - INSPECTOR_WIDTH.min,
+    );
+    expect(treeMaxFor(600)).toBe(TREE_WIDTH.min);
+  });
+
+  it("keeps the tree's width while it is folded", () => {
+    useUi.getState().setTreeWidth(320);
+    useUi.getState().setTreeCollapsed(true);
+    useUi.getState().setTreeCollapsed(false);
+    expect(useUi.getState().treeWidth).toBe(320);
+  });
+
+  it("persists the tree's width and folded state", () => {
+    useUi.getState().setTreeWidth(300);
+    useUi.getState().setTreeCollapsed(true);
+    const state = JSON.parse(window.localStorage.getItem("hexgate-ui")!).state;
+    expect(state.treeWidth).toBe(300);
+    expect(state.treeCollapsed).toBe(true);
+    expect(state).not.toHaveProperty("treeMaxWidth");
+  });
+
+  it("still folds the tree when storage refuses the write", () => {
+    vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    expect(() => useUi.getState().setTreeCollapsed(true)).not.toThrow();
+    expect(useUi.getState().treeCollapsed).toBe(true);
+  });
+
+  it("clears its storage without throwing when storage refuses", () => {
+    vi.spyOn(window.localStorage, "removeItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    expect(() => useUi.persist.clearStorage()).not.toThrow();
   });
 });

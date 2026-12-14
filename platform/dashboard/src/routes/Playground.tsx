@@ -28,6 +28,7 @@ import {
 } from "@/components/playground/PresentationControls";
 import { SessionSettings } from "@/components/playground/SessionSettings";
 import { usePresentMode } from "@/lib/present";
+import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { DocsLink } from "@/components/DocsLink";
 import { DOC_PATHS } from "@/lib/docs";
 import { api, type AgentRead } from "@/lib/api";
@@ -222,14 +223,15 @@ export function PlaygroundLive({
       className={cn(
         "relative flex flex-col overflow-hidden bg-background",
         // Embedded in a hub tab: a bounded, bordered panel (shrinks on short
-        // viewports). Standalone: the full-screen surface that breaks out of
-        // the page padding. The --pg-* vars cap the approval pile and empty
-        // state relative to whichever surface this is, so a tall viewport's
-        // 45vh can't overflow the ~640px panel and clip the composer.
+        // viewports). Standalone: the surface that fills the shell's main
+        // under its banners, breaking out of the page padding (the whole
+        // window in present mode, which has no shell). The --pg-* vars cap the
+        // approval pile and empty state relative to whichever surface this is,
+        // so a tall viewport's 45vh can't overflow the ~640px panel and clip
+        // the composer.
         embedded
           ? "h-[min(640px,72vh)] rounded-xl border border-border [--pg-approvals-cap:min(14rem,30vh)] [--pg-empty-min:12rem]"
-          : "h-screen [--pg-approvals-cap:45vh] [--pg-empty-min:50vh]",
-        !present && !embedded && "-mx-8 -my-6",
+          : `${present ? "h-screen" : FULL_BLEED_PAGE} [--pg-approvals-cap:45vh] [--pg-empty-min:50vh]`,
       )}
     >
       <GooFilter />

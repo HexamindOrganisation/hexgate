@@ -1,11 +1,16 @@
 /**
- * A drag handle for a pane's left edge. It holds no width of its own: the
+ * A drag handle on one edge of a pane. It holds no width of its own: the
  * caller passes the width and bounds in and gets each wanted width back
  * through `onResize` (a double-click through `onReset`), so the caller can
  * also set the width without a drag.
  *
- * The handle is on the pane's LEFT edge, so moving it left widens the pane:
- * a drag to the left and ArrowLeft both grow the width.
+ * Moving the handle away from the pane widens it: on a LEFT edge a drag to
+ * the left and ArrowLeft grow the width, on a RIGHT edge a drag to the right
+ * and ArrowRight do.
+ *
+ * It always sits along its container's left edge: inside the pane for a left
+ * edge, inside the pane's right-hand neighbour for a right edge. A pane's
+ * scrollbar is on its right, so the handle never covers one.
  */
 
 import { cn } from "@/lib/utils";
@@ -14,6 +19,10 @@ import { cn } from "@/lib/utils";
 const KEY_STEP = 16;
 
 interface Props {
+  /** The edge of the pane it resizes; mounted per the note above. */
+  edge: "left" | "right";
+  /** Names the pane for a screen reader, as "Resize <label>". */
+  label: string;
   width: number;
   min: number;
   max: number;
@@ -23,13 +32,18 @@ interface Props {
   onResize: (px: number) => void;
 }
 
-export function InspectorResizeHandle({
+export function PaneResizeHandle({
+  edge,
+  label,
   width,
   min,
   max,
   onResize,
   onReset,
 }: Props) {
+  // +1 when a move to the right widens the pane.
+  const outward = edge === "right" ? 1 : -1;
+
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -45,7 +59,7 @@ export function InspectorResizeHandle({
     const opts = { signal: listening.signal };
     window.addEventListener(
       "pointermove",
-      (ev) => onResize(startWidth + startX - ev.clientX),
+      (ev) => onResize(startWidth + outward * (ev.clientX - startX)),
       opts,
     );
     window.addEventListener("pointerup", end, opts);
@@ -59,8 +73,8 @@ export function InspectorResizeHandle({
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     const step = e.shiftKey ? KEY_STEP * 4 : KEY_STEP;
     const next: Record<string, number> = {
-      ArrowLeft: width + step,
-      ArrowRight: width - step,
+      ArrowLeft: width - outward * step,
+      ArrowRight: width + outward * step,
       Home: min,
       End: max,
     };
@@ -73,7 +87,7 @@ export function InspectorResizeHandle({
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize inspector"
+      aria-label={`Resize ${label}`}
       aria-valuenow={width}
       aria-valuemin={min}
       aria-valuemax={max}
@@ -83,10 +97,10 @@ export function InspectorResizeHandle({
       onKeyDown={onKeyDown}
       onDoubleClick={onReset}
       className={cn(
-        // A 6px hit area along the pane's left edge (inside it: the pane
-        // clips overflow); the line it shows on hover or focus sits just
-        // inside the pane's border. z-20 keeps it above the Grid view's
-        // sticky z-10 header cells.
+        // A 6px hit area along the container's left edge (inside it: the
+        // columns clip overflow); the line it shows on hover or focus sits
+        // just beside the border between the columns. z-20 keeps it above
+        // the Grid view's sticky z-10 header cells.
         // touch-none: a touch or pen drag resizes instead of panning.
         "absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize touch-none",
         "after:absolute after:inset-y-0 after:left-0 after:w-0.5 after:transition-colors",

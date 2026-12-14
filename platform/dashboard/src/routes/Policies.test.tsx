@@ -19,6 +19,7 @@ import userEvent from "@testing-library/user-event";
 
 import { PoliciesPage } from "./Policies";
 import { useActive } from "@/lib/active";
+import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { useUi } from "@/lib/ui";
 import { resetAssistant } from "@/lib/assistant";
 import { makeQueryClient, renderWithProviders } from "@/test/render";
@@ -128,6 +129,16 @@ describe("PoliciesPage", () => {
     renderWithProviders(<PoliciesPage />);
     await waitFor(() => expect(screen.getByText("active")).toBeInTheDocument());
     expect(screen.getAllByText("policy.yaml").length).toBeGreaterThan(0);
+  });
+
+  // jsdom has no layout, so this pins the class contract: h-screen here made
+  // the page a banner-height taller than the space under the shell's banners.
+  it("fills the shell's main under the banners, not the window height", async () => {
+    const { container } = renderWithProviders(<PoliciesPage />);
+    await waitFor(() => expect(screen.getByText("active")).toBeInTheDocument());
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className).toContain(FULL_BLEED_PAGE);
+    expect(root).not.toHaveClass("h-screen");
   });
 
   it("opens on the agent a hub link names", async () => {
@@ -371,6 +382,152 @@ describe("PoliciesPage", () => {
         expect(screen.getByLabelText("policy editor")).toHaveValue(P2_POLICY),
       { timeout: 3000 },
     );
+  });
+});
+
+describe("PoliciesPage on a classic project", () => {
+  const OWN = "version: 1\n# support_bot's own policy\n";
+
+  function agent(name: string, policy_yaml: string) {
+    return {
+      id: `a-${name}`,
+      name,
+      agent_yaml: `name: ${name}\n`,
+      policy_yaml,
+      system_md: "",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+  }
+
+  function classicRoutes(): Record<string, unknown> {
+    return {
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy-files`]: [],
+      [`/v1/projects/${PID}/agents`]: [
+        agent("support_bot", OWN),
+        agent("admin_bot", "version: 1\n"),
+      ],
+    };
+  }
+
+  beforeEach(() => {
+    act(() => {
+      useActive.setState({ activeOrgId: ORG.id, activeProjectId: PID });
+    });
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("lists the agents' own policies, and opens one read only", async () => {
+    stubFetch(classicRoutes());
+    renderWithProviders(<PoliciesPage />);
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "support_bot" },
+        {
+          timeout: 5000,
+        },
+      ),
+    );
+    const editor = screen.getByLabelText("policy editor");
+    expect(editor).toHaveValue(OWN);
+    expect(editor).toHaveAttribute("readonly");
+    expect(screen.getByText(/generated policy, read only/)).toBeInTheDocument();
+    // Its tab is named after the agent (the tree's row says the same on
+    // hover), never by its internal key, with no file's Save.
+    const tab = screen
+      .getAllByTitle("support_bot's own policy")
+      .find((el) => within(el).queryByTitle("Close tab"));
+    expect(tab).toHaveTextContent("support_bot");
+    expect(screen.queryByTitle(/agent:/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
+  });
+
+  /** The group's toggle, named by its title and its dot. */
+  const group = () =>
+    screen.getByRole("button", { name: /Generated policies/ });
+
+  it("marks them enforced, open, on a classic project", async () => {
+    stubFetch(classicRoutes());
+    renderWithProviders(<PoliciesPage />);
+    await screen.findByRole(
+      "button",
+      { name: "support_bot" },
+      {
+        timeout: 5000,
+      },
+    );
+    expect(group()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("img", { name: "Enforced" })).toBeInTheDocument();
+  });
+
+  it("folds them, marked not enforced, once the project has a policy.yaml", async () => {
+    const qc = makeQueryClient();
+    stubFetch(classicRoutes());
+    renderWithProviders(<PoliciesPage />, { client: qc });
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "support_bot" },
+        {
+          timeout: 5000,
+        },
+      ),
+    );
+    act(() =>
+      qc.setQueryData(
+        ["policy-files", PID],
+        [file("policy.yaml", "import: [ caps.yaml ]\n")],
+      ),
+    );
+    await waitFor(() =>
+      expect(group()).toHaveAttribute("aria-expanded", "false"),
+    );
+    expect(
+      screen.getAllByRole("img", { name: "Not enforced" }).length,
+    ).toBeGreaterThan(0);
+    // The open tab stays, as a reference that says it no longer applies.
+    expect(screen.getByText(/Kept as its fallback/)).toBeInTheDocument();
+    // Still there to open by hand.
+    fireEvent.click(group());
+    expect(group()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("claims neither, and shows no classic banner, when the files fail to load", async () => {
+    // An empty list would read as "no policy.yaml": enforced, wrongly.
+    const routes = classicRoutes();
+    delete routes[`/v1/projects/${PID}/policy-files`];
+    stubFetch(routes);
+    renderWithProviders(<PoliciesPage />);
+    await screen.findByRole(
+      "button",
+      { name: /Generated policies/ },
+      { timeout: 5000 },
+    );
+    expect(group()).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("img", { name: /Enforced|Not enforced/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/classic/i)).toBeNull();
+  });
+
+  it("lists them folded on a composed project", async () => {
+    stubFetch({
+      ...classicRoutes(),
+      [`/v1/projects/${PID}/policy-files`]:
+        baseRoutes()[`/v1/projects/${PID}/policy-files`],
+    });
+    renderWithProviders(<PoliciesPage />);
+    await waitFor(() =>
+      expect(screen.getByLabelText("policy editor")).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(group()).toHaveAttribute("aria-expanded", "false"),
+    );
+    expect(
+      screen.getByRole("img", { name: "Not enforced" }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -740,5 +897,66 @@ describe("PoliciesPage after the assistant saves a change", () => {
       expect(screen.getByLabelText("policy editor")).toHaveValue(NEW),
     );
     expect(screen.queryByText("Changed by the assistant")).toBeNull();
+  });
+});
+
+describe("PoliciesPage lints while the file is edited", () => {
+  const SAVED_LINT = "the saved version's lint";
+  const PREVIEW_LINT = "the draft's lint";
+
+  function lint(message: string) {
+    return {
+      code: "unknown-tool",
+      severity: "info",
+      message,
+      source: "policy.yaml",
+      tier: null,
+      tool: null,
+      role: null,
+    };
+  }
+
+  beforeEach(() => {
+    act(() => {
+      useActive.setState({ activeOrgId: ORG.id, activeProjectId: PID });
+    });
+    stubFetch({
+      ...baseRoutes(),
+      [`/v1/projects/${PID}/policy/check`]: {
+        ok: true,
+        lints: [lint(SAVED_LINT)],
+      },
+      [`/v1/projects/${PID}/policy/preview`]: {
+        resolved: { default: { tools: {} } },
+        matrix: null,
+        lints: [lint(PREVIEW_LINT)],
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows the saved version's lints with no edit, the preview's after", async () => {
+    renderWithProviders(<PoliciesPage />);
+    expect(await screen.findByText(SAVED_LINT)).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("policy editor"), {
+      target: { value: "import: [ caps.yaml ]\n# edited\n" },
+    });
+    expect(
+      await screen.findByText(PREVIEW_LINT, {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(SAVED_LINT)).toBeNull();
+  });
+
+  it("shows only the parse error while the draft doesn't parse", async () => {
+    renderWithProviders(<PoliciesPage />);
+    expect(await screen.findByText(SAVED_LINT)).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("policy editor"), {
+      target: { value: "import: [ caps.yaml\n" },
+    });
+    await waitFor(() => expect(screen.queryByText(SAVED_LINT)).toBeNull());
+    expect(screen.queryByText(PREVIEW_LINT)).toBeNull();
   });
 });

@@ -25,7 +25,7 @@ tests/                # hexgate package tests (agents, cli, security, tracing, s
 ## Rules & Constants
 - **Branches:** `{initials}/{type}/{short_description}` (e.g., `vl/feat/web_search`)
 - **Commits:** `type(scope): description` (lowercase, imperative, no period). Scopes: `platform-api`, `platform-scripts`, `dashboard`, `sdk`, `cli`, `clickhouse`, `redpanda`, `collector`, `evals`, `mcp`, `demo`, `assistant`. Types: `feat`, `fix`, `docs`, `build`, `refactor`, `test`.
-- **Envs:** All prefixed with `HEXGATE_`. Never commit private keys.
+- **Envs:** All prefixed with `HEXGATE_`. Exception: a demo app's own settings take the app's prefix (`SHIPYARD_MODEL`, `SHIPYARD_SCENARIO`). Never commit private keys.
 
 ## Agent Instruction Files
 - These files follow [AGENTS.md](https://agents.md). A nested one adds to this file rather than replacing it: Claude loads `platform/api/AGENTS.md` on top of this one once it reads a file under `platform/api/`.

@@ -1,17 +1,21 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  Bot,
   ChevronDown,
   ChevronRight,
   FilePlus,
   FileText,
   FolderPlus,
+  PanelLeftClose,
   Pencil,
   Trash2,
 } from "lucide-react";
 
+import { agentPolicyTab } from "@/lib/agent_policies";
 import { ApiError, type PolicyFileRead } from "@/lib/api";
 import { useDeleteFile } from "@/lib/policy_files";
+import { useUi } from "@/lib/ui";
 import {
   baseName,
   buildFileTree,
@@ -20,6 +24,7 @@ import {
   type TreeNode,
 } from "@/lib/file_tree";
 import { Button } from "@/components/ui/button";
+import { AgentPolicyStatus } from "./AgentPolicyStatus";
 import { cn } from "@/lib/utils";
 
 /**
@@ -43,6 +48,8 @@ export function FileTree({
   projectId,
   canManage,
   dirtyKeys,
+  agents = [],
+  agentPoliciesEnforced = true,
 }: {
   files: PolicyFileRead[];
   emptyFolders: string[];
@@ -59,9 +66,17 @@ export function FileTree({
   projectId: string;
   canManage: boolean;
   dirtyKeys: Set<string>;
+  /** The agents, whose own policies are listed under the files; a click opens
+   * one (`agentPolicyTab`). Empty shows nothing. */
+  agents?: readonly string[];
+  /** Whether those policies apply: true on a classic project, false once a
+   * `policy.yaml` replaces them, null while the files are not known (no dot,
+   * folded). */
+  agentPoliciesEnforced?: boolean | null;
 }) {
   const tree = buildFileTree(files, emptyFolders);
   const del = useDeleteFile(projectId);
+  const collapseTree = useUi((s) => s.setTreeCollapsed);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   // Where an inline new-folder row is open: null = none, "" = at the root, a
@@ -157,28 +172,42 @@ export function FileTree({
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="text-xs font-medium text-muted-foreground">Files</span>
-        {canManage && (
-          <div className="flex items-center gap-0.5">
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-6"
-              title="New folder"
-              onClick={() => startAddFolder()}
-            >
-              <FolderPlus className="size-3.5" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-6"
-              title="New file"
-              onClick={() => startAdd()}
-            >
-              <FilePlus className="size-3.5" />
-            </Button>
-          </div>
-        )}
+        <div className="flex items-center gap-0.5">
+          {canManage && (
+            <>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-6"
+                title="New folder"
+                onClick={() => startAddFolder()}
+              >
+                <FolderPlus className="size-3.5" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-6"
+                title="New file"
+                onClick={() => startAdd()}
+              >
+                <FilePlus className="size-3.5" />
+              </Button>
+            </>
+          )}
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-6"
+            title="Hide the files"
+            aria-label="Hide the files"
+            // Where focus lands when the rail opens the tree again.
+            data-tree-toggle
+            onClick={() => collapseTree(true)}
+          >
+            <PanelLeftClose className="size-3.5" />
+          </Button>
+        </div>
       </div>
       <div
         className="scrollbar-thin flex-1 overflow-y-auto py-1"
@@ -237,6 +266,101 @@ export function FileTree({
             />
           ))
         )}
+        {agents.length > 0 && (
+          <AgentPolicies
+            agents={agents}
+            enforced={agentPoliciesEnforced}
+            selected={selected}
+            onSelect={onSelect}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The agents' own policies, under the files and set apart from them. Open
+ * while they apply (a classic project); once a `policy.yaml` replaces them the
+ * group folds away on its own, still there to open as a reference. Its dot
+ * says which, and why on hover. Read only; a click opens one in a tab. */
+function AgentPolicies({
+  agents,
+  enforced,
+  selected,
+  onSelect,
+}: {
+  agents: readonly string[];
+  enforced: boolean | null;
+  selected: string | null;
+  onSelect: (tab: string) => void;
+}) {
+  // Folds when they stop applying and unfolds when they apply again; in
+  // between, the user opens and closes it as they like. Unknown (the files
+  // not loaded) is folded, with no dot: it claims neither.
+  const [open, setOpen] = useState(enforced === true);
+  const [wasEnforced, setWasEnforced] = useState(enforced);
+  if (wasEnforced !== enforced) {
+    setWasEnforced(enforced);
+    setOpen(enforced === true);
+  }
+  return (
+    <div className="mt-3 border-t border-border pt-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+      >
+        <ChevronRight
+          className={cn(
+            "size-3 shrink-0 transition-transform duration-300 motion-reduce:transition-none",
+            open && "rotate-90",
+          )}
+        />
+        <span className="truncate">Generated policies</span>
+        {enforced !== null && (
+          <AgentPolicyStatus enforced={enforced} className="ml-auto" />
+        )}
+      </button>
+      {/* Folds by its rows' height (grid rows 1fr ↔ 0fr), not a jump. */}
+      <div
+        aria-hidden={!open}
+        inert={!open}
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none",
+          open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+        )}
+      >
+        <div className="overflow-hidden">
+          {agents.map((agent) => {
+            const tab = agentPolicyTab(agent);
+            return (
+              <div
+                key={agent}
+                role="button"
+                tabIndex={0}
+                onClick={() => onSelect(tab)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelect(tab);
+                  }
+                }}
+                title={`${agent}'s own policy`}
+                className={cn(
+                  "flex cursor-pointer items-center gap-1.5 py-1 pr-2 pl-6 text-xs",
+                  selected === tab
+                    ? "bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:text-foreground",
+                  enforced === false && selected !== tab && "opacity-70",
+                )}
+              >
+                <Bot className="size-3 shrink-0" />
+                <span className="truncate">{agent}</span>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

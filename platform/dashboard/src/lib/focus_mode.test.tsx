@@ -9,7 +9,7 @@ import { act, fireEvent, renderHook } from "@testing-library/react";
 import {
   focusDragWidth,
   focusWidth,
-  treeWidth,
+  treeColumn,
   useFocusShortcuts,
   useLaptop,
 } from "@/lib/focus_mode";
@@ -42,11 +42,17 @@ describe("focusDragWidth", () => {
   });
 });
 
-describe("treeWidth", () => {
-  it("is full outside Focus, a rail in Focus, nothing on a laptop", () => {
-    expect(treeWidth(false, true)).toBe(240);
-    expect(treeWidth(true, false)).toBe(40);
-    expect(treeWidth(true, true)).toBe(0);
+describe("treeColumn", () => {
+  it("is the tree's width outside Focus, a rail in Focus, nothing on a laptop", () => {
+    expect(treeColumn(false, true, false, 300)).toBe(300);
+    expect(treeColumn(true, false, false, 300)).toBe(40);
+    expect(treeColumn(true, true, false, 300)).toBe(0);
+  });
+
+  it("is a rail when folded outside Focus, on any screen, and Focus wins", () => {
+    expect(treeColumn(false, false, true, 300)).toBe(40);
+    expect(treeColumn(false, true, true, 300)).toBe(40);
+    expect(treeColumn(true, true, true, 300)).toBe(0);
   });
 });
 

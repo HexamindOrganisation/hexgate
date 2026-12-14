@@ -12,6 +12,9 @@ API_PORT = 8000
 MCP_PORT = 8080
 COLLECTOR_PORT = 4318
 API = f"http://localhost:{API_PORT}"
+# Loopback, like ASSISTANT_URL: "localhost" may try ::1 first.
+COLLECTOR_URL = f"http://127.0.0.1:{COLLECTOR_PORT}"
+OTLP_TRACES_URL = f"{COLLECTOR_URL}/v1/traces"
 POSTGRES_DSN = "postgresql+asyncpg://hexgate:hexgate-dev-password@localhost:5433/hexgate"
 
 ASSISTANT_PORT = 8090  # fixed in platform/assistant/hexgate_assistant/settings.py

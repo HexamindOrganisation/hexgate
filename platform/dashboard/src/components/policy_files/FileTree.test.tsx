@@ -10,7 +10,9 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 
+import { agentPolicyTab } from "@/lib/agent_policies";
 import type { PolicyFileRead } from "@/lib/api";
+import { useUi } from "@/lib/ui";
 import { FileTree } from "./FileTree";
 import { renderWithProviders } from "@/test/render";
 
@@ -51,7 +53,10 @@ function renderTree(props: Partial<Parameters<typeof FileTree>[0]> = {}) {
   return { onSelect, onNewFile, onAddFolder, onRemoveFolder, onRename };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  useUi.setState({ treeCollapsed: false });
+});
 
 describe("FileTree", () => {
   it("nests folders and pins the entry file, showing a dirty dot", () => {
@@ -61,6 +66,14 @@ describe("FileTree", () => {
     expect(screen.getByText("refunds.yaml")).toBeInTheDocument();
     // The dirty file carries an "Unsaved changes" marker.
     expect(screen.getByTitle("Unsaved changes")).toBeInTheDocument();
+  });
+
+  it("folds the tree from its header, for a viewer too", async () => {
+    renderTree({ canManage: false });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Hide the files" }),
+    );
+    expect(useUi.getState().treeCollapsed).toBe(true);
   });
 
   it("selects a file on click", async () => {
@@ -251,5 +264,48 @@ describe("FileTree", () => {
     fireEvent.dragOver(zone, { dataTransfer });
     fireEvent.drop(zone, { dataTransfer });
     expect(onRename).toHaveBeenCalledWith("caps/refunds.yaml", "refunds.yaml");
+  });
+
+  describe("agents' own policies", () => {
+    it("lists them under the files, and opens one on a click or a key", () => {
+      const { onSelect } = renderTree({
+        files: [],
+        agents: ["admin_bot", "support_bot"],
+        selected: agentPolicyTab("support_bot"),
+      });
+      expect(screen.getByText("Generated policies")).toBeInTheDocument();
+      const support = screen.getByRole("button", { name: "support_bot" });
+      expect(support.className).toContain("bg-primary/10");
+      fireEvent.click(screen.getByRole("button", { name: "admin_bot" }));
+      expect(onSelect).toHaveBeenCalledWith(agentPolicyTab("admin_bot"));
+      fireEvent.keyDown(support, { key: "Enter" });
+      expect(onSelect).toHaveBeenCalledWith(agentPolicyTab("support_bot"));
+      onSelect.mockClear();
+      fireEvent.keyDown(support, { key: " " });
+      expect(onSelect).toHaveBeenCalledWith(agentPolicyTab("support_bot"));
+      // Another key opens nothing.
+      onSelect.mockClear();
+      fireEvent.keyDown(support, { key: "a" });
+      expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it("claims neither, folded with no dot, while the files are unknown", () => {
+      renderTree({
+        files: [],
+        agents: ["support_bot"],
+        agentPoliciesEnforced: null,
+      });
+      expect(
+        screen.getByRole("button", { name: /Generated policies/ }),
+      ).toHaveAttribute("aria-expanded", "false");
+      expect(
+        screen.queryByRole("img", { name: /Enforced|Not enforced/ }),
+      ).toBeNull();
+    });
+
+    it("shows nothing with no agent", () => {
+      renderTree();
+      expect(screen.queryByText("Generated policies")).toBeNull();
+    });
   });
 });
