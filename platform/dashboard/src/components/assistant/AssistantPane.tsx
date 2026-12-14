@@ -106,7 +106,9 @@ export function AssistantPane({
   }, [state.messages, active, handingOver]);
 
   // Content that grows after its message, such as a change card's diff once
-  // it loads, is followed too, unless the user has scrolled up to read.
+  // it loads, is followed too, unless the user has scrolled up to read. So is
+  // the transcript itself shrinking under it: the classic banner unfolding
+  // above it (a project blank again), the composer growing below.
   const contentRef = useRef<HTMLDivElement>(null);
   // The content div exists only once there is a message.
   const empty = state.messages.length === 0;
@@ -119,6 +121,7 @@ export function AssistantPane({
       if (atBottomRef.current && !handingOverRef.current) toBottom(el);
     });
     observer.observe(content);
+    observer.observe(el);
     return () => observer.disconnect();
   }, [active, empty]);
 

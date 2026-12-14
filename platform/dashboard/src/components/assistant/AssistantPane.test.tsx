@@ -253,6 +253,42 @@ describe("AssistantPane", () => {
 
     afterEach(() => vi.unstubAllGlobals());
 
+    it("then the transcript stays at the bottom when it shrinks itself", async () => {
+      // The classic banner unfolding above it (a project blank again):
+      // nothing grows inside, the transcript's own box gets shorter.
+      const observed: Element[] = [];
+      let height = 1000;
+      let client = 300;
+      stubTurns([sseResponse({ type: "RUN_FINISHED" })]);
+      const { container } = renderWithProviders(
+        <AssistantPane projectId="p1" editor={EDITOR} />,
+      );
+      const transcript = transcriptOf(container);
+      Object.defineProperty(transcript, "scrollHeight", { get: () => height });
+      Object.defineProperty(transcript, "clientHeight", { get: () => client });
+      const callbacks: (() => void)[] = [];
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(cb: () => void) {
+            callbacks.push(cb);
+          }
+          observe(el: Element) {
+            observed.push(el);
+          }
+          disconnect() {}
+        },
+      );
+      await ask("hi");
+      await waitFor(() => expect(observed).toContain(transcript));
+      transcript.scrollTop = 1000;
+      // Shorter by the banner: the bottom moves down.
+      height = 1040;
+      client = 260;
+      act(() => callbacks.forEach((cb) => cb()));
+      expect(transcript.scrollTop).toBe(1040);
+    });
+
     it("then the transcript follows it to the bottom", async () => {
       stubTurns([CHANGE_TURN()]);
       const { container } = renderWithProviders(
