@@ -12,7 +12,7 @@ import { DocsLink } from "@/components/DocsLink";
 import { RANGE_LABEL } from "@/lib/date-range";
 import { formatAbsolute, formatRelative, pluralise } from "@/lib/format";
 
-/** The window the section reads. C5's default; one constant for the query
+/** The window the section reads: the endpoint's default. One constant for the query
  * key, the request and the copy. */
 export const CONTEXT_ATTRIBUTES_WINDOW: AuditWindow = "7d";
 const WINDOW_LABEL = `last ${RANGE_LABEL[CONTEXT_ATTRIBUTES_WINDOW]}`;
