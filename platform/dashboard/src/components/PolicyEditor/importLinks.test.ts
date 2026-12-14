@@ -19,6 +19,7 @@ import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 import { importFacts, type ImportFacts } from "@/lib/imports";
 import {
   importCompletions,
+  importDiagnostics,
   importItemAt,
   importLinks,
   importRefs,
@@ -541,11 +542,38 @@ description: caps/read.yaml
       "caps/read.yaml",
       "caps/refund.yaml#billing",
     ]);
+    // The reason is a lint (importDiagnostics); the mark says how to open.
     expect(missing.map((e) => e.getAttribute("title"))).toEqual([
-      "No file at caps/x.yaml",
-      "teams/ops.yaml declares agents:, and only leaf files can be imported" +
-        " · Ctrl+click to open teams/ops.yaml",
+      null,
+      "Ctrl+click to open teams/ops.yaml",
     ]);
+  });
+
+  it("lints each refused entry as an error, with its reason", () => {
+    const v = mount();
+    const diagnostics = importDiagnostics(v.state);
+    expect(
+      diagnostics.map((d) => [
+        v.state.sliceDoc(d.from, d.to),
+        d.severity,
+        d.message,
+      ]),
+    ).toEqual([
+      ["caps/x.yaml", "error", "No file at caps/x.yaml"],
+      [
+        "teams/ops.yaml",
+        "error",
+        "teams/ops.yaml declares agents:, and only leaf files can be imported",
+      ],
+    ]);
+    // With a copy button, as the server's lints.
+    const rendered = diagnostics[0].renderMessage!(v) as HTMLElement;
+    expect(rendered.querySelector("button.cm-diagnosticCopy")).not.toBeNull();
+  });
+
+  it("lints nothing before it knows the open file", () => {
+    const state = EditorState.create({ doc: DOC, extensions: importLinks });
+    expect(importDiagnostics(state)).toEqual([]);
   });
 
   it("keeps the links with an empty entry in a list", () => {

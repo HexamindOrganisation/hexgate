@@ -14,6 +14,40 @@ from pydantic import ValidationError
 from hexgate.security.compose.grammar import Entry
 from hexgate.security.modules import LinkError
 
+# Keys that only the composed format has at the top level, and the keys of one of
+# its agent bodies. A single-file policy's `agents:` entry is a reach rule (mode,
+# via, constraints), so these never appear there.
+_COMPOSED_TOP_KEYS = frozenset({"boundary", "reach", "mcp", "import", "export"})
+_COMPOSED_AGENT_KEYS = frozenset(
+    {
+        "roles",
+        "tools",
+        "boundary",
+        "reach",
+        "mcp",
+        "import",
+        "admission",
+        "skills",
+        "guards",
+        "usage",
+    }
+)
+
+
+def is_composed(payload: dict) -> bool:
+    """Whether a parsed policy document is in the composed format rather than the
+    single-file one. A document valid in both (``version`` and top-level
+    ``tools`` only) reads as single-file, where it means the same thing."""
+    if _COMPOSED_TOP_KEYS & payload.keys():
+        return True
+    agents = payload.get("agents")
+    if not isinstance(agents, dict):
+        return False
+    return any(
+        isinstance(body, dict) and _COMPOSED_AGENT_KEYS & body.keys()
+        for body in agents.values()
+    )
+
 
 def parse_entry(text: str, *, source: str = "policy.yaml") -> Entry:
     """Parse one policy document's text into an :class:`Entry`."""

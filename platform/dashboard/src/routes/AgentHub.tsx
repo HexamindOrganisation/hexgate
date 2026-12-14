@@ -68,7 +68,9 @@ import {
 import { ResolvedGrid } from "@/components/policy_files/InspectorTabs";
 import { DetailDrawer } from "@/components/audit/drawer";
 import { EventsTable } from "@/components/audit/pieces";
+import { CONTEXT_ATTRIBUTES_WINDOW } from "@/components/agents/ContextAttributes";
 import { ManifestView } from "@/components/agents/ManifestView";
+import { PolicyEditor } from "@/components/PolicyEditor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -496,10 +498,30 @@ export function AgentOverviewTab() {
  * sub-agents it reaches. */
 export function AgentResourcesTab() {
   const ctx = useOutletContext<HubContext>();
+  const { projectId } = useProjectScoped();
+  // In the tab, not the hub: only Resources shows it, so the other tabs don't
+  // pay for the scan. No polling: it's a 7-day aggregate.
+  const history = useQuery({
+    queryKey: [
+      "audit",
+      "context-attributes",
+      projectId,
+      ctx.agent.name,
+      { window: CONTEXT_ATTRIBUTES_WINDOW },
+    ],
+    enabled: !!projectId,
+    queryFn: () =>
+      api.getContextAttributes(
+        ctx.agent.name,
+        CONTEXT_ATTRIBUTES_WINDOW,
+        projectId!,
+      ),
+  });
   return (
     <ManifestView
       agent={ctx.agent}
       roleModes={ctx.roleModes}
+      observedAttributes={{ history: history.data, error: history.isError }}
       reaches={
         <ReachesSection
           subAgents={ctx.subAgents}
@@ -981,6 +1003,10 @@ function graphPlaceholder(
   return `Nothing in the policy maps roles, tools or reach to ${name} yet.`;
 }
 
+/** A read-only editor's onChange: stable, so CodeMirror isn't reconfigured
+ * on every render (see `PolicyEditor`). */
+const noop = () => {};
+
 function Placeholder({ children }: { children: React.ReactNode }) {
   return (
     <div className="grid h-40 place-items-center border-t border-border px-6 text-center text-meta text-muted-foreground">
@@ -1007,9 +1033,21 @@ function ClassicPolicy({ agent }: { agent: string }) {
         own policy file, with no composed roles × tools grid.
       </div>
       {q.data ? (
-        <pre className="max-h-[440px] overflow-auto px-4 py-3 font-mono text-[12px] text-foreground">
-          {q.data.policy_yaml.trim() || "# empty policy"}
-        </pre>
+        q.data.policy_yaml.trim() ? (
+          // The policy editor, read only: highlighted and numbered as on the
+          // Policies page, the text as stored (its line numbers too), as
+          // tall as it needs up to 440px.
+          <PolicyEditor
+            value={q.data.policy_yaml}
+            onChange={noop}
+            readOnly
+            maxHeight="440px"
+          />
+        ) : (
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+            Its policy is empty, so every tool call is denied.
+          </p>
+        )
       ) : (
         <p className="px-4 py-6 text-center text-sm text-muted-foreground">
           {q.isError ? "Couldn't load its policy file." : "Loading policy…"}

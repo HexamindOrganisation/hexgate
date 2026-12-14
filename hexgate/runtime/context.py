@@ -10,8 +10,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
+from enum import Enum
+from typing import Any
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    RootModel,
+    field_validator,
+)
 
 from hexgate.runtime.workspace import Workspace
 
@@ -57,6 +66,17 @@ def reset_current_tool_use_context(token: Token[ToolUseContext | None]) -> None:
 
 
 ContextAttributeValue = str | int | bool | list[str]
+_SEQUENCE_TYPES = (list, tuple, set, frozenset)
+
+
+def _enum_values(value: Any) -> Any:
+    """Replace enum members with their values, so ``Clearance.LOW`` reaches policy as ``1``,
+    not as the ``'1'`` the ``str`` branch of :data:`ContextAttributeValue` would coerce it to."""
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, _SEQUENCE_TYPES):
+        return [_enum_values(item) for item in value]
+    return value
 
 
 class HexgateContext(BaseModel):
@@ -74,10 +94,10 @@ class HexgateContext(BaseModel):
     * policy selection     -> ``user_roles`` (every role is evaluated; access is
       granted iff any of them grants it)
     * token lifetime       -> ``ttl_seconds`` (feeds attenuation, never policy)
-    * ABAC filter surface  -> ``attributes`` (feeds the ``ctx.*`` constraint
-      namespace; untrusted/spoofable — same trust tier as ``user_roles``, since
-      both are read from this contextvar rather than a verified token. A future
-      signed tier will let declared keys be token-verified.)
+    * ABAC filter surface  -> ``attributes`` (a dict, or a Pydantic model dumped to
+      one; feeds the ``ctx.*`` constraint namespace; untrusted/spoofable — same trust
+      tier as ``user_roles``, since both are read from this contextvar rather than a
+      verified token. A future signed tier will let declared keys be token-verified.)
 
     Two invocation styles, same machinery underneath:
 
@@ -102,6 +122,8 @@ class HexgateContext(BaseModel):
     can still wrap with ``asyncio.run(...)``.
     """
 
+    model_config = ConfigDict(validate_assignment=True)
+
     user_id: str
     user_roles: list[str] = Field(
         default_factory=list,
@@ -116,10 +138,30 @@ class HexgateContext(BaseModel):
     attributes: dict[str, ContextAttributeValue] = Field(
         default_factory=dict,
         description=(
-            "Caller attributes for ABAC ctx.* filtering. Untrusted (spoofable, "
-            "same tier as user_roles) until the signed tier verifies them."
+            "Caller attributes for ABAC ctx.* filtering: a dict, or a Pydantic model "
+            "dumped to one on construction or assignment. Untrusted (spoofable, same tier as "
+            "user_roles) until the signed tier verifies them."
         ),
     )
+
+    @field_validator("attributes", mode="before")
+    @classmethod
+    def _dump_attributes_model(cls, value: Any) -> Any:
+        """A model bag is reduced to the dict a plain bag would give: declared fields only,
+        keyed by field name, with ``None``-valued fields dropped and enum members as values."""
+        if isinstance(value, RootModel):
+            raise ValueError(
+                f"{type(value).__name__} is a RootModel, which declares no attribute fields; "
+                "pass a BaseModel with one field per attribute, or a dict"
+            )
+        if isinstance(value, BaseModel):
+            dumped = value.model_dump(
+                by_alias=False,
+                exclude_none=True,
+                include=set(type(value).model_fields),
+            )
+            return {key: _enum_values(item) for key, item in dumped.items()}
+        return value
 
     # Stack of shadowed values (supports nested scopes). We save/restore via
     # set() rather than reset(token): async-generator finalizers run __aexit__

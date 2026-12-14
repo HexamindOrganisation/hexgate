@@ -46,8 +46,11 @@ function stubSize(el: HTMLElement) {
 function scrolledUp(container: HTMLElement): HTMLElement {
   const el = transcriptOf(container);
   stubSize(el);
-  el.scrollTop = 0;
-  fireEvent.scroll(el);
+  // From the bottom, where a browser reports it first, up to the top.
+  for (const top of [900, 0]) {
+    el.scrollTop = top;
+    fireEvent.scroll(el);
+  }
   return el;
 }
 
@@ -183,9 +186,10 @@ describe("AssistantPane", () => {
           disconnect() {}
         },
       );
-      return (next: number) => {
+      /** `report: false` changes the height before the browser reports it. */
+      return (next: number, report = true) => {
         height = next;
-        act(() => callbacks.forEach((cb) => cb()));
+        if (report) act(() => callbacks.forEach((cb) => cb()));
       };
     }
 
@@ -221,6 +225,15 @@ describe("AssistantPane", () => {
     });
 
     it("then a user who scrolled up stays where they are", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 0);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(0);
+    });
+
+    /** The transcript at the bottom after a turn, its content still
+     * reporting resizes. */
+    async function atBottomAfterTurn() {
       stubTurns([CHANGE_TURN()]);
       const { container } = renderWithProviders(
         <AssistantPane projectId="p1" editor={EDITOR} />,
@@ -229,10 +242,140 @@ describe("AssistantPane", () => {
       const grow = observeResizes(transcript);
       await ask("lower it");
       await screen.findByText("Lower the cap");
-      transcript.scrollTop = 0;
+      await waitFor(() => expect(transcript.scrollTop).toBe(1000));
+      // jsdom neither clamps scrollTop nor reports the scroll: the browser
+      // stops at the bottom (1000 - 100) and does.
+      scrollTo(transcript, 900);
+      return { transcript, grow };
+    }
+
+    function scrollTo(transcript: HTMLElement, top: number) {
+      transcript.scrollTop = top;
+      fireEvent.scroll(transcript);
+    }
+
+    it("then a user who starts scrolling up stays where they are", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      // 30 px up, still close to the bottom; then a code block above is laid
+      // out as it nears the viewport, and the content changes height.
+      scrollTo(transcript, 870);
+      grow(1003);
+      expect(transcript.scrollTop).toBe(870);
+    });
+
+    it("then a scroll that keeps the distance to the bottom does not follow again", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 870);
+      // Content above grows by 40 px and the browser moves the view with it
+      // (scroll anchoring): the distance to the bottom is unchanged.
+      grow(1040);
+      scrollTo(transcript, 910);
+      grow(1050);
+      expect(transcript.scrollTop).toBe(910);
+    });
+
+    it("then anchoring by a fraction of a pixel, at a browser zoom, does not follow again", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 870);
+      // Content above grows by 40.4 px; the height reads rounded to 40.
+      grow(1040, false);
+      scrollTo(transcript, 910.4);
+      grow(1050);
+      expect(transcript.scrollTop).toBe(910.4);
+    });
+
+    it("then a user who drags up slowly, under a pixel at a time, stays where they are", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      for (let top = 899.5; top >= 880; top -= 0.5) scrollTo(transcript, top);
+      grow(1003);
+      expect(transcript.scrollTop).toBe(880);
+    });
+
+    it("then it keeps following when content grows before its own scroll is reported", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      // A line lands, and the scroll event of the last follow arrives before
+      // the next follow: scrollTop is unchanged, the gap is one line.
+      grow(1016, false);
       fireEvent.scroll(transcript);
       grow(1400);
-      expect(transcript.scrollTop).toBe(0);
+      expect(transcript.scrollTop).toBe(1400);
+    });
+
+    it("then it keeps following after an overscroll bounce at the bottom", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      // Safari scrolls past the bottom and springs back to it.
+      for (const top of [940, 920, 900]) scrollTo(transcript, top);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(1400);
+    });
+
+    it("then a user who scrolls down, still far from the bottom, stays where they are", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 500);
+      scrollTo(transcript, 700);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(700);
+    });
+
+    it("then a user whose content shrinks past the view is followed again", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 500);
+      // The content below shrinks past the view: the browser clamps it to
+      // the new bottom.
+      grow(550, false);
+      scrollTo(transcript, 450);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(1400);
+    });
+
+    it("then a scroll reported with scrollTop unchanged does not follow again", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 500);
+      // The content below shrinks before a late scroll event is reported.
+      grow(700, false);
+      fireEvent.scroll(transcript);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(500);
+    });
+
+    it("then a user who scrolls down a pixel at a time is followed again within the zone", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 500);
+      // A slow scrollbar drag: 1 px per event, down to 110 px from the bottom.
+      for (let top = 501; top <= 790; top++) scrollTo(transcript, top);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(1400);
+    });
+
+    it("then scroll anchoring after a scroll down and back up does not follow again", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 500);
+      scrollTo(transcript, 850);
+      scrollTo(transcript, 820);
+      // Content above grows by 40 px; the browser moves the view with it.
+      grow(1040, false);
+      scrollTo(transcript, 860);
+      grow(1050);
+      expect(transcript.scrollTop).toBe(860);
+    });
+
+    it("then a user who scrolls down after content landed below is followed again within the zone", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 800);
+      // 50 px land below, reported with scrollTop unchanged.
+      grow(1050, false);
+      fireEvent.scroll(transcript);
+      for (let top = 801; top <= 850; top++) scrollTo(transcript, top);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(1400);
+    });
+
+    it("then a user who scrolls back down near the bottom is followed again", async () => {
+      const { transcript, grow } = await atBottomAfterTurn();
+      scrollTo(transcript, 500);
+      scrollTo(transcript, 850);
+      grow(1400);
+      expect(transcript.scrollTop).toBe(1400);
     });
   });
 
@@ -267,8 +410,11 @@ describe("AssistantPane", () => {
     );
     const transcript = transcriptOf(container);
     stubSize(transcript);
-    transcript.scrollTop = 300;
-    fireEvent.scroll(transcript);
+    // From the bottom, up to 300.
+    for (const top of [900, 300]) {
+      transcript.scrollTop = top;
+      fireEvent.scroll(transcript);
+    }
     rerender(<AssistantPane projectId="p1" editor={EDITOR} active={false} />);
     // The browser resets a hidden element's scroll position.
     transcript.scrollTop = 0;
