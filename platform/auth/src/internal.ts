@@ -114,10 +114,12 @@ export async function upsertProvider(adapter: Adapter, providerId: string, input
       await tx.create({ model: "ssoProvider", data: { providerId, userId: OWNER_USER_ID, ...row } });
       return "ok";
     }
+    // Row first: it takes the provider-row lock a sign-in callback also takes,
+    // so no callback commits a user between the purge and the new issuer.
+    await tx.update({ model: "ssoProvider", where: [{ field: "providerId", value: providerId }], update: row });
     if (previous.issuer !== input.issuer || previous.clientId !== input.clientId) {
       await deleteProviderUsers(tx, providerId);
     }
-    await tx.update({ model: "ssoProvider", where: [{ field: "providerId", value: providerId }], update: row });
     return "ok";
   });
 }
@@ -126,8 +128,8 @@ export async function upsertProvider(adapter: Adapter, providerId: string, input
 export async function deleteProvider(adapter: Adapter, providerId: string): Promise<boolean> {
   return adapter.transaction(async tx => {
     if (!(await findProvider(tx, providerId))) return false;
+    await tx.delete({ model: "ssoProvider", where: [{ field: "providerId", value: providerId }] }); // row lock first, as above
     await deleteProviderUsers(tx, providerId);
-    await tx.delete({ model: "ssoProvider", where: [{ field: "providerId", value: providerId }] });
     return true;
   });
 }

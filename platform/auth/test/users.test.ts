@@ -42,9 +42,11 @@ test("test_when_same_idp_user_signs_in_twice_then_one_user_and_one_account", asy
   expect((await handoffClaims(browser)).idp_sub).toBe(sub);
 });
 
-// Another company's IdP user who sets the victim's address on themselves.
+// Another company's IdP user who sets the victim's address on themselves, and
+// signs in twice: a returning sign-in must not rewrite the stored email.
 test("test_when_another_providers_user_has_the_email_then_both_sign_in", async () => {
   const { name, sub } = await signedIn("sso_users_other", "held");
+  expect(await signIn(new Browser(), "sso_users_other", name)).toBe(`${APP}/sso/complete`);
   const victim = new Browser();
   expect(await signIn(victim, "sso_users", name)).toBe(`${APP}/sso/complete`);
   expect(await handoffClaims(victim)).toMatchObject({ provider_id: "sso_users", idp_sub: sub, email: `${name}@acme.example` });
