@@ -1165,6 +1165,46 @@ describe("PoliciesPage on a project with no policy file", () => {
     });
   });
 
+  it("starts another blank project's prompt empty, never carrying a draft over", async () => {
+    const PID2 = "proj-2";
+    const config = {
+      enabled: true,
+      mode: "read_write",
+      can_write: true,
+      verified: true,
+    };
+    stubFetch({
+      ...baseRoutes(),
+      "/v1/orgs/org-a/projects": [
+        { id: PID, name: "proj-1", org_id: ORG.id },
+        { id: PID2, name: "proj-2", org_id: ORG.id },
+      ],
+      [`/v1/projects/${PID}/policy-files`]: [],
+      [`/v1/projects/${PID}/assistant/config`]: config,
+      [`/v1/projects/${PID2}/policy-files`]: [],
+      [`/v1/projects/${PID2}/assistant/config`]: config,
+    });
+    // Both cached, so the switch shows no loading in between: only the key
+    // keeps project 1's draft out of project 2's prompt.
+    const qc = makeQueryClient();
+    qc.setQueryData(["policy-files", PID2], []);
+    qc.setQueryData(["assistant-config", PID2], config);
+    renderWithProviders(<PoliciesPage />, { client: qc });
+    const box = await screen.findByLabelText(
+      "Message the agent",
+      {},
+      { timeout: 5000 },
+    );
+    await userEvent.type(box, "for project one");
+    expect(box).toHaveValue("for project one");
+
+    act(() => useActive.setState({ activeProjectId: PID2 }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Message the agent")).toHaveValue(""),
+    );
+    expect(screen.getByText("Write your first policy")).toBeInTheDocument();
+  });
+
   it("goes back to the centred prompt on a new chat", async () => {
     stubBlank();
     renderWithProviders(<PoliciesPage />);

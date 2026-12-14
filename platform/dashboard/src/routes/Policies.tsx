@@ -584,6 +584,10 @@ export function PoliciesPage() {
                       />
                     ) : shownBlank ? (
                       <FirstPolicyPrompt
+                        // A draft belongs to its project, as in the chats:
+                        // another blank project starts empty, so Enter can't
+                        // send it there.
+                        key={projectId}
                         projectId={projectId}
                         editor={editorState}
                         onWriteByHand={() => onNewFile(ENTRY_FILE)}
