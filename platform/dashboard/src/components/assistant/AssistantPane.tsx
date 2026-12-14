@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { defaultRehypePlugins, Streamdown } from "streamdown";
 import { Hexagon, RotateCcw } from "lucide-react";
 
@@ -75,8 +75,15 @@ export function AssistantPane({
   // Once a turn has saved a change, the big chat's project has its first
   // file and the panel is about to take the chat over: the big chat holds
   // still rather than jump to what the change brought, and the panel eases
-  // to it (toBottom) as it narrows.
-  const handingOver = wide && state.messages.some((m) => m.turn?.change);
+  // to it (toBottom) as it narrows. Only a change that arrived while this
+  // big chat shows: one already in the chat (its file since deleted, the
+  // project blank again) hands nothing over, and holding still for it would
+  // stop the chat following replies for good. The count it starts from
+  // drops with the chat (New chat), so a new first file still holds it.
+  const changes = state.messages.filter((m) => m.turn?.change).length;
+  const [changesBefore, setChangesBefore] = useState(changes);
+  if (changes < changesBefore) setChangesBefore(changes);
+  const handingOver = wide && changes > changesBefore;
   const handingOverRef = useRef(handingOver);
   useEffect(() => {
     handingOverRef.current = handingOver;

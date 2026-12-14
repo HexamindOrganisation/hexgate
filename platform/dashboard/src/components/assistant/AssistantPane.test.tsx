@@ -485,6 +485,118 @@ describe("AssistantPane", () => {
     expect(screen.getByRole("textbox")).toHaveValue("");
   });
 
+  describe("the big chat (a blank project)", () => {
+    const CHANGE = {
+      type: "CUSTOM",
+      name: "change",
+      value: {
+        change_id: "chg_1",
+        summary: "A first policy.yaml",
+        files: [{ name: "policy.yaml", before_hash: null, after_hash: "h" }],
+        checks: [],
+      },
+    };
+    const say = (delta: string) => [
+      { type: "TEXT_MESSAGE_START" },
+      { type: "TEXT_MESSAGE_CONTENT", delta },
+    ];
+
+    /** Turns answer from `turns` in order, a turn's stream fed by hand when
+     * it is a controller; anything else (the change card's read) is a 404. */
+    function stubChat(turns: (Response | (() => Response))[]) {
+      vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/assistant/token")) {
+          return Response.json({
+            token: "t",
+            expires_at: "x",
+            can_write: true,
+          });
+        }
+        if (url.endsWith("/turns")) {
+          const next = turns.shift();
+          return typeof next === "function"
+            ? next()
+            : (next ?? sseResponse({ type: "RUN_FINISHED" }));
+        }
+        return new Response("not found", { status: 404 });
+      });
+    }
+
+    /** A turn's stream fed by hand. */
+    function liveTurn() {
+      const encoder = new TextEncoder();
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      const response = new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            controller = c;
+          },
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+      const push = (...events: object[]) =>
+        act(async () => {
+          const frames = events.map((e) => `data: ${JSON.stringify(e)}\n\n`);
+          controller.enqueue(encoder.encode(frames.join("")));
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      return { open: () => response, push };
+    }
+
+    const wide = () =>
+      renderWithProviders(
+        <AssistantPane projectId="p1" editor={EDITOR} layout="wide" />,
+      );
+
+    /** The first file written, then deleted: the big chat comes back with
+     * that change still in the chat. */
+    async function blankAgain() {
+      const first = wide();
+      await ask("write it");
+      await screen.findByText("Saved.");
+      first.unmount();
+      return wide();
+    }
+
+    it("follows replies again once its first file is gone", async () => {
+      stubChat([
+        sseResponse(...say("Saved."), CHANGE, { type: "RUN_FINISHED" }),
+        sseResponse(...say("Here."), { type: "RUN_FINISHED" }),
+      ]);
+      const { container } = await blankAgain();
+      const el = transcriptOf(container);
+      stubSize(el);
+      el.scrollTop = 0;
+      await ask("start over");
+      await screen.findByText("Here.");
+      // The old change hands nothing over: the reply is followed.
+      expect(el.scrollTop).toBe(1000);
+    });
+
+    it("holds still for a first file saved after a New chat", async () => {
+      const turn = liveTurn();
+      stubChat([
+        sseResponse(...say("Saved."), CHANGE, { type: "RUN_FINISHED" }),
+        turn.open,
+      ]);
+      const { container } = await blankAgain();
+      await userEvent.click(screen.getByRole("button", { name: /New chat/ }));
+      await ask("write it again");
+      const el = transcriptOf(container);
+      stubSize(el);
+      el.scrollTop = 0;
+      // A change in this chat, though the old one counted before New chat:
+      // the panel takes it over, so the big chat holds still.
+      await turn.push(...say("Saved again."), {
+        ...CHANGE,
+        value: { ...CHANGE.value, change_id: "chg_2" },
+      });
+      expect(screen.getByText("Saved again.")).toBeInTheDocument();
+      expect(el.scrollTop).toBe(0);
+    });
+  });
+
   it("starts a new chat", async () => {
     stubTurns([sseResponse({ type: "RUN_FINISHED" })]);
     renderWithProviders(<AssistantPane projectId="p1" editor={EDITOR} />);
