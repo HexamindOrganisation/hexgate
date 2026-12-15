@@ -188,11 +188,12 @@ routes=("= /v1/traces 7001" "^~ /mcp 7002" "= /.well-known/oauth-protected-resou
         "^~ /v1/assistant/ 7003"
         "= /api/auth/sign-in/sso 7004" "^~ /api/auth/sso/callback/ 7004" "= /api/auth/hexgate/handoff-token 7004"
         "= /api/auth/sign-out 7004" "^~ /v1/auth/sso/ 7000" "~ ^/v1/orgs/[^/]+/sso(/|$) 7000")
-# Locations that answer 404 themselves: the deny-by-default under /api/auth/.
-denies=("^~ /api/auth/")
+# The one location that answers 404 itself: the deny-by-default under /api/auth/.
+deny="^~ /api/auth/"
 while IFS= read -r header; do
     known=""
-    for route in "${routes[@]}" "${denies[@]/%/ deny}"; do
+    [[ "location $deny {" == "$header" ]] && known=1
+    for route in "${routes[@]}"; do
         [[ "location ${route% *} {" == "$header" ]] && known=1
     done
     if [[ -z "$known" ]]; then
@@ -238,22 +239,18 @@ if ! grep -qE '^limit_req zone=hexgate_assistant_prod( |;)' <<<"$assistant_block
 fi
 echo "/v1/assistant/ goes to the assistant, rate-limited, unbuffered, with a 330s read timeout"
 
-for deny in "${denies[@]}"; do
-    if [[ "$(location_block "$deny")" != "return 404;" ]]; then
-        echo "location $deny must hold only 'return 404;' on prod" >&2
-        exit 1
-    fi
-done
+if [[ "$(location_block "$deny")" != "return 404;" ]]; then
+    echo "location $deny must hold only 'return 404;' on prod" >&2
+    exit 1
+fi
 
 # Every SSO route is rate-limited: Better Auth's limiter is off and the api
 # has none, so a route without its zone has no limit at all.
-for route in "${routes[@]}"; do
-    match="${route% *}"
-    case "$match" in
-        *"/api/auth/"*) zone=hexgate_auth_prod ;;
-        *"/sso"*) zone=hexgate_sso_prod ;;
-        *) continue ;;
-    esac
+sso_zones=("= /api/auth/sign-in/sso hexgate_auth_prod" "^~ /api/auth/sso/callback/ hexgate_auth_prod"
+           "= /api/auth/hexgate/handoff-token hexgate_auth_prod" "= /api/auth/sign-out hexgate_auth_prod"
+           "^~ /v1/auth/sso/ hexgate_sso_prod" "~ ^/v1/orgs/[^/]+/sso(/|$) hexgate_sso_prod")
+for entry in "${sso_zones[@]}"; do
+    match="${entry% *}" zone="${entry##* }"
     if ! location_block "$match" | grep -qE "^limit_req zone=$zone( |;)"; then
         echo "location $match is not limited by zone $zone on prod" >&2
         exit 1

@@ -78,69 +78,61 @@ if [[ "$assistant_holders" != "assistant,assistant-db-init" ]]; then
     echo "the assistant's secrets reach '$assistant_holders' (want: assistant,assistant-db-init)" >&2
     fail=1
 fi
-if [[ ",$(holders main-secret-marker)," == *,assistant,* ]]; then
-    echo "the assistant receives a secret of .env.<stage>" >&2
-    fail=1
-fi
 
-# The assistant's whole environment, by name. A key added to the service has
-# to be added here, which is the point: each one is a decision about what the
-# assistant may hold.
-want_env="FORWARDED_ALLOW_IPS,HEXGATE_ASSISTANT_API_URL,HEXGATE_ASSISTANT_MCP_URL,\
+# A service with no env_file: its whole environment, by name, no secret of
+# .env.<stage> but its own, and no volume. A key added to the service has to
+# be added to its list, which is the point: each one is a decision about what
+# the service may hold. (No env_file check as such: `config` merges an
+# env_file into `environment`, which the list pins.)
+isolated() {
+    local svc="$1" want="$2" got
+    got="$(jq -r --arg s "$svc" '.services[$s].environment // {} | keys | join(",")' "$tmp/config.json")"
+    if [[ "$got" != "$want" ]]; then
+        echo "$svc's environment is '$got' (want: '$want')" >&2
+        fail=1
+    fi
+    if [[ ",$(holders main-secret-marker)," == *,"$svc",* ]]; then
+        echo "$svc receives a secret of .env.<stage> that is not its own" >&2
+        fail=1
+    fi
+    if [[ "$(jq -r --arg s "$svc" '.services[$s].volumes // empty | length' "$tmp/config.json")" != "" ]]; then
+        echo "$svc has volumes; it must have none" >&2
+        fail=1
+    fi
+}
+
+# Each <service>:<KEY>=<value> holds: the value reaches the key that reads it,
+# which proves a key is passed through, not only that none leaks.
+receives() {
+    local pair svc kv got
+    for pair in "$@"; do
+        svc="${pair%%:*}" kv="${pair#*:}"
+        got="$(jq -r --arg s "$svc" --arg k "${kv%%=*}" '.services[$s].environment[$k] // ""' "$tmp/config.json")"
+        if [[ "$got" != "${kv#*=}" ]]; then
+            echo "$svc's ${kv%%=*} is '$got' (want: '${kv#*=}')" >&2
+            fail=1
+        fi
+    done
+}
+
+isolated assistant "FORWARDED_ALLOW_IPS,HEXGATE_ASSISTANT_API_URL,HEXGATE_ASSISTANT_MCP_URL,\
 HEXGATE_ASSISTANT_MODEL,HEXGATE_ASSISTANT_OPENROUTER_KEY,HEXGATE_ASSISTANT_POSTGRES_HOST,\
 HEXGATE_ASSISTANT_POSTGRES_PASSWORD,HEXGATE_ASSISTANT_POSTGRES_PORT,\
 HEXGATE_ASSISTANT_RESOURCE_URL,HEXGATE_MCP_RESOURCE_URL,HEXGATE_PUBLIC_URL"
-got_env="$(jq -r '.services.assistant.environment // {} | keys | join(",")' "$tmp/config.json")"
-if [[ "$got_env" != "$want_env" ]]; then
-    echo "the assistant's environment is '$got_env' (want: '$want_env')" >&2
-    fail=1
-fi
-# No env_file check: `config` merges an env_file into `environment`, which
-# the allowlist above already pins.
-if [[ "$(jq -r '.services.assistant.volumes // empty | length' "$tmp/config.json")" != "" ]]; then
-    echo "the assistant has volumes; it must have none" >&2
-    fail=1
-fi
-# The marker reaching the assistant at all proves each key is passed through,
-# not only that none leaks.
-for key in HEXGATE_ASSISTANT_POSTGRES_PASSWORD HEXGATE_ASSISTANT_MODEL HEXGATE_ASSISTANT_OPENROUTER_KEY; do
-    if [[ "$(jq -r --arg k "$key" '.services.assistant.environment[$k] // ""' "$tmp/config.json")" != assistant-secret-marker ]]; then
-        echo "the assistant does not receive $key" >&2
-        fail=1
-    fi
-done
+receives assistant:HEXGATE_ASSISTANT_POSTGRES_PASSWORD=assistant-secret-marker \
+    assistant:HEXGATE_ASSISTANT_MODEL=assistant-secret-marker assistant:HEXGATE_ASSISTANT_OPENROUTER_KEY=assistant-secret-marker
 
-# The auth service, the same way: no env_file, so no secret of .env.<stage>
-# but its own; an exact environment; no volume. Its secrets live in
-# .env.<stage> (the api already holds the superuser password that opens its
-# database), so the check is on what auth receives, not on who else does.
-want_auth_env="HEXGATE_AUTH_DATABASE_URL,HEXGATE_AUTH_INTERNAL_TOKEN,HEXGATE_AUTH_ISSUER,HEXGATE_AUTH_SECRET,PGPASSWORD"
-got_auth_env="$(jq -r '.services.auth.environment // {} | keys | join(",")' "$tmp/config.json")"
-if [[ "$got_auth_env" != "$want_auth_env" ]]; then
-    echo "auth's environment is '$got_auth_env' (want: '$want_auth_env')" >&2
-    fail=1
-fi
-if [[ ",$(holders main-secret-marker)," == *,auth,* ]]; then
-    echo "auth receives a secret of .env.<stage> that is not its own" >&2
-    fail=1
-fi
-if [[ "$(jq -r '.services.auth.volumes // empty | length' "$tmp/config.json")" != "" ]]; then
-    echo "auth has volumes; it must have none" >&2
-    fail=1
-fi
-# Each value reaches the key that reads it; the api gets the token and the
-# same issuer, which it pins as the hand-off's `iss`.
-for pair in auth:PGPASSWORD=auth-db-marker auth:HEXGATE_AUTH_SECRET=auth-secret-marker \
-        auth:HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker api:HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker \
-        auth:HEXGATE_AUTH_ISSUER=https://check.invalid/api/auth api:HEXGATE_AUTH_ISSUER=https://check.invalid/api/auth \
-        api:HEXGATE_AUTH_INTERNAL_URL=http://auth:3000; do
-    svc="${pair%%:*}" kv="${pair#*:}"
-    got="$(jq -r --arg s "$svc" --arg k "${kv%%=*}" '.services[$s].environment[$k] // ""' "$tmp/config.json")"
-    if [[ "$got" != "${kv#*=}" ]]; then
-        echo "$svc's ${kv%%=*} is '$got' (want: '${kv#*=}')" >&2
-        fail=1
-    fi
-done
+# auth's secrets live in .env.<stage> (the api already holds the superuser
+# password that opens its database), so the check is on what auth receives,
+# not on who else does. The api gets the token and the same issuer, which it
+# pins as the hand-off's `iss`.
+isolated auth "HEXGATE_AUTH_DATABASE_URL,HEXGATE_AUTH_INTERNAL_TOKEN,HEXGATE_AUTH_ISSUER,HEXGATE_AUTH_SECRET,PGPASSWORD"
+receives auth:PGPASSWORD=auth-db-marker auth:HEXGATE_AUTH_SECRET=auth-secret-marker \
+    auth:HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker api:HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker \
+    auth:HEXGATE_AUTH_ISSUER=https://check.invalid/api/auth api:HEXGATE_AUTH_ISSUER=https://check.invalid/api/auth \
+    auth:HEXGATE_AUTH_DATABASE_URL=postgres://hexgate_auth@postgres:5432/hexgate_auth \
+    api:HEXGATE_AUTH_INTERNAL_URL=http://auth:3000
+
 # The dev-only trusted origins knob skips Better Auth's SSRF guard; no
 # deployed service may carry it, set or not.
 if grep -q HEXGATE_AUTH_DEV_TRUSTED_ORIGINS "$here/docker-compose.deploy.yml"; then

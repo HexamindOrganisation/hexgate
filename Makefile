@@ -136,7 +136,7 @@ assistant-db-init: postgres-up ## Create the assistant's login and database on l
 	@# The file the deploy stack's assistant-db-init runs; password via env.
 	@HEXGATE_ASSISTANT_POSTGRES_PASSWORD='$(ASSISTANT_POSTGRES_PASSWORD)' \
 		docker exec -i -e HEXGATE_ASSISTANT_POSTGRES_PASSWORD hexgate-postgres \
-		psql -q -v ON_ERROR_STOP=1 -U hexgate -d hexgate < platform/postgres/assistant_db.sql
+		psql -q -v ON_ERROR_STOP=1 -v service=assistant -U hexgate -d hexgate < platform/postgres/service_db.sql
 
 .PHONY: assistant-run
 assistant-run: assistant-db-init ## Run the assistant on :8090 against its database on local Postgres
@@ -167,15 +167,20 @@ AUTH_POSTGRES_PASSWORD ?= hexgate-auth-dev-password
 AUTH_ISSUER ?= http://localhost:3000/api/auth
 AUTH_DEV_TRUSTED_ORIGINS ?=
 
+# Reinstalls only when the lockfile changes; npm ci rewrites this file.
+AUTH_DEPS := platform/auth/node_modules/.package-lock.json
+$(AUTH_DEPS): platform/auth/package-lock.json
+	cd platform/auth && npm ci --no-audit --no-fund --silent
+
 .PHONY: auth-db-init
 auth-db-init: postgres-up ## Create the auth service's login and database on local Postgres (idempotent)
 	@HEXGATE_AUTH_POSTGRES_PASSWORD='$(AUTH_POSTGRES_PASSWORD)' \
 		docker exec -i -e HEXGATE_AUTH_POSTGRES_PASSWORD hexgate-postgres \
-		psql -q -v ON_ERROR_STOP=1 -U hexgate -d hexgate < platform/postgres/auth_db.sql
+		psql -q -v ON_ERROR_STOP=1 -v service=auth -U hexgate -d hexgate < platform/postgres/service_db.sql
 
 .PHONY: auth-run
-auth-run: auth-db-init ## Run the auth service on :3000 against its database on local Postgres
-	@cd platform/auth && npm ci --no-audit --no-fund --silent && \
+auth-run: auth-db-init $(AUTH_DEPS) ## Run the auth service on :3000 against its database on local Postgres
+	@cd platform/auth && \
 		HEXGATE_AUTH_DATABASE_URL='postgres://hexgate_auth@localhost:5433/hexgate_auth' \
 		PGPASSWORD='$(AUTH_POSTGRES_PASSWORD)' \
 		HEXGATE_AUTH_ISSUER='$(AUTH_ISSUER)' \
@@ -185,8 +190,7 @@ auth-run: auth-db-init ## Run the auth service on :3000 against its database on 
 		npm start
 
 .PHONY: auth-test
-auth-test: ## Typecheck + test the auth service (vitest on a real Postgres and Keycloak, needs Docker)
-	cd platform/auth && npm ci --no-audit --no-fund --silent
+auth-test: $(AUTH_DEPS) ## Typecheck + test the auth service (vitest on a real Postgres and Keycloak, needs Docker)
 	cd platform/auth && npm run check
 	cd platform/auth && npm test
 
@@ -632,8 +636,7 @@ platform-backfill: _require-stage-env-split ## One-time backfill, writers stoppe
 .PHONY: platform-up
 platform-up: _require-stage-env-split ## Build + (re)start a deploy stack: make platform-up STAGE=prod (default staging)
 	@# Compose starts a finished one-shot again only when its config changes,
-	@# so an edit to assistant_db.sql or auth_db.sql (bind mounts) would never
-	@# reach a stage.
+	@# so an edit to service_db.sql (a bind mount) would never reach a stage.
 	@# A failure stops here, before any container is replaced.
 	$(DEPLOY_COMPOSE) run --rm assistant-db-init
 	$(DEPLOY_COMPOSE) run --rm auth-db-init

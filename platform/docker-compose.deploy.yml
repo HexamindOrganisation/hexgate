@@ -429,7 +429,7 @@ services:
       HEXGATE_ASSISTANT_API_URL: http://api:8000
       HEXGATE_ASSISTANT_MCP_URL: http://mcp:8080/mcp
       # Its own login, created by assistant-db-init. Database and user are
-      # both hexgate_assistant, the names assistant_db.sql creates.
+      # both hexgate_assistant, the names service_db.sql creates.
       HEXGATE_ASSISTANT_POSTGRES_HOST: postgres
       HEXGATE_ASSISTANT_POSTGRES_PORT: "5432"
       HEXGATE_ASSISTANT_POSTGRES_PASSWORD: ${HEXGATE_ASSISTANT_POSTGRES_PASSWORD:?HEXGATE_ASSISTANT_POSTGRES_PASSWORD missing - add it to the /hexgate/<stage>-assistant secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
@@ -456,12 +456,12 @@ services:
     # One-shot, run by every `make platform-up` (compose alone would start it
     # again only when its config changes): creates the assistant's login and
     # database if missing and sets the login's password
-    # (platform/postgres/assistant_db.sql).
+    # (platform/postgres/service_db.sql, service=assistant).
     # Not an init script in the postgres service: the stages' pg-data volumes
     # already exist, and /docker-entrypoint-initdb.d runs only on an empty one.
     image: postgres:16
     restart: "no"
-    command: ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", "/init/assistant_db.sql"]
+    command: ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-v", "service=assistant", "-f", "/init/service_db.sql"]
     environment:
       # psql connects as the superuser; the script reads the assistant's
       # password with \getenv, so neither is on a command line.
@@ -471,7 +471,7 @@ services:
       PGPASSWORD: ${HEXGATE_POSTGRES_PASSWORD:?set HEXGATE_POSTGRES_PASSWORD in .env.<env>}
       HEXGATE_ASSISTANT_POSTGRES_PASSWORD: ${HEXGATE_ASSISTANT_POSTGRES_PASSWORD:?HEXGATE_ASSISTANT_POSTGRES_PASSWORD missing - add it to the /hexgate/<stage>-assistant secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
     volumes:
-      - ./postgres/assistant_db.sql:/init/assistant_db.sql:ro
+      - ./postgres/service_db.sql:/init/service_db.sql:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -513,10 +513,10 @@ services:
   auth-db-init:
     # One-shot, run by every `make platform-up`, as assistant-db-init: creates
     # auth's login and database if missing and sets the login's password
-    # (platform/postgres/auth_db.sql).
+    # (platform/postgres/service_db.sql, service=auth).
     image: postgres:16
     restart: "no"
-    command: ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", "/init/auth_db.sql"]
+    command: ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-v", "service=auth", "-f", "/init/service_db.sql"]
     environment:
       PGHOST: postgres
       PGUSER: hexgate
@@ -524,7 +524,7 @@ services:
       PGPASSWORD: ${HEXGATE_POSTGRES_PASSWORD:?set HEXGATE_POSTGRES_PASSWORD in .env.<env>}
       HEXGATE_AUTH_POSTGRES_PASSWORD: ${HEXGATE_AUTH_POSTGRES_PASSWORD:?HEXGATE_AUTH_POSTGRES_PASSWORD missing - add it to the /hexgate/<stage> secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
     volumes:
-      - ./postgres/auth_db.sql:/init/auth_db.sql:ro
+      - ./postgres/service_db.sql:/init/service_db.sql:ro
     depends_on:
       postgres:
         condition: service_healthy

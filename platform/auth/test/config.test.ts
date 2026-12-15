@@ -8,12 +8,8 @@ function load(issuer: string, devOrigins?: string) {
   return loadConfig({ ...BASE, HEXGATE_AUTH_ISSUER: issuer, HEXGATE_AUTH_DEV_TRUSTED_ORIGINS: devOrigins });
 }
 
-test("test_load_config_happy_path", () => {
-  expect(load("https://app.hexgate.example/api/auth").extraTrustedOrigins).toEqual([]);
-});
-
-test("test_when_dev_origins_empty_then_none_trusted", () => {
-  expect(load("https://app.hexgate.example/api/auth", "").extraTrustedOrigins).toEqual([]);
+test.each([undefined, ""])("test_load_config_happy_path (dev origins %j)", devOrigins => {
+  expect(load("https://app.hexgate.example/api/auth", devOrigins).extraTrustedOrigins).toEqual([]);
 });
 
 test.each([
