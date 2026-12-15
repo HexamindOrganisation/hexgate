@@ -220,6 +220,43 @@ class OrganizationMember(SQLModel, table=True):
     updated_by_user_id: Optional[str] = Field(default=None, sa_column=actor_fk_column())
 
 
+class SsoConnection(SQLModel, table=True):
+    """An org's company IdP (OIDC), one per org.
+
+    The client secret is not here: the ``auth`` service holds the only copy.
+    Every column ships with the table, including ones no route reads yet
+    (``enforced``, ``break_glass_user_id``), because ``create_all`` never adds
+    a column to a table that already exists.
+    """
+
+    __tablename__ = "sso_connection"
+
+    id: str = Field(default_factory=new_uuid_str, primary_key=True)
+    org_id: str = Field(foreign_key="organization.id", unique=True)
+    # The ``auth`` service's provider id: "sso_" + 12 random url-safe chars,
+    # so the redirect URI never reveals the org id.
+    provider_id: str = Field(unique=True)
+    protocol: str  # "oidc"
+    issuer: str
+    # First 16 hex chars of sha256(issuer), the namespace of the IdP's subs.
+    issuer_key: str
+    client_id: str
+    enforced: bool = Field(default=False)
+    # The one owner still allowed a password login once SSO is required.
+    break_glass_user_id: Optional[str] = Field(
+        default=None,
+        sa_column=Column(String, ForeignKey("user.id", ondelete="SET NULL")),
+    )
+    created_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
+    created_by_user_id: Optional[str] = Field(default=None, sa_column=actor_fk_column())
+    updated_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
+    updated_by_user_id: Optional[str] = Field(default=None, sa_column=actor_fk_column())
+
+
 class Invitation(SQLModel, table=True):
     """Pending invite to join an Organization. M3 Phase 4.
 
