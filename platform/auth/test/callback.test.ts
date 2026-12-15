@@ -1,8 +1,8 @@
 import { APIError } from "better-auth/api";
 import { createServer, type Server } from "node:http";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
-import { errorRedirectQuery } from "../src/callback.ts";
-import { acmeProvider, APP, Browser, createIdpUser, internal, signIn, startApp, unique, type App } from "./harness.ts";
+import { describeFailure, errorRedirectQuery } from "../src/callback.ts";
+import { acmeProvider, APP, Browser, createIdpUser, internal, ISSUER, signIn, signInBody, startApp, unique, type App } from "./harness.ts";
 
 // Two token endpoints an attacker could point a provider at: nothing listens
 // on the first; the second answers plain HTTP that is not OAuth. Both are
@@ -40,9 +40,22 @@ test("test_when_token_endpoint_closed_or_plain_http_then_identical_location", as
   const plainHttp = await callbackLocation("sso_plain");
   expect(closed).toBe(SSO_FAILED);
   expect(plainHttp).toBe(SSO_FAILED);
-  // The log keeps what the redirect no longer says.
-  expect(logged).toHaveBeenCalledWith("sso callback failed:", expect.stringMatching(/^provider sso_closed: invalid_provider: .+/));
-  expect(logged).toHaveBeenCalledWith("sso callback failed:", expect.stringMatching(/^provider sso_plain: invalid_provider: .+/));
+  // The log keeps what the redirect no longer says, and the two failures differ there.
+  expect(logged).toHaveBeenCalledWith("sso callback failed:", 'provider "sso_closed": "invalid_provider": "fetch failed"');
+  expect(logged).toHaveBeenCalledWith("sso callback failed:", 'provider "sso_plain": "invalid_provider": "Not Found"');
+});
+
+// The most common real failure: the IdP sends the user back with an error. Its
+// description is the IdP's (or the caller's) text, so it must not break the log line.
+test("test_when_idp_returns_error_with_newline_then_one_quoted_log_line", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const browser = new Browser();
+  const start = await browser.postJson(`${ISSUER}/sign-in/sso`, signInBody("sso_ok"));
+  const state = new URL(((await start.json()) as { url: string }).url).searchParams.get("state")!;
+  const query = new URLSearchParams({ error: "access_denied", error_description: "a\nhand-off refused: forged", state });
+  const res = await browser.fetch(`${ISSUER}/sso/callback/sso_ok?${query}`);
+  expect(res.headers.get("location")).toBe(SSO_FAILED);
+  expect(logged).toHaveBeenCalledWith("sso callback failed:", 'provider "sso_ok": "access_denied": "a\\nhand-off refused: forged"');
 });
 
 test("test_when_sign_in_succeeds_then_location_untouched", async () => {
@@ -59,4 +72,9 @@ test.each([
   ["not_an_error", { url: "https://app.example/?error=x" }, null],
 ])("test_when_returned_%s_then_error_query_as_expected", (_, returned, expected) => {
   expect(errorRedirectQuery(returned)?.toString() ?? null).toBe(expected);
+});
+
+test("test_when_value_is_long_then_log_keeps_only_its_start", () => {
+  const line = describeFailure("p", new URLSearchParams({ error: "x", error_description: "d".repeat(10_000) }));
+  expect(line).toBe(`provider "p": "x": "${"d".repeat(200)}"…`);
 });
