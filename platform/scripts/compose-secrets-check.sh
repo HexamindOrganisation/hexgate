@@ -9,7 +9,10 @@
 #   2. The assistant receives exactly its own environment (an allowlist of
 #      keys), no env_file and no volume, so no secret of .env.<stage> and no
 #      signing key reaches it.
-#   3. The deploy targets that start or change containers, and
+#   3. auth receives exactly its own environment, no secret of .env.<stage>
+#      but its own, no volume, and the deploy compose never names the
+#      dev-only HEXGATE_AUTH_DEV_TRUSTED_ORIGINS.
+#   4. The deploy targets that start or change containers, and
 #      platform-env-pull, refuse a .env.<stage> that holds one of the
 #      assistant's secrets (env-split-check.sh); down and logs do not.
 #      Compose cannot tell where an interpolated value came from, so that is
@@ -41,9 +44,13 @@ HEXGATE_HTTP_PORT=7900
 HEXGATE_OTLP_PORT=7901
 HEXGATE_MCP_PORT=7902
 HEXGATE_ASSISTANT_PORT=7903
+HEXGATE_AUTH_PORT=7904
 HEXGATE_PUBLIC_URL=https://check.invalid
 HEXGATE_POSTGRES_PASSWORD=main-secret-marker
 HEXGATE_CLICKHOUSE_PASSWORD=main-secret-marker
+HEXGATE_AUTH_POSTGRES_PASSWORD=auth-db-marker
+HEXGATE_AUTH_SECRET=auth-secret-marker
+HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker
 EOF
 cat >"$tmp/.env.check.assistant" <<'EOF'
 HEXGATE_ASSISTANT_POSTGRES_PASSWORD=assistant-secret-marker
@@ -103,6 +110,44 @@ for key in HEXGATE_ASSISTANT_POSTGRES_PASSWORD HEXGATE_ASSISTANT_MODEL HEXGATE_A
     fi
 done
 
+# The auth service, the same way: no env_file, so no secret of .env.<stage>
+# but its own; an exact environment; no volume. Its secrets live in
+# .env.<stage> (the api already holds the superuser password that opens its
+# database), so the check is on what auth receives, not on who else does.
+want_auth_env="HEXGATE_AUTH_DATABASE_URL,HEXGATE_AUTH_INTERNAL_TOKEN,HEXGATE_AUTH_ISSUER,HEXGATE_AUTH_SECRET,PGPASSWORD"
+got_auth_env="$(jq -r '.services.auth.environment // {} | keys | join(",")' "$tmp/config.json")"
+if [[ "$got_auth_env" != "$want_auth_env" ]]; then
+    echo "auth's environment is '$got_auth_env' (want: '$want_auth_env')" >&2
+    fail=1
+fi
+if [[ ",$(holders main-secret-marker)," == *,auth,* ]]; then
+    echo "auth receives a secret of .env.<stage> that is not its own" >&2
+    fail=1
+fi
+if [[ "$(jq -r '.services.auth.volumes // empty | length' "$tmp/config.json")" != "" ]]; then
+    echo "auth has volumes; it must have none" >&2
+    fail=1
+fi
+# Each value reaches the key that reads it; the api gets the token and the
+# same issuer, which it pins as the hand-off's `iss`.
+for pair in auth:PGPASSWORD=auth-db-marker auth:HEXGATE_AUTH_SECRET=auth-secret-marker \
+        auth:HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker api:HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker \
+        auth:HEXGATE_AUTH_ISSUER=https://check.invalid/api/auth api:HEXGATE_AUTH_ISSUER=https://check.invalid/api/auth \
+        api:HEXGATE_AUTH_INTERNAL_URL=http://auth:3000; do
+    svc="${pair%%:*}" kv="${pair#*:}"
+    got="$(jq -r --arg s "$svc" --arg k "${kv%%=*}" '.services[$s].environment[$k] // ""' "$tmp/config.json")"
+    if [[ "$got" != "${kv#*=}" ]]; then
+        echo "$svc's ${kv%%=*} is '$got' (want: '${kv#*=}')" >&2
+        fail=1
+    fi
+done
+# The dev-only trusted origins knob skips Better Auth's SSRF guard; no
+# deployed service may carry it, set or not.
+if grep -q HEXGATE_AUTH_DEV_TRUSTED_ORIGINS "$here/docker-compose.deploy.yml"; then
+    echo "docker-compose.deploy.yml names HEXGATE_AUTH_DEV_TRUSTED_ORIGINS, which is for local development only" >&2
+    fail=1
+fi
+
 # The guard against an assistant secret in the main file: it passes the
 # marker file, refuses it with a secret added, and the deploy targets run it.
 split_check="$here/scripts/env-split-check.sh"
@@ -147,4 +192,4 @@ for target in platform-stop-writers platform-migrate platform-backfill platform-
 done
 
 (( fail == 0 )) || exit 1
-echo "compose: the assistant's secrets reach only assistant and assistant-db-init, the assistant holds only its allowlist, and the deploy targets refuse them in .env.<stage>"
+echo "compose: the assistant's secrets reach only assistant and assistant-db-init, the assistant and auth hold only their allowlists, and the deploy targets refuse the assistant's secrets in .env.<stage>"

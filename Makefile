@@ -92,7 +92,7 @@ fmt-check: ## Check formatting without writing changes
 check: lint fmt-check test ## Python CI parity: lint + fmt-check + test (no coverage overhead)
 
 .PHONY: check-all
-check-all: lint fmt-check coverage platform-api-check dashboard-lint dashboard-typecheck dashboard-fmt-check collector-check mcp-check assistant-check nginx-check compose-check ## Full stack: lint + fmt + tests with coverage on all four surfaces, plus the MCP server's and the assistant's lint + tests, the box's nginx includes and the deploy compose's secrets
+check-all: lint fmt-check coverage platform-api-check dashboard-lint dashboard-typecheck dashboard-fmt-check collector-check mcp-check assistant-check auth-test nginx-check compose-check ## Full stack: lint + fmt + tests with coverage on all four surfaces, plus the MCP server's and the assistant's lint + tests, the auth service's typecheck + tests, the box's nginx includes and the deploy compose's secrets
 	# Dashboard tests via the coverage script (vitest --coverage); same
 	# entry point CI uses so a green `check-all` proves the surfaces
 	# Codecov sees are the same surfaces a contributor saw locally.
@@ -155,6 +155,40 @@ assistant-check: ## Lint + format check + test on the assistant
 	cd platform/assistant && uv run ruff check .
 	cd platform/assistant && uv run ruff format --check .
 	$(MAKE) assistant-test
+
+# -------- Auth (platform/auth, its own npm project) --------
+
+# Same shape as the assistant's: its own login on local Postgres, its own
+# committed dev password. The service runs on the host on :3000, issuer
+# http://localhost:3000/api/auth (Better Auth's base URL and the dashboard
+# origin it trusts). AUTH_DEV_TRUSTED_ORIGINS adds a loopback IdP, e.g.
+# http://localhost:38080; the service refuses it unless the issuer is loopback.
+AUTH_POSTGRES_PASSWORD ?= hexgate-auth-dev-password
+AUTH_ISSUER ?= http://localhost:3000/api/auth
+AUTH_DEV_TRUSTED_ORIGINS ?=
+
+.PHONY: auth-db-init
+auth-db-init: postgres-up ## Create the auth service's login and database on local Postgres (idempotent)
+	@HEXGATE_AUTH_POSTGRES_PASSWORD='$(AUTH_POSTGRES_PASSWORD)' \
+		docker exec -i -e HEXGATE_AUTH_POSTGRES_PASSWORD hexgate-postgres \
+		psql -q -v ON_ERROR_STOP=1 -U hexgate -d hexgate < platform/postgres/auth_db.sql
+
+.PHONY: auth-run
+auth-run: auth-db-init ## Run the auth service on :3000 against its database on local Postgres
+	@cd platform/auth && npm ci --no-audit --no-fund --silent && \
+		HEXGATE_AUTH_DATABASE_URL='postgres://hexgate_auth@localhost:5433/hexgate_auth' \
+		PGPASSWORD='$(AUTH_POSTGRES_PASSWORD)' \
+		HEXGATE_AUTH_ISSUER='$(AUTH_ISSUER)' \
+		HEXGATE_AUTH_SECRET=hexgate-auth-dev-secret-not-for-deploys \
+		HEXGATE_AUTH_INTERNAL_TOKEN=hexgate-auth-dev-internal-token \
+		HEXGATE_AUTH_DEV_TRUSTED_ORIGINS='$(AUTH_DEV_TRUSTED_ORIGINS)' \
+		npm start
+
+.PHONY: auth-test
+auth-test: ## Typecheck + test the auth service (vitest on a real Postgres and Keycloak, needs Docker)
+	cd platform/auth && npm ci --no-audit --no-fund --silent
+	cd platform/auth && npm run check
+	cd platform/auth && npm test
 
 # -------- Policy / M2 demo helpers --------
 
@@ -598,9 +632,11 @@ platform-backfill: _require-stage-env-split ## One-time backfill, writers stoppe
 .PHONY: platform-up
 platform-up: _require-stage-env-split ## Build + (re)start a deploy stack: make platform-up STAGE=prod (default staging)
 	@# Compose starts a finished one-shot again only when its config changes,
-	@# so an edit to assistant_db.sql (a bind mount) would never reach a stage.
+	@# so an edit to assistant_db.sql or auth_db.sql (bind mounts) would never
+	@# reach a stage.
 	@# A failure stops here, before any container is replaced.
 	$(DEPLOY_COMPOSE) run --rm assistant-db-init
+	$(DEPLOY_COMPOSE) run --rm auth-db-init
 	$(DEPLOY_COMPOSE) up -d --build
 
 .PHONY: platform-down

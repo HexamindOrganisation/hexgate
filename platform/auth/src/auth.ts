@@ -14,7 +14,7 @@ import type { AuthConfig } from "./config.ts";
 export type AuthOptions = Pick<AuthConfig, "secret" | "issuer"> & {
   /** Owned by the caller, which closes it. */
   pool: pg.Pool;
-  /** Tests only: extra origins Better Auth may fetch from although they are not public (a local IdP). */
+  /** Tests and loopback dev only: extra origins Better Auth may fetch from although they are not public (a local IdP). */
   extraTrustedOrigins?: string[];
 };
 

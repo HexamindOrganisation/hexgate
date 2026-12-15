@@ -193,6 +193,23 @@ jobs:
       - name: Lint, format check and tests
         run: make assistant-check
 
+  auth:
+    name: Auth service
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: platform/auth/package-lock.json
+
+      # npm test starts its own Postgres and Keycloak (platform/auth/test/compose.yml).
+      - name: Typecheck and tests
+        run: make auth-test
+
   images:
     name: Platform images (${{ matrix.arch }})
     # Natively on each architecture the publish workflow ships: a broken
@@ -219,6 +236,9 @@ jobs:
 
       - name: Build the assistant image
         run: docker build --platform "linux/${{ matrix.arch }}" -f platform/assistant/Dockerfile .
+
+      - name: Build the auth image
+        run: docker build --platform "linux/${{ matrix.arch }}" -f platform/auth/Dockerfile .
 
       - name: Build the collector image
         run: docker build --platform "linux/${{ matrix.arch }}" platform/collector
@@ -333,10 +353,12 @@ jobs:
       # Last, because it revokes CONNECT on hexgate from PUBLIC, a change the
       # tests above should not run under. The script itself proves the server
       # checks passwords on this address.
-      - name: The assistant's database script
+      - name: The assistant's and the auth service's database scripts
         run: |
-          PGHOST="$(hostname -I | awk '{print $1}')" PGUSER=hexgate PGPASSWORD=ci PGDATABASE=hexgate \
-            bash platform/scripts/assistant-db-check.sh
+          for service in assistant auth; do
+            PGHOST="$(hostname -I | awk '{print $1}')" PGUSER=hexgate PGPASSWORD=ci PGDATABASE=hexgate \
+              bash platform/scripts/service-db-check.sh "$service"
+          done
 
   dashboard:
     name: Dashboard

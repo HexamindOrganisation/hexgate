@@ -10,13 +10,14 @@ HTTP on a **loopback port** (prod `7000`, staging `7200`). Its **collector**
 (prod `7001`, staging `7201`), and its **MCP server** (what Claude Code and
 other MCP clients connect to) on a third (prod `7002`, staging `7202`), and its
 **policy assistant** (the dashboard's chat about policies) on a fourth (prod
-`7003`, staging `7203`). There
+`7003`, staging `7203`), and its **auth** service (sign-in with a company's
+identity provider, SSO) on a fifth (prod `7004`, staging `7204`). There
 is no separate edge container — the SPA
 is baked into the API image and served by it.
 
 The box **already runs nginx** (host-installed, one `sites-available` file per
 hostname) that owns 80/443 and terminates TLS. Hexgate does not ship its own
-front proxy — you point the existing one at the four loopback ports by
+front proxy — you point the existing one at the five loopback ports by
 hostname and path.
 
 ```
@@ -26,10 +27,12 @@ hostname and path.
                            │    path /v1/traces             → 127.0.0.1:7001
                            │    path /mcp (+ its metadata)  → 127.0.0.1:7002
                            │    path /v1/assistant/         → 127.0.0.1:7003
+                           │    4 paths under /api/auth/    → 127.0.0.1:7004
    app.staging.hexgate.ai  │  Host: app.staging.hexgate.ai  → 127.0.0.1:7200
                            │    path /v1/traces             → 127.0.0.1:7201
                            │    path /mcp (+ its metadata)  → 127.0.0.1:7202
                            │    path /v1/assistant/         → 127.0.0.1:7203
+                           │    4 paths under /api/auth/    → 127.0.0.1:7204
                   ┌───────┴───────────────┐    ┌───────────────────────┐
                   │ hexgate-prod          │    │ hexgate-staging       │
                   │  api→pg,ch            │    │  api→pg,ch            │
@@ -37,13 +40,14 @@ hostname and path.
                   │  enricher: redpanda→ch│    │  enricher: redpanda→ch│
                   │  mcp→api              │    │  mcp→api              │
                   │  assistant→mcp,api,pg │    │  assistant→mcp,api,pg │
+                  │  auth→pg; api→auth    │    │  auth→pg; api→auth    │
                   └───────────────────────┘    └───────────────────────┘
 ```
 
 The reverse proxy must be able to reach the host loopback (it's host-installed
 or runs with host networking). A bridged proxy container can't see
-`127.0.0.1:7000` — in that case change the `api`, `collector`, `mcp` AND
-`assistant` port bindings in the compose to publish on a shared Docker network
+`127.0.0.1:7000` — in that case change the `api`, `collector`, `mcp`,
+`assistant` AND `auth` port bindings in the compose to publish on a shared Docker network
 or a non-loopback port instead (republishing only the api leaves every
 `/v1/traces` POST, every MCP call and every assistant turn 502ing while `/v1/*`
 works).
@@ -112,8 +116,8 @@ Then add two routes to the box's reverse proxy (one-time), so each hostname
 terminates TLS and proxies to its loopback port:
 
 ```
-app.hexgate.ai          → 127.0.0.1:7000   (except path /v1/traces → 127.0.0.1:7001, the MCP paths → 127.0.0.1:7002, and /v1/assistant/ → 127.0.0.1:7003)
-app.staging.hexgate.ai  → 127.0.0.1:7200   (except path /v1/traces → 127.0.0.1:7201, the MCP paths → 127.0.0.1:7202, and /v1/assistant/ → 127.0.0.1:7203)
+app.hexgate.ai          → 127.0.0.1:7000   (except path /v1/traces → 127.0.0.1:7001, the MCP paths → 127.0.0.1:7002, /v1/assistant/ → 127.0.0.1:7003, and four /api/auth/ paths → 127.0.0.1:7004)
+app.staging.hexgate.ai  → 127.0.0.1:7200   (except path /v1/traces → 127.0.0.1:7201, the MCP paths → 127.0.0.1:7202, /v1/assistant/ → 127.0.0.1:7203, and four /api/auth/ paths → 127.0.0.1:7204)
 ```
 
 The `/v1/traces` path routes to the stage's `HEXGATE_OTLP_PORT` — the
@@ -288,6 +292,33 @@ while the feature stays dark. `HEXGATE_ASSISTANT_MODEL` and
 without a model every chat turn is refused (503). Set a credit limit with a
 daily reset on the OpenRouter key before enabling a stage.
 
+**The auth routes** are in the same files. Only four paths under `/api/auth/`
+reach the stage's `HEXGATE_AUTH_PORT`: `= /api/auth/sign-in/sso`, `^~
+/api/auth/sso/callback/`, `= /api/auth/hexgate/handoff-token` and `=
+/api/auth/sign-out`; `^~ /api/auth/` answers 404 for everything else (Better
+Auth's provider management, its JWKS, its `/error` page), and the service
+refuses the same paths itself. Its `/internal/` routes are never routed: the
+api calls them on the compose network (`http://auth:3000`) with
+`HEXGATE_AUTH_INTERNAL_TOKEN`. Better Auth's own rate limiter is off (behind
+the proxy it cannot see the client IP and would throttle every user as one),
+so the `hexgate_auth_<stage>` zone on those four paths is the only limit, and
+`hexgate_sso_<stage>` limits the api's SSO routes (`/v1/auth/sso/` and
+`/v1/orgs/<id>/sso…`), which have no limiter in the api. `make nginx-check`
+starts a real nginx on the include and fails unless the four paths reach
+auth and every other `/api/auth/` path is a 404 for GET, HEAD and POST.
+
+auth has its own Postgres login and database (`hexgate_auth`), created and
+re-passworded by the `auth-db-init` one-shot on every `make platform-up`, like
+the assistant's. That database holds the only copy of the IdP client secrets
+and the hand-off signing keys. auth has no `env_file` either, and `make
+compose-check` pins its environment; its three secrets
+(`HEXGATE_AUTH_POSTGRES_PASSWORD`, `HEXGATE_AUTH_SECRET`,
+`HEXGATE_AUTH_INTERNAL_TOKEN`) live in `/hexgate/<stage>`, not in a file of
+their own: the api, api-init and enricher that load them already hold the
+main Postgres password, which opens `hexgate_auth` anyway, and the api needs
+the token. The api does not depend on auth: an auth outage costs SSO sign-in
+only.
+
 `$binary_remote_addr`, the limits' key, is the client's address only because
 nothing sits in front of this proxy; put a CDN or load balancer in front of it
 and the key becomes that hop's address, throttling every user as one.
@@ -344,6 +375,13 @@ docker run --rm -it --network hexgate-prod_default postgres:16 \
   psql -h postgres -U hexgate_assistant -d hexgate_assistant -c 'select 1'      # → 1
 docker run --rm -it --network hexgate-prod_default postgres:16 \
   psql -h postgres -U hexgate_assistant -d hexgate -c 'select 1'                # → permission denied for database "hexgate"
+# auth: healthy on its port, and only the allowlisted paths pass the proxy.
+# A 200 or 405 on these two means the deny location is missing (the api's SPA
+# answered); run each with -X POST and -I too. Staging: 7204, its hostname.
+curl -s http://127.0.0.1:7004/healthz                                             # → {"ok":true}
+curl -s -o /dev/null -w '%{http_code}\n' https://app.hexgate.ai/api/auth/sso/register   # → 404
+curl -s -o /dev/null -w '%{http_code}\n' https://app.hexgate.ai/api/auth/jwks           # → 404
+curl -s -o /dev/null -w '%{http_code}\n' https://app.hexgate.ai/api/auth/hexgate/handoff-token  # → 401 (no session: auth answered)
 ```
 
 Then prove the pipeline behind the front door. From a laptop with the repo
@@ -481,6 +519,10 @@ far that did this:
 | MCP server | `HEXGATE_PUBLIC_URL` | `https://app.hexgate.ai` prod, `https://app.staging.hexgate.ai` staging — no trailing slash (the api and mcp refuse to boot with one) |
 | Policy assistant | `HEXGATE_ASSISTANT_PORT` | `7003` prod, `7203` staging |
 | Policy assistant | `HEXGATE_ASSISTANT_POSTGRES_PASSWORD` | `openssl rand -hex 32`, different from `HEXGATE_POSTGRES_PASSWORD`; in the new `/hexgate/<stage>-assistant` secret, not `/hexgate/<stage>` |
+| auth (SSO) | `HEXGATE_AUTH_PORT` | `7004` prod, `7204` staging |
+| auth (SSO) | `HEXGATE_AUTH_POSTGRES_PASSWORD` | `openssl rand -hex 32`, its own value |
+| auth (SSO) | `HEXGATE_AUTH_SECRET` | `openssl rand -hex 32`, its own value; changing it later makes the stored signing keys unreadable |
+| auth (SSO) | `HEXGATE_AUTH_INTERNAL_TOKEN` | `openssl rand -hex 32`, its own value; the api and auth both read it |
 
 The policy assistant release also adds that second secret. Create
 `/hexgate/<stage>-assistant` before the box pulls the release: the first deploy
@@ -636,6 +678,10 @@ assistant assistant-db-init`. The `hexgate_assistant` database and login stay
 behind, unused, and so do `platform/.env.<stage>.assistant` (the assistant's
 secrets, at rest on the box) and the two `REVOKE CONNECT ... FROM PUBLIC`.
 
+**Rolling back past auth.** The same: before checking out a commit whose
+compose has no `auth` service, `rm -sf auth auth-db-init` with the stage's
+compose command. `hexgate_auth` and its login stay behind, unused.
+
 **Rolling back past a migration.** The columns stay behind when the code goes
 away, and old code does not know to filter on them. Nothing here is automatic,
 so a rollback that skips the compensating step below is silent — the stack comes
@@ -744,7 +790,7 @@ needed this:
 
 | Volume | Holds | If lost |
 |---|---|---|
-| `pg-data` | control-plane DB | total data loss |
+| `pg-data` | control-plane DB, and auth's `hexgate_auth` (IdP client secrets, hand-off signing keys) | total data loss; every SSO connection needs its client secret re-entered |
 | `ch-data` | audit log | audit history lost |
 | `hexgate-keys` | signing/session keystore | every token/session/bundle invalidated |
 | `redpanda-data` | span buffer + DLQ (`hexgate.otlp.raw` 3d, `hexgate.otlp.dlq` 30d) | not backed up, by design: raw spans are re-derivable from nothing and ClickHouse is the system of record; the DLQ holds up to 30 days of rejected-span evidence, which a rebuild loses (topics themselves are recreated by `redpanda-init` on the next `up`) |
@@ -787,6 +833,9 @@ Docker Hub namespace is the `DOCKERHUB_NAMESPACE` repository variable,
 `hexgate-api`, `hexgate-mcp`, `hexgate-assistant` and `hexgate-collector` public once (Organization →
 Packages → the package → Package settings → Change visibility), or pulls are
 `denied`.
+
+`hexgate-auth` is not published: a deploy that pulls from `REGISTRY` still
+builds auth on the box.
 
 Each image is built from the tag for `linux/amd64` and `linux/arm64`, each
 architecture scanned (a fixable HIGH/CRITICAL finding fails it), pushed as one
