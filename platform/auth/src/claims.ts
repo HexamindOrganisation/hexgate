@@ -1,0 +1,46 @@
+// What the IdP said at this sign-in, copied onto the session as it is created.
+// Better Auth keeps one account row per user and rewrites its idToken at every
+// sign-in, so a later read of the account could see another sign-in's token;
+// the session is created in the same transaction as that write, under the
+// provider-row lock, so it reads its own.
+import type { GenericEndpointContext } from "better-auth";
+import { decodeJwt } from "jose";
+
+export interface SessionClaims {
+  /** Absent when the ID token has no email claim; the hand-off then refuses. */
+  idpEmail?: string;
+  idpEmailVerified: boolean;
+}
+
+/**
+ * The email and whether it is verified, both from the one ID token.
+ * `email_verified` decides when present; Entra sends none, so then its
+ * `xms_edov` (a boolean) does. Anything else counts as unverified.
+ */
+export function claimsFromIdToken(idToken: string | null | undefined): SessionClaims {
+  if (!idToken) return { idpEmailVerified: false };
+  const claims = decodeJwt(idToken);
+  const verified =
+    "email_verified" in claims
+      ? claims.email_verified === true || claims.email_verified === "true"
+      : claims.xms_edov === true;
+  const email = typeof claims.email === "string" && claims.email ? claims.email.toLowerCase() : undefined;
+  return { ...(email && { idpEmail: email }), idpEmailVerified: verified };
+}
+
+const NO_TOKENS = { idToken: null, accessToken: null, refreshToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null };
+
+/**
+ * databaseHooks.session.create.before: stamps an SSO callback's session with
+ * its ID token's claims, then blanks the account's IdP tokens. Nothing reads
+ * them afterwards, so the service keeps none.
+ */
+export async function stampSessionClaims(session: { userId: string }, ctx: GenericEndpointContext | null) {
+  if (ctx?.path !== "/sso/callback/:providerId") return;
+  const providerId = ctx.params?.providerId;
+  const accounts = await ctx.context.internalAdapter.findAccounts(session.userId);
+  const account = accounts.find(a => a.providerId === providerId);
+  const claims = claimsFromIdToken(account?.idToken);
+  if (account) await ctx.context.internalAdapter.updateAccount(account.id, NO_TOKENS);
+  return { data: claims };
+}

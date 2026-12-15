@@ -86,6 +86,21 @@ async def require_org_admin(
     return membership
 
 
+async def require_org_owner(
+    membership: tuple[User, OrganizationMember] = Depends(require_org_membership),
+) -> tuple[User, OrganizationMember]:
+    """Caller must be an ``owner``. Admins are refused: a connection decides
+    who can sign in to the whole org, so only its owners set it up."""
+    from hexgate_api.constants import ROLE_OWNER
+
+    _, member = membership
+    if member.role != ROLE_OWNER:
+        raise HTTPException(
+            status_code=403, detail="owner role required for this action"
+        )
+    return membership
+
+
 async def require_org_admin_or_self(
     user_id: str,
     membership: tuple[User, OrganizationMember] = Depends(require_org_membership),
