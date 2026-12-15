@@ -212,6 +212,7 @@ def put_sso(client, url, user_id=OWNER_ID, **body):
         "issuer": ISSUER,
         "client_id": "hexgate",
         "client_secret": SECRET,
+        "domains": [],
         **body,
     }
     payload = {k: v for k, v in payload.items() if v is not None}

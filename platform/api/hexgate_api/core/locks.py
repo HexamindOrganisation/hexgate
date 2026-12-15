@@ -10,9 +10,9 @@ them — DB and ``/policy/resolve`` say R2 while agents enforce R1, with no erro
 Holding this lock across the whole read→write→recompile makes them serial.
 
 Scope: one event loop / process only. Under multiple uvicorn workers it does not
-serialize across processes; the durable fix is a DB advisory lock (Postgres
-``pg_advisory_xact_lock``), deferred here because policy writes are admin-only
-and infrequent.
+serialize across processes; the durable fix is ``advisory_xact_lock`` below,
+which policy writes still do not take because they are admin-only and
+infrequent.
 """
 
 from __future__ import annotations

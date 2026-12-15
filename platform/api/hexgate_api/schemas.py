@@ -155,7 +155,8 @@ class SsoConnectionPut(BaseModel):
     client_secret: Optional[
         Annotated[str, StringConstraints(min_length=1, max_length=4096)]
     ] = None
-    domains: list[str] = []
+    # Required: an omitted list must not read as "remove every domain".
+    domains: list[str]
 
 
 class MemberRead(BaseModel):

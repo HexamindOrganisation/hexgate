@@ -67,11 +67,15 @@ class TxtNotFound(Exception):
 
 def normalise(raw: str) -> str:
     """Lowercase, IDNA (punycode), no trailing dot; refused if not claimable."""
-    domain = raw.strip().lower().rstrip(".")
+    # IDNA first: UTS-46 lowercases and maps other full stops ("。") to ".",
+    # so only after it is the trailing dot the one to strip.
     try:
-        domain = idna.encode(domain, uts46=True).decode("ascii")
+        domain = idna.encode(raw.strip(), uts46=True).decode("ascii")
     except idna.IDNAError:
         raise DomainNotAllowed(raw) from None
+    domain = domain.removesuffix(".")
+    if "" in domain.split("."):
+        raise DomainNotAllowed(raw)
     # A public suffix (any single label included) has no registrable domain.
     if registrable(domain) is None:
         raise DomainNotAllowed(raw)

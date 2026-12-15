@@ -116,6 +116,10 @@ def test_normalise_happy_path():
     assert domains.normalise(" Bücher.Example. ") == "xn--bcher-kva.example"
 
 
+def test_when_trailing_full_stop_is_ideographic_then_stripped():
+    assert domains.normalise("a.com。") == "a.com"
+
+
 @pytest.mark.parametrize(
     "raw",
     [
@@ -129,6 +133,11 @@ def test_normalise_happy_path():
         "a%.example",
         "",
         "..",
+        ".",
+        "a.com..",
+        "a..com",
+        "hexgate.ai。",
+        "eu.hexgate.ai。",
         ("a" * 60 + ".") * 5 + "example",
     ],
 )
@@ -192,6 +201,31 @@ async def test_when_put_lists_fifty_one_domains_then_422_before_any_work(
     assert await _claims(factory) == {}
     assert idp.requests == []
     assert auth.requests == []
+
+
+async def test_when_put_omits_domains_then_422_and_nothing_touched(
+    client, url, auth, factory
+):
+    put_sso(client, url, domains=["acme.example"])
+    [before] = (await _claims(factory)).values()
+    payload = {"issuer": ISSUER, "client_id": "hexgate"}
+
+    response = client.put(url, json=payload, headers=as_user(OWNER_ID, **ORIGIN))
+
+    assert response.status_code == 422
+    [after] = (await _claims(factory)).values()
+    assert (after.domain, after.verification_token) == (
+        "acme.example",
+        before.verification_token,
+    )
+    assert len(auth.calls("PUT")) == 1
+
+
+async def test_when_put_sends_no_domains_then_all_removed(client, url, factory):
+    put_sso(client, url, domains=["acme.example"])
+
+    assert put_sso(client, url, domains=[]).status_code == 200
+    assert await _claims(factory) == {}
 
 
 async def test_when_another_org_claims_unverified_then_put_not_blocked(
