@@ -142,7 +142,7 @@ async def put_connection(
     conn.updated_by_user_id = actor_id
     session.add(conn)
     await session.flush()
-    await replace_domains(session, conn, domains)
+    await replace_domains(session, conn, domains, actor_id)
     try:
         await auth.put_provider(
             conn.provider_id,

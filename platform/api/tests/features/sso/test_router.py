@@ -43,6 +43,8 @@ async def test_put_sso_happy_path(client, url, auth, factory):
     [row] = await _rows(factory)
     [claim] = await domain_rows(factory)
     token = claim.verification_token
+    assert claim.created_by_user_id == OWNER_ID
+    assert claim.verified_by_user_id is None
     assert len(base64.urlsafe_b64decode(token + "=")) == 32
     assert re.fullmatch(r"sso_[A-Za-z0-9_-]{12}", row.provider_id)
     assert row.issuer_key == issuer_key(ISSUER)

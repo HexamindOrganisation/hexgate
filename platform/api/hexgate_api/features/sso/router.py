@@ -170,13 +170,15 @@ async def api_delete_sso(
 async def api_verify_sso_domain(
     org_id: str,
     domain: str,
+    membership: tuple[User, OrganizationMember] = Depends(require_org_owner),
     session: AsyncSession = Depends(get_session),
 ) -> SsoDomainVerified:
+    user, _ = membership
     conn = await find_connection(session, org_id)
     if conn is None:
         raise _NO_CONNECTION
     try:
-        verified_at = await verify_domain(session, conn, domain)
+        verified_at = await verify_domain(session, conn, domain, user.id)
     except DomainNotClaimed:
         raise HTTPException(
             status_code=404, detail={"code": "sso_domain_not_claimed"}

@@ -153,7 +153,7 @@ async def list_domains(session: AsyncSession, connection_id: str) -> list[SsoDom
 
 
 async def replace_domains(
-    session: AsyncSession, conn: SsoConnection, domains: list[str]
+    session: AsyncSession, conn: SsoConnection, domains: list[str], actor_id: str
 ) -> None:
     """Make the connection claim exactly ``domains`` (already normalised).
 
@@ -175,6 +175,7 @@ async def replace_domains(
                     connection_id=conn.id,
                     domain=domain,
                     verification_token=secrets.token_urlsafe(32),
+                    created_by_user_id=actor_id,
                 )
             )
     await session.flush()
@@ -188,7 +189,7 @@ async def delete_domains(session: AsyncSession, connection_id: str) -> None:
 
 
 async def verify_domain(
-    session: AsyncSession, conn: SsoConnection, raw: str
+    session: AsyncSession, conn: SsoConnection, raw: str, actor_id: str
 ) -> datetime:
     """Check the TXT record and take the domain; commits.
 
@@ -220,6 +221,7 @@ async def verify_domain(
     if await _taken(session, conn.org_id, domain):
         raise DomainTaken(domain)
     verified_at = row.verified_at = utcnow()
+    row.verified_by_user_id = actor_id
     session.add(row)
     await session.exec(
         delete(SsoDomain).where(

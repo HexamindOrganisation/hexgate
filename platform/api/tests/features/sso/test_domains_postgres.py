@@ -72,6 +72,7 @@ async def race(factory, monkeypatch):
                 issuer="https://idp.example",
                 issuer_key="0" * 16,
                 client_id=name,
+                created_by_user_id=user.id,
             )
             session.add(conn)
             conns.append(conn)
@@ -123,7 +124,9 @@ async def race(factory, monkeypatch):
 async def _verify_both(factory, conns, names):
     async def one(conn, name):
         async with factory() as session:
-            return await domains.verify_domain(session, conn, name)
+            return await domains.verify_domain(
+                session, conn, name, conn.created_by_user_id
+            )
 
     return await asyncio.gather(
         *(one(conn, name) for conn, name in zip(conns, names)),

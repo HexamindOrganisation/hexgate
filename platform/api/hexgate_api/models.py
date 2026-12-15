@@ -306,6 +306,12 @@ class SsoDomain(SQLModel, table=True):
     claimed_at: datetime = Field(
         default_factory=utcnow, sa_type=DateTime(timezone=True)
     )
+    # The owner whose PUT claimed it, kept while later PUTs keep the domain.
+    created_by_user_id: Optional[str] = Field(default=None, sa_column=actor_fk_column())
+    # The owner who verified it: what routes the domain's sign-ins to this org.
+    verified_by_user_id: Optional[str] = Field(
+        default=None, sa_column=actor_fk_column()
+    )
 
 
 class Invitation(SQLModel, table=True):

@@ -14,7 +14,14 @@ from sqlmodel import select
 from hexgate_api.features.orgs.service import create_org
 from hexgate_api.features.sso import dns as sso_dns
 from hexgate_api.features.sso import domains
-from hexgate_api.models import SsoConnection, SsoDomain, User, utcnow
+from hexgate_api.constants import ROLE_OWNER
+from hexgate_api.models import (
+    OrganizationMember,
+    SsoConnection,
+    SsoDomain,
+    User,
+    utcnow,
+)
 from hexgate_api.settings import get_settings
 from tests.features.sso.conftest import (
     ADMIN_ID,
@@ -27,6 +34,7 @@ from tests.features.sso.conftest import (
 )
 
 OTHER_OWNER_ID = "00000000-0000-0000-0000-0000000005b1"
+SECOND_OWNER_ID = "00000000-0000-0000-0000-0000000005a4"
 # Another org's domain, and ours: the same, our child of theirs, our parent.
 RELATED = [
     ("acme.example", "acme.example"),
@@ -235,14 +243,24 @@ async def test_when_own_org_verified_a_parent_then_child_claim_allowed(
     assert response.status_code == 200, response.text
 
 
-async def test_when_put_keeps_a_domain_then_token_and_verified_at_kept(
+async def test_when_put_keeps_a_domain_then_token_verified_at_and_claimer_kept(
     client, url, factory
 ):
     put_sso(client, url, domains=["acme.example", "old.example"])
     row = await _set(factory, "acme.example", verified_at=utcnow())
     before = (await _claims(factory))[(row.connection_id, "acme.example")]
+    async with factory() as session:
+        session.add(User(id=SECOND_OWNER_ID, email="second@acme.example"))
+        session.add(
+            OrganizationMember(
+                user_id=SECOND_OWNER_ID, org_id=factory.org_id, role=ROLE_OWNER
+            )
+        )
+        await session.commit()
 
-    response = put_sso(client, url, domains=["acme.example", "new.example"])
+    response = put_sso(
+        client, url, user_id=SECOND_OWNER_ID, domains=["acme.example", "new.example"]
+    )
 
     assert response.status_code == 200, response.text
     after = await _claims(factory)
@@ -250,6 +268,9 @@ async def test_when_put_keeps_a_domain_then_token_and_verified_at_kept(
     kept = after[(row.connection_id, "acme.example")]
     assert kept.verification_token == before.verification_token
     assert kept.verified_at == before.verified_at
+    assert kept.created_by_user_id == OWNER_ID
+    added = after[(row.connection_id, "new.example")]
+    assert added.created_by_user_id == SECOND_OWNER_ID
     assert response.json()["domains"][0]["verified_at"] is not None
 
 
@@ -390,6 +411,7 @@ async def test_verify_sso_domain_happy_path(client, url, factory, txt):
     assert response.status_code == 200, response.text
     [row] = (await _claims(factory)).values()
     assert row.verified_at is not None
+    assert row.verified_by_user_id == OWNER_ID
     assert set(response.json()) == {"verified_at"}
     get = client.get(url, headers=as_user(OWNER_ID)).json()
     assert get["domains"][0]["verified_at"] is not None
@@ -415,7 +437,7 @@ async def test_when_txt_absent_or_wrong_then_409(client, url, factory, txt, reco
     assert response.status_code == 409
     assert response.json()["detail"] == {"code": "sso_txt_not_found"}
     [row] = (await _claims(factory)).values()
-    assert row.verified_at is None
+    assert (row.verified_at, row.verified_by_user_id) == (None, None)
 
 
 async def test_when_token_published_on_another_name_then_409(client, url, factory, txt):
