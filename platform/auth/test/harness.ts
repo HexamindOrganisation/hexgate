@@ -19,14 +19,15 @@ export interface App {
   close(): Promise<void>;
 }
 
-export async function startApp(): Promise<App> {
+/** `trusted`: more test-only origins Better Auth may fetch from, besides Keycloak. */
+export async function startApp(trusted: string[] = []): Promise<App> {
   const pool = new pg.Pool({ connectionString: "postgresql://hexgate_auth:local-test-password@127.0.0.1:35432/hexgate_auth" });
   const auth = createAuth({
     issuer: ISSUER,
     secret: "test-secret-test-secret-test-secret",
     pool,
     // The local Keycloak is on loopback, which Better Auth refuses unless trusted.
-    extraTrustedOrigins: [KEYCLOAK],
+    extraTrustedOrigins: [KEYCLOAK, ...trusted],
   });
   await migrate(auth);
   await pool.query(`truncate "session", "account", "verification", "ssoProvider", "user" cascade`);
