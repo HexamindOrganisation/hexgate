@@ -25,7 +25,37 @@ tools:
       - "ctx.clearance_level >= 3"
 ```
 
-A missing `ctx.<key>` fails closed (deny), like any absent reference.
+A missing `ctx.<key>` makes its comparison false, like any absent reference:
+read plainly the rule fails closed (deny), but under `not` it is true (see
+below).
+
+### Checking keys against the agent's declared attributes
+
+An agent can declare the attributes it is sent, as `attributes_schema` on its
+manifest (see [declaring caller attributes](/sdk#declaring-caller-attributes)).
+When it does, validation flags every `ctx.<key>` the declaration doesn't name
+(`unknown-ctx`), and the message lists the keys it does name, so a typo is
+easy to spot. The keys closest to the one read come first:
+
+```text
+a constraint reads ctx.departement, which agent 'claims' doesn't declare; it declares department, clearance_level, region
+```
+
+- Read plainly, an undeclared key is a `warning`: the comparison is false, so
+  the rule fails closed.
+- Under an odd number of `not` it is an `error`. `not (ctx.is_contractor == true)`
+  is always true when the integration never sends `is_contractor`, so the rule
+  lets everyone through. A boundary `deny` counts as one `not`.
+
+Each agent is checked against its own declaration only, in every role it runs.
+A rule on a tool, skill or sub-agent its manifest doesn't list is at most a
+`warning`, since it may be another agent's or one the manifest can't list (an
+MCP tool); when another registered agent's manifest lists it, the rule is that
+agent's and isn't checked against this one. An agent without an
+`attributes_schema` gets no `unknown-ctx` at all; one whose schema declares no
+attributes has every `ctx.<key>` flagged. On the platform, a
+change the policy assistant proposes is refused when it adds an `unknown-ctx`
+error; one the saved policy already has is reported but doesn't block.
 
 <Warning>
 **Attributes are exactly as trustworthy as the code that sets them.** `ctx.*`

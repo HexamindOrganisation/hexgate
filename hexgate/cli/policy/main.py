@@ -182,9 +182,10 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         help=(
             "Path to the agent's manifest JSON. Enables the manifest lints: a "
             "guards: rule naming a guard the agent doesn't declare (or declares "
-            "twice), a tool, skill or argument the agent doesn't have, and an "
+            "twice), a tool, skill or argument the agent doesn't have, an "
             "admission, agents or skills rule reading an argument its gate "
-            "doesn't pass."
+            "doesn't pass, and a ctx.* key the manifest's attributes_schema "
+            "doesn't name."
         ),
     )
     p_val.add_argument(
@@ -369,7 +370,8 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
             "almost always mistakes: a capability grant a boundary ceiling makes "
             "dead, a duplicate grant, a constraint path no call sets, or (with "
             "--manifest) a rule referencing a tool, skill or arg the agent's code "
-            "doesn't have. Exits non-zero when any lint "
+            "doesn't have, or a ctx.* key its attributes_schema doesn't name. "
+            "Exits non-zero when any lint "
             "is at or above --max-severity, so CI can gate on it."
         ),
     )
@@ -390,7 +392,8 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
         help=(
             "Optional AgentManifest JSON. Enables drift checks (unknown tool, "
             "skill or arg, including an admission, agents or skills rule "
-            "reading an argument its gate doesn't pass); without it those are "
+            "reading an argument its gate doesn't pass, and a ctx.* key the "
+            "manifest's attributes_schema doesn't name); without it those are "
             "skipped."
         ),
     )
