@@ -71,6 +71,11 @@ dependencies = [
     # The OAuth server is the MCP SDK's auth routes (features/oauth/provider.py).
     # Transitive via the hexgate SDK, pinned since we import it directly.
     "mcp>=1.27,<2",
+    # SSO domain claims: TXT lookups for verification, the bundled public
+    # suffix list (no runtime fetch), and IDNA normalisation.
+    "dnspython>=2.6",
+    "publicsuffixlist>=1.0",
+    "idna>=3.7",
 ]
 
 [dependency-groups]

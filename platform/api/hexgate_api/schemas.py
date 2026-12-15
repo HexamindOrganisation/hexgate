@@ -108,6 +108,12 @@ class SsoDomainRead(BaseModel):
     verified_at: Optional[datetime]
 
 
+class SsoDomainVerified(BaseModel):
+    """``POST /v1/orgs/{org_id}/sso/domains/{domain}/verify``."""
+
+    verified_at: datetime
+
+
 class SsoConnectionRead(BaseModel):
     """``GET /v1/orgs/{org_id}/sso``: the org's IdP connection, never its secret."""
 

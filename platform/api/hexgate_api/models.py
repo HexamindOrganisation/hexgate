@@ -2,7 +2,16 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import JSON, Column, DateTime, ForeignKey, LargeBinary, String
+from sqlalchemy import (
+    JSON,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    LargeBinary,
+    String,
+    text,
+)
 from sqlmodel import Field, Relationship, SQLModel, UniqueConstraint
 
 from hexgate_api.constants import ASSISTANT_MODE_DEFAULT
@@ -255,6 +264,48 @@ class SsoConnection(SQLModel, table=True):
         default_factory=utcnow, sa_type=DateTime(timezone=True)
     )
     updated_by_user_id: Optional[str] = Field(default=None, sa_column=actor_fk_column())
+
+
+class SsoDomain(SQLModel, table=True):
+    """An email domain an SSO connection claims, proven by a DNS TXT record.
+
+    Several orgs may claim one domain until one of them verifies it: an
+    unverified claim blocks no one, so nobody can squat a customer's domain.
+    The partial unique index holds one verified owner per domain.
+    """
+
+    __tablename__ = "sso_domain"
+    __table_args__ = (
+        Index(
+            "uq_sso_domain_verified",
+            "domain",
+            unique=True,
+            postgresql_where=text("verified_at IS NOT NULL"),
+            sqlite_where=text("verified_at IS NOT NULL"),
+        ),
+    )
+
+    id: str = Field(default_factory=new_uuid_str, primary_key=True)
+    connection_id: str = Field(
+        sa_column=Column(
+            String,
+            ForeignKey("sso_connection.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    # Lowercase, IDNA (punycode), no trailing dot.
+    domain: str = Field(index=True)
+    # The owner publishes it as TXT _hexgate-verification.<domain>.
+    verification_token: str
+    # Null until verified; routing and admission read verified rows only.
+    verified_at: Optional[datetime] = Field(
+        default=None, sa_type=DateTime(timezone=True)
+    )
+    # Unverified claims older than a week are deleted.
+    claimed_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
 
 
 class Invitation(SQLModel, table=True):
