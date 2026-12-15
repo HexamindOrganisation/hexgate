@@ -24,6 +24,8 @@ from hexgate_api.features.sso.auth_client import (
 )
 from hexgate_api.features.sso.discovery import discover
 from hexgate_api.features.sso.domains import (
+    MAX_DOMAINS,
+    TooManyDomains,
     delete_domains,
     list_domains,
     normalise_all,
@@ -109,10 +111,12 @@ async def put_connection(
 ) -> SsoConnection:
     """Create or replace the org's connection.
 
-    Raises ``SecretRequired``, ``DomainNotAllowed``, ``DomainTaken``, the
+    Raises ``TooManyDomains``, ``SecretRequired``, ``DomainNotAllowed``, ``DomainTaken``, the
     discovery errors, or ``AuthUnavailable``; on any of them nothing is
     committed, the domain rows included.
     """
+    if len(body.domains) > MAX_DOMAINS:
+        raise TooManyDomains
     conn = await find_connection(session, org_id)
     new_client = (
         conn is None or conn.issuer != body.issuer or conn.client_id != body.client_id

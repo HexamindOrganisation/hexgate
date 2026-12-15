@@ -1,4 +1,6 @@
-"""Per-project in-process locks serializing a policy write + its recompile.
+"""Locks: per-project in-process ones, and a Postgres transaction lock.
+
+Per-project in-process locks serialize a policy write + its recompile.
 
 A policy write (module or role edit) resolves the project, compiles a bundle,
 then commits. Two overlapping writes on the same project can otherwise interleave
@@ -18,9 +20,25 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 
+from sqlalchemy import text
+from sqlmodel.ext.asyncio.session import AsyncSession
+
 _locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
 def project_lock(project_id: str) -> asyncio.Lock:
     """The lock for one project — the same object per id within this process."""
     return _locks[project_id]
+
+
+async def advisory_xact_lock(session: AsyncSession, key: str) -> None:
+    """Hold ``pg_advisory_xact_lock(hashtext(key))`` until the transaction ends.
+
+    Serialises every session that takes the same key, across processes. A
+    no-op on SQLite (tests, local dev), which has one writer at a time.
+    """
+    connection = await session.connection()
+    if connection.dialect.name == "postgresql":
+        await session.exec(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))").bindparams(key=key)
+        )

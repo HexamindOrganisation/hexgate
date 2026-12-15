@@ -319,7 +319,8 @@ jobs:
         run: |
           cd platform/api && uv run pytest \
             tests/core/test_postgres_smoke.py \
-            tests/core/test_migrations.py -v
+            tests/core/test_migrations.py \
+            tests/features/sso/test_domains_postgres.py -v
 
       # The ClickHouse half is marked `integration` (it creates and drops
       # scratch databases), so conftest skips it above. Scoped to this file so

@@ -2,7 +2,7 @@
 
 The advisory lock is what keeps them apart: the parent and the child are
 different rows, so the unique index on verified domains never sees a
-conflict, and without the lock one of the two ends in a deadlock. Skipped unless ``DATABASE_URL`` names a
+conflict, and without the lock the loser ends in a database error. Skipped unless ``DATABASE_URL`` names a
 Postgres DSN (``make postgres-up``).
 """
 
@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlmodel import SQLModel, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from hexgate_api.constants import ROLE_OWNER
 from hexgate_api.features.sso import dns as sso_dns
 from hexgate_api.features.sso import domains
 from hexgate_api.models import (
@@ -62,7 +63,7 @@ async def race(factory, monkeypatch):
             session.add_all([user, org])
             await session.flush()
             session.add(
-                OrganizationMember(user_id=user.id, org_id=org.id, role="owner")
+                OrganizationMember(user_id=user.id, org_id=org.id, role=ROLE_OWNER)
             )
             conn = SsoConnection(
                 org_id=org.id,
@@ -101,9 +102,7 @@ async def race(factory, monkeypatch):
     async with factory() as session:
         conn_ids = [c.id for c in conns]
         org_ids = [c.org_id for c in conns]
-        await session.exec(
-            delete(SsoDomain).where(col(SsoDomain.connection_id).in_(conn_ids))
-        )
+        # Their domains go with them (ON DELETE CASCADE).
         await session.exec(
             delete(SsoConnection).where(col(SsoConnection.id).in_(conn_ids))
         )
@@ -133,16 +132,12 @@ async def _verify_both(factory, conns, names):
 
 
 async def _rows(factory, conns) -> list[SsoDomain]:
+    ids = [c.id for c in conns]
     async with factory() as session:
-        return list(
-            (
-                await session.exec(
-                    select(SsoDomain).where(
-                        col(SsoDomain.connection_id).in_([c.id for c in conns])
-                    )
-                )
-            ).all()
+        rows = await session.exec(
+            select(SsoDomain).where(col(SsoDomain.connection_id).in_(ids))
         )
+        return list(rows.all())
 
 
 async def test_when_parent_and_child_verified_at_once_then_one_wins(factory, race):
@@ -156,17 +151,21 @@ async def test_when_parent_and_child_verified_at_once_then_one_wins(factory, rac
     assert row.verified_at is not None
 
 
-async def test_when_lock_skipped_then_loser_deadlocks(factory, race, monkeypatch):
-    """What the lock buys: without it both pass the check, each then tries to
-    evict the other's row, and Postgres aborts one as a deadlock (a 500)."""
+async def test_when_lock_skipped_then_loser_fails_with_a_db_error(
+    factory, race, monkeypatch
+):
+    """What the lock buys: without it both pass the check, then each evicts
+    the other's row, so the loser dies on a deadlock or a vanished row (a
+    500) instead of answering 409 ``sso_domain_taken``."""
 
-    async def no_lock(session, domain):
+    async def no_lock(session, key):
         return None
 
-    monkeypatch.setattr(domains, "_lock", no_lock)
+    monkeypatch.setattr(domains, "advisory_xact_lock", no_lock)
     conns, names = race
 
     results = await _verify_both(factory, conns, names)
 
     errors = [r for r in results if isinstance(r, Exception)]
-    assert len(errors) == 1 and "deadlock" in str(errors[0]).lower()
+    assert len(errors) == 1
+    assert not isinstance(errors[0], domains.DomainTaken)

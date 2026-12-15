@@ -30,6 +30,7 @@ from hexgate_api.features.sso.domains import (
     DomainNotAllowed,
     DomainNotClaimed,
     DomainTaken,
+    TooManyDomains,
     TxtNotFound,
     verify_domain,
 )
@@ -110,6 +111,10 @@ async def api_put_sso(
     user, _ = membership
     try:
         conn = await put_connection(session, org_id, body, user.id, auth)
+    except TooManyDomains:
+        raise HTTPException(
+            status_code=422, detail={"code": "sso_too_many_domains"}
+        ) from None
     except SecretRequired:
         raise HTTPException(
             status_code=422, detail={"code": "sso_secret_required"}

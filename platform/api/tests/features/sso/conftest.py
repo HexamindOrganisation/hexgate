@@ -22,7 +22,7 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.constants import ROLE_ADMIN, ROLE_MEMBER
@@ -33,7 +33,7 @@ from hexgate_api.features.oauth import client_metadata
 from hexgate_api.features.orgs.service import create_org
 from hexgate_api.features.sso.auth_client import AuthClient, get_auth_client
 from hexgate_api.main import app
-from hexgate_api.models import OrganizationMember, User
+from hexgate_api.models import OrganizationMember, SsoDomain, User
 from hexgate_api.settings import get_settings
 
 ISSUER = "https://idp.acme.example/realms/acme"
@@ -216,3 +216,8 @@ def put_sso(client, url, user_id=OWNER_ID, **body):
     }
     payload = {k: v for k, v in payload.items() if v is not None}
     return client.put(url, json=payload, headers=as_user(user_id, **ORIGIN))
+
+
+async def domain_rows(factory) -> list[SsoDomain]:
+    async with factory() as session:
+        return list((await session.exec(select(SsoDomain))).all())

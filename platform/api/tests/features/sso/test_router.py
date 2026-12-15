@@ -11,7 +11,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.features.sso.service import issuer_key
-from hexgate_api.models import SsoConnection, SsoDomain
+from hexgate_api.models import SsoConnection
 from hexgate_api.settings import get_settings
 from tests.features.sso.conftest import (
     ADMIN_ID,
@@ -23,13 +23,9 @@ from tests.features.sso.conftest import (
     SECRET,
     as_user,
     discovery_document,
+    domain_rows,
     put_sso,
 )
-
-
-async def _domains(factory) -> list[SsoDomain]:
-    async with factory() as session:
-        return list((await session.exec(select(SsoDomain))).all())
 
 
 async def _rows(factory) -> list[SsoConnection]:
@@ -45,7 +41,7 @@ async def test_put_sso_happy_path(client, url, auth, factory):
 
     assert response.status_code == 200, response.text
     [row] = await _rows(factory)
-    [claim] = await _domains(factory)
+    [claim] = await domain_rows(factory)
     token = claim.verification_token
     assert len(base64.urlsafe_b64decode(token + "=")) == 32
     assert re.fullmatch(r"sso_[A-Za-z0-9_-]{12}", row.provider_id)

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 
+import dns.exception
+import dns.resolver
 import pytest
 import pytest_asyncio
 from sqlmodel import select
@@ -20,10 +22,17 @@ from tests.features.sso.conftest import (
     ORIGIN,
     OWNER_ID,
     as_user,
+    domain_rows,
     put_sso,
 )
 
 OTHER_OWNER_ID = "00000000-0000-0000-0000-0000000005b1"
+# Another org's domain, and ours: the same, our child of theirs, our parent.
+RELATED = [
+    ("acme.example", "acme.example"),
+    ("acme.example", "eu.acme.example"),
+    ("eu.acme.example", "acme.example"),
+]
 
 
 @pytest_asyncio.fixture
@@ -66,10 +75,21 @@ async def _claim(factory, conn_id, domain, *, verified=False, age=timedelta(0)):
         await session.commit()
 
 
-async def _claims(factory) -> dict[tuple[str, str], SsoDomain]:
+async def _set(factory, domain: str, **fields) -> SsoDomain:
+    """Change this test's one claim on ``domain`` in place."""
     async with factory() as session:
-        rows = (await session.exec(select(SsoDomain))).all()
-    return {(row.connection_id, row.domain): row for row in rows}
+        row = (
+            await session.exec(select(SsoDomain).where(SsoDomain.domain == domain))
+        ).one()
+        for name, value in fields.items():
+            setattr(row, name, value)
+        session.add(row)
+        await session.commit()
+        return row
+
+
+async def _claims(factory) -> dict[tuple[str, str], SsoDomain]:
+    return {(row.connection_id, row.domain): row for row in await domain_rows(factory)}
 
 
 async def _own_conn_id(factory) -> str:
@@ -129,7 +149,7 @@ def test_self_and_parents_stops_at_the_registrable_domain():
 
 @pytest.mark.parametrize("raw", ["co.uk", "hexgate.ai", "a_b.example"])
 async def test_when_put_names_an_unclaimable_domain_then_422(
-    client, url, auth, factory, raw
+    client, url, auth, idp, factory, raw
 ):
     response = put_sso(client, url, domains=["acme.example", raw])
 
@@ -139,7 +159,31 @@ async def test_when_put_names_an_unclaimable_domain_then_422(
         "domain": raw,
     }
     assert await _claims(factory) == {}
+    # Refused before discovery: no request to the issuer, none to auth.
+    assert idp.requests == []
     assert auth.calls("PUT") == []
+
+
+async def test_when_put_lists_fifty_domains_then_accepted(client, url, factory):
+    response = put_sso(client, url, domains=[f"d{i}.example" for i in range(50)])
+
+    assert response.status_code == 200, response.text
+    assert len(await _claims(factory)) == 50
+
+
+async def test_when_put_lists_fifty_one_domains_then_422_before_any_work(
+    client, url, auth, idp, factory
+):
+    # Not even normalised: an unclaimable entry would otherwise answer first.
+    names = ["com"] + [f"d{i}.example" for i in range(50)]
+
+    response = put_sso(client, url, domains=names)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == {"code": "sso_too_many_domains"}
+    assert await _claims(factory) == {}
+    assert idp.requests == []
+    assert auth.requests == []
 
 
 async def test_when_another_org_claims_unverified_then_put_not_blocked(
@@ -157,14 +201,7 @@ async def test_when_another_org_claims_unverified_then_put_not_blocked(
     }
 
 
-@pytest.mark.parametrize(
-    ("theirs", "ours"),
-    [
-        ("acme.example", "acme.example"),
-        ("acme.example", "eu.acme.example"),
-        ("eu.acme.example", "acme.example"),
-    ],
-)
+@pytest.mark.parametrize(("theirs", "ours"), RELATED)
 async def test_when_another_org_verified_domain_parent_or_child_then_409(
     client, url, auth, factory, other_conn, theirs, ours
 ):
@@ -191,11 +228,7 @@ async def test_when_own_org_verified_a_parent_then_child_claim_allowed(
     client, url, factory
 ):
     put_sso(client, url, domains=["acme.example"])
-    async with factory() as session:
-        row = (await session.exec(select(SsoDomain))).one()
-        row.verified_at = utcnow()
-        session.add(row)
-        await session.commit()
+    await _set(factory, "acme.example", verified_at=utcnow())
 
     response = put_sso(client, url, domains=["acme.example", "eu.acme.example"])
 
@@ -206,15 +239,7 @@ async def test_when_put_keeps_a_domain_then_token_and_verified_at_kept(
     client, url, factory
 ):
     put_sso(client, url, domains=["acme.example", "old.example"])
-    async with factory() as session:
-        row = (
-            await session.exec(
-                select(SsoDomain).where(SsoDomain.domain == "acme.example")
-            )
-        ).one()
-        row.verified_at = utcnow()
-        session.add(row)
-        await session.commit()
+    row = await _set(factory, "acme.example", verified_at=utcnow())
     before = (await _claims(factory))[(row.connection_id, "acme.example")]
 
     response = put_sso(client, url, domains=["acme.example", "new.example"])
@@ -434,14 +459,7 @@ async def test_when_child_verified_then_other_orgs_parent_claim_evicted(
     assert (other_conn, "acme.example") not in await _claims(factory)
 
 
-@pytest.mark.parametrize(
-    ("theirs", "ours"),
-    [
-        ("acme.example", "acme.example"),
-        ("acme.example", "eu.acme.example"),
-        ("eu.acme.example", "acme.example"),
-    ],
-)
+@pytest.mark.parametrize(("theirs", "ours"), RELATED)
 async def test_when_another_org_verified_first_then_verify_409(
     client, url, factory, txt, other_conn, theirs, ours
 ):
@@ -467,10 +485,7 @@ async def test_when_already_verified_then_200_without_a_lookup(
 
     response = _verify(client, url, "acme.example")
 
-    # SQLite reads the stored time back without its zone.
-    assert response.json()["verified_at"].rstrip("Z") == first["verified_at"].rstrip(
-        "Z"
-    )
+    assert response.json() == first
     assert txt.lookups == []
 
 
@@ -499,11 +514,7 @@ async def test_when_another_orgs_claim_only_then_404(
 async def test_when_own_claim_expired_then_404_and_swept(client, url, factory, txt):
     put_sso(client, url, domains=["acme.example"])
     await _publish(factory, txt, "acme.example")
-    async with factory() as session:
-        row = (await session.exec(select(SsoDomain))).one()
-        row.claimed_at = utcnow() - timedelta(days=8)
-        session.add(row)
-        await session.commit()
+    await _set(factory, "acme.example", claimed_at=utcnow() - timedelta(days=8))
 
     assert _verify(client, url, "acme.example").status_code == 404
     assert await _claims(factory) == {}
@@ -562,15 +573,12 @@ async def test_txt_records_happy_path(monkeypatch):
     ]
 
 
-@pytest.mark.parametrize("error", ["NXDOMAIN", "NoAnswer", "Timeout"])
+@pytest.mark.parametrize(
+    "error", [dns.resolver.NXDOMAIN, dns.resolver.NoAnswer, dns.exception.Timeout]
+)
 async def test_when_lookup_fails_then_no_records(monkeypatch, error):
-    import dns.exception
-    import dns.resolver
-
-    exc = getattr(dns.resolver, error, None) or getattr(dns.exception, error)
-
     async def resolve(name, rdtype, lifetime):
-        raise exc()
+        raise error()
 
     monkeypatch.setattr(sso_dns.dns.asyncresolver, "resolve", resolve)
 

@@ -107,11 +107,22 @@ class SsoDomainRead(BaseModel):
     txt_value: str
     verified_at: Optional[datetime]
 
+    @field_validator("verified_at")
+    @classmethod
+    def _assume_utc(cls, v: Optional[datetime]) -> Optional[datetime]:
+        # SQLite hands back a naive datetime; the column is stored as UTC.
+        return None if v is None else as_utc(v)
+
 
 class SsoDomainVerified(BaseModel):
     """``POST /v1/orgs/{org_id}/sso/domains/{domain}/verify``."""
 
     verified_at: datetime
+
+    @field_validator("verified_at")
+    @classmethod
+    def _assume_utc(cls, v: datetime) -> datetime:
+        return as_utc(v)
 
 
 class SsoConnectionRead(BaseModel):

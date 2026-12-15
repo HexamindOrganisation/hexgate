@@ -17,14 +17,18 @@ from datetime import datetime, timedelta
 
 import idna
 from publicsuffixlist import PublicSuffixList
-from sqlalchemy import delete, or_, text
+from sqlalchemy import delete, or_
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from hexgate_api.core.locks import advisory_xact_lock
 from hexgate_api.features.sso import dns
 from hexgate_api.models import SsoConnection, SsoDomain, utcnow
 
 CLAIM_TTL = timedelta(days=7)
+# Each domain costs IDNA, the suffix check and a conflict query, so one PUT
+# listing thousands would stall the only worker; no rate limit helps there.
+MAX_DOMAINS = 50
 TXT_PREFIX = "_hexgate-verification"
 TXT_VALUE_PREFIX = "hexgate-verification="
 # Hexgate's own domain: a customer claiming it would route our staff's
@@ -35,20 +39,22 @@ RESERVED = "hexgate.ai"
 _psl = PublicSuffixList()
 
 
-class DomainNotAllowed(Exception):
+class _DomainError(Exception):
+    def __init__(self, domain: str):
+        super().__init__(domain)
+        self.domain = domain
+
+
+class DomainNotAllowed(_DomainError):
     """Not a domain, a public suffix, or Hexgate's own."""
 
-    def __init__(self, domain: str):
-        super().__init__(domain)
-        self.domain = domain
+
+class TooManyDomains(Exception):
+    """A PUT listed more than ``MAX_DOMAINS`` domains."""
 
 
-class DomainTaken(Exception):
+class DomainTaken(_DomainError):
     """Another org has verified this domain, a parent or a child."""
-
-    def __init__(self, domain: str):
-        super().__init__(domain)
-        self.domain = domain
 
 
 class DomainNotClaimed(Exception):
@@ -192,9 +198,7 @@ async def verify_domain(
         domain = normalise(raw)
     except DomainNotAllowed:
         raise DomainNotClaimed from None
-    # Committed at once, so an expired claim is gone even when this fails.
     await sweep_expired(session)
-    await session.commit()
     row = (
         await session.exec(
             select(SsoDomain).where(
@@ -202,14 +206,17 @@ async def verify_domain(
             )
         )
     ).first()
+    # Keeps the sweep whatever follows, and hands the connection back to the
+    # pool for the lookup, which may take seconds. The lookup also runs
+    # before the lock, so a slow resolver never holds it.
+    await session.commit()
     if row is None:
         raise DomainNotClaimed
     if row.verified_at is not None:
         return row.verified_at
-    # The lookup runs before the lock, so a slow resolver never holds it.
     if txt_value(row.verification_token) not in await dns.txt_records(txt_name(domain)):
         raise TxtNotFound
-    await _lock(session, domain)
+    await advisory_xact_lock(session, registrable(domain))
     if await _taken(session, conn.org_id, domain):
         raise DomainTaken(domain)
     verified_at = row.verified_at = utcnow()
@@ -223,17 +230,3 @@ async def verify_domain(
     )
     await session.commit()
     return verified_at
-
-
-async def _lock(session: AsyncSession, domain: str) -> None:
-    """Serialise verifications of one registrable domain until commit.
-
-    Postgres only: SQLite backs local dev and the tests, one writer at a time.
-    """
-    connection = await session.connection()
-    if connection.dialect.name == "postgresql":
-        await session.exec(
-            text("SELECT pg_advisory_xact_lock(hashtext(:key))").bindparams(
-                key=registrable(domain)
-            )
-        )
