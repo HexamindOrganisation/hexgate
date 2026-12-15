@@ -10,6 +10,7 @@ from hexgate.manifest.models import (
     InputProperty,
     InputSchema,
     ToolDefinition,
+    json_schema_type,
 )
 
 
@@ -59,7 +60,7 @@ def _to_tool_definition(tool: Tool) -> ToolDefinition:
         properties = {
             prop_name: InputProperty(
                 title=prop.get("title", prop_name),
-                type=prop.get("type", "string"),
+                type=json_schema_type(prop),
             )
             for prop_name, prop in schema.get("properties", {}).items()
         }
