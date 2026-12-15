@@ -130,6 +130,19 @@ def test_envelope_keeps_text_blocks_that_differ_from_structured_content() -> Non
     )
 
 
+def test_envelope_survives_deeply_nested_text_block() -> None:
+    """json.loads raises RecursionError, not ValueError, on deeply nested
+    JSON; comparing such a text block to structuredContent must not crash
+    the proxy."""
+    result = CallToolResult(
+        content=[TextContent(type="text", text="[" * 100_000)],
+        structuredContent={"a": 1},
+        isError=False,
+    )
+    env = _result_to_envelope("mcp-x-y", result)
+    assert env["ok"] is True
+
+
 def test_envelope_extracts_text_from_embedded_resource() -> None:
     """EmbeddedResource wrapping a text-typed resource must reach the LLM."""
     resource = TextResourceContents(

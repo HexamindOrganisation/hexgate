@@ -436,7 +436,7 @@ def _is_json_of(text: str, payload: Any) -> bool:
     """Whether ``text`` is a JSON serialization of ``payload``."""
     try:
         return json.loads(text) == payload
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
 
 
