@@ -302,7 +302,7 @@ class SsoDomain(SQLModel, table=True):
     verified_at: Optional[datetime] = Field(
         default=None, sa_type=DateTime(timezone=True)
     )
-    # Unverified claims older than a week are deleted.
+    # When this org claimed the domain.
     claimed_at: datetime = Field(
         default_factory=utcnow, sa_type=DateTime(timezone=True)
     )

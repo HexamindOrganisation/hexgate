@@ -13,7 +13,7 @@ so two orgs verifying ``a.com`` and ``eu.a.com`` at once cannot both win.
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import idna
 from publicsuffixlist import PublicSuffixList
@@ -25,7 +25,6 @@ from hexgate_api.core.locks import advisory_xact_lock
 from hexgate_api.features.sso import dns
 from hexgate_api.models import SsoConnection, SsoDomain, utcnow
 
-CLAIM_TTL = timedelta(days=7)
 # Each domain costs IDNA, the suffix check and a conflict query, so one PUT
 # listing thousands would stall the only worker; no rate limit helps there.
 MAX_DOMAINS = 50
@@ -137,16 +136,6 @@ async def _taken(session: AsyncSession, org_id: str, domain: str) -> bool:
     return row.first() is not None
 
 
-async def sweep_expired(session: AsyncSession) -> None:
-    """Delete every unverified claim older than ``CLAIM_TTL``."""
-    await session.exec(
-        delete(SsoDomain).where(
-            col(SsoDomain.verified_at).is_(None),
-            col(SsoDomain.claimed_at) < utcnow() - CLAIM_TTL,
-        )
-    )
-
-
 async def list_domains(session: AsyncSession, connection_id: str) -> list[SsoDomain]:
     rows = await session.exec(
         select(SsoDomain)
@@ -164,7 +153,6 @@ async def replace_domains(
     A domain kept across the PUT keeps its row, so its token and
     ``verified_at``; a removed one's row is deleted. Raises ``DomainTaken``.
     """
-    await sweep_expired(session)
     for domain in domains:
         if await _taken(session, conn.org_id, domain):
             raise DomainTaken(domain)
@@ -203,7 +191,6 @@ async def verify_domain(
         domain = normalise(raw)
     except DomainNotAllowed:
         raise DomainNotClaimed from None
-    await sweep_expired(session)
     row = (
         await session.exec(
             select(SsoDomain).where(
@@ -211,9 +198,9 @@ async def verify_domain(
             )
         )
     ).first()
-    # Keeps the sweep whatever follows, and hands the connection back to the
-    # pool for the lookup, which may take seconds. The lookup also runs
-    # before the lock, so a slow resolver never holds it.
+    # Hands the connection back to the pool for the lookup, which may take
+    # seconds. The lookup also runs before the lock, so a slow resolver never
+    # holds it.
     await session.commit()
     if row is None:
         raise DomainNotClaimed

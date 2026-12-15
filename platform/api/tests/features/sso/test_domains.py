@@ -69,7 +69,7 @@ async def other_conn(factory) -> str:
         return conn.id
 
 
-async def _claim(factory, conn_id, domain, *, verified=False, age=timedelta(0)):
+async def _claim(factory, conn_id, domain, *, verified=False):
     async with factory() as session:
         session.add(
             SsoDomain(
@@ -77,7 +77,6 @@ async def _claim(factory, conn_id, domain, *, verified=False, age=timedelta(0)):
                 domain=domain,
                 verification_token=f"token-{domain}",
                 verified_at=utcnow() if verified else None,
-                claimed_at=utcnow() - age,
             )
         )
         await session.commit()
@@ -354,21 +353,6 @@ async def test_when_auth_wants_the_secret_again_then_no_domain_rows(
     assert {domain for _, domain in await _claims(factory)} == {"acme.example"}
 
 
-async def test_when_put_then_week_old_unverified_claims_swept(
-    client, url, factory, other_conn
-):
-    await _claim(factory, other_conn, "stale.example", age=timedelta(days=8))
-    await _claim(factory, other_conn, "fresh.example", age=timedelta(days=6))
-    await _claim(
-        factory, other_conn, "old.example", verified=True, age=timedelta(days=30)
-    )
-
-    put_sso(client, url, domains=["acme.example"])
-
-    remaining = {d for c, d in await _claims(factory) if c == other_conn}
-    assert remaining == {"fresh.example", "old.example"}
-
-
 async def test_get_sso_lists_domains_with_their_txt_record(client, url, factory):
     put_sso(client, url, domains=["b.example", "a.example"])
 
@@ -567,13 +551,35 @@ async def test_when_another_orgs_claim_only_then_404(
     assert _verify(client, url, "globex.example").status_code == 404
 
 
-async def test_when_own_claim_expired_then_404_and_swept(client, url, factory, txt):
+async def test_when_looking_up_txt_then_no_transaction_held(
+    client, url, factory, monkeypatch
+):
+    """The lookup may take seconds; it must not hold a pooled DB connection."""
+    put_sso(client, url, domains=["acme.example"])
+    [claim] = (await _claims(factory)).values()
+    held = []
+    async with factory() as session:
+
+        async def txt_records(name: str) -> list[str]:
+            held.append(session.in_transaction())
+            return [f"hexgate-verification={claim.verification_token}"]
+
+        monkeypatch.setattr(sso_dns, "txt_records", txt_records)
+        conn = await session.get(SsoConnection, claim.connection_id)
+
+        await domains.verify_domain(session, conn, "acme.example", OWNER_ID)
+
+    assert held == [False]
+
+
+async def test_when_claim_is_old_then_verify_still_succeeds(client, url, factory, txt):
     put_sso(client, url, domains=["acme.example"])
     await _publish(factory, txt, "acme.example")
-    await _set(factory, "acme.example", claimed_at=utcnow() - timedelta(days=8))
+    await _set(factory, "acme.example", claimed_at=utcnow() - timedelta(days=30))
 
-    assert _verify(client, url, "acme.example").status_code == 404
-    assert await _claims(factory) == {}
+    assert _verify(client, url, "acme.example").status_code == 200
+    [row] = (await _claims(factory)).values()
+    assert row.verified_at is not None
 
 
 async def test_when_no_connection_then_verify_404(client, url, txt):
