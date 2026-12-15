@@ -7,7 +7,10 @@ import { isAPIError } from "better-auth/api";
 
 export const CALLBACK_ROUTE = "/sso/callback/:providerId";
 
-export const ssoFailedURL = (dashboardOrigin: string) => `${dashboardOrigin}/sign-in?error=sso_failed`;
+/** The one error code the dashboard's sign-in page receives. */
+const SSO_FAILED = "sso_failed";
+
+export const ssoFailedURL = (dashboardOrigin: string) => `${dashboardOrigin}/sign-in?error=${SSO_FAILED}`;
 
 /**
  * The query of a callback's error redirect, or null when the callback returned
@@ -17,14 +20,14 @@ export function errorRedirectQuery(returned: unknown): URLSearchParams | null {
   if (!isAPIError(returned)) return null;
   const location = new Headers(returned.headers).get("location");
   // A base, so a relative Location is read too.
-  if (!location || !URL.canParse(location, "http://callback")) return null;
-  const query = new URL(location, "http://callback").searchParams;
-  return query.has("error") ? query : null;
+  const url = location ? URL.parse(location, "http://callback") : null;
+  return url?.searchParams.has("error") ? url.searchParams : null;
 }
 
 /** What the log keeps of a failed callback: the provider and every error and description Better Auth gave. */
 export function describeFailure(providerId: string | undefined, query: URLSearchParams): string {
-  const errors = query.getAll("error").filter(e => e !== "sso_failed");
+  // The configured error URL already carries SSO_FAILED; Better Auth appends its own after it.
+  const errors = query.getAll("error").filter(e => e !== SSO_FAILED);
   const descriptions = query.getAll("error_description");
   return [`provider ${providerId ?? "?"}`, ...errors, ...descriptions].join(": ");
 }
