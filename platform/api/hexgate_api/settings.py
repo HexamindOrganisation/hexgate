@@ -62,6 +62,19 @@ class Settings(BaseSettings):
     assistant_enabled: bool = False
     assistant_resource_url: str = "http://localhost:8090/v1/assistant"
 
+    # Sign-in with a company IdP. Off by default: every SSO route answers 404
+    # until a stage sets this. auth_internal_url is the auth service on the
+    # compose network, never through nginx; auth_issuer is its public base
+    # (origin + "/api/auth"), which the IdP redirects back under.
+    sso_enabled: bool = False
+    auth_internal_url: str = "http://auth:3000"
+    auth_internal_token: str = ""
+    auth_issuer: str = "http://localhost:3000/api/auth"
+    # Also accept an http issuer, and IdP hosts on private addresses. For a
+    # local IdP (dev and e2e) only: on a deployed API it would let any org
+    # owner make the API fetch from the private network.
+    sso_allow_http_issuer: bool = False
+
     @model_validator(mode="after")
     def _refuse_public_url_trailing_slash(self) -> "Settings":
         # The metadata's issuer must equal the token's `iss` character for
@@ -114,6 +127,26 @@ class Settings(BaseSettings):
                     f"oauth_allow_insecure_client_ids is set but {name} host "
                     f"{host!r} is not local — unset HEXGATE_OAUTH_ALLOW_INSECURE_CLIENT_IDS."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_http_issuer_on_remote_host(self) -> "Settings":
+        host = urlsplit(self.dashboard_url).hostname
+        if self.sso_allow_http_issuer and host not in _LOCAL_HOSTS:
+            raise ValueError(
+                f"sso_allow_http_issuer is set but dashboard_url host {host!r} is "
+                "not local — unset HEXGATE_SSO_ALLOW_HTTP_ISSUER."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_sso_without_auth_token(self) -> "Settings":
+        # Every call to auth would answer 401, so every connection route 503s.
+        if self.sso_enabled and not self.auth_internal_token:
+            raise ValueError(
+                "sso_enabled is set but auth_internal_token is empty — set "
+                "HEXGATE_AUTH_INTERNAL_TOKEN to the auth service's token."
+            )
         return self
 
     @model_validator(mode="after")

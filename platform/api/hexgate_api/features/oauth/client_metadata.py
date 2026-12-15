@@ -1,4 +1,8 @@
-"""Fetch an OAuth client's metadata document without opening an SSRF hole.
+"""Fetch a JSON document from a URL a user typed without opening an SSRF hole.
+
+Written for OAuth clients' metadata documents, and also used for an SSO
+issuer's discovery document (``features/sso/discovery.py``), which an org
+owner names the same way.
 
 An MCP client names itself by a URL, its Client ID Metadata Document, and the
 API fetches that URL to learn where the client may redirect a login. Whoever
@@ -21,7 +25,8 @@ import json
 import socket
 import ssl
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 from urllib.parse import SplitResult, urlsplit
 
 import httpx
@@ -62,13 +67,39 @@ _SSL_CONTEXT = httpx.create_ssl_context()
 
 type IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
+# What a fetch accepts beyond https to public addresses. "loopback": an http
+# URL on a loopback name, and loopback addresses for it. "private": http on
+# any host, and any address. Both are for dev and tests only.
+type Insecure = Literal["off", "loopback", "private"]
 
-class ClientMetadataError(Exception):
-    """The client's metadata document could not be fetched or is not a JSON object.
+
+class PublicFetchError(Exception):
+    """The document could not be fetched or is not a JSON object.
 
     The message says why and names no internal address, so the caller may
-    show it to the user who started the login.
+    show it to the user who typed the URL.
     """
+
+
+class ClientMetadataError(PublicFetchError):
+    """The client's metadata document could not be fetched or is not a JSON object."""
+
+
+@dataclass(frozen=True)
+class FetchSpec:
+    """How one kind of document is fetched, and how its errors read."""
+
+    url_label: str  # names the URL in messages: "client_id"
+    document_label: str  # names the document: "client metadata"
+    timeout: float
+    max_bytes: int
+    error: type[PublicFetchError]
+    # Raised instead of ``error`` when the URL is not https or its host is not
+    # public, for a caller that answers those differently.
+    not_public_error: type[PublicFetchError] | None = None
+
+    def refused(self, message: str) -> PublicFetchError:
+        return (self.not_public_error or self.error)(message)
 
 
 async def fetch_client_metadata(
@@ -85,45 +116,78 @@ async def fetch_client_metadata(
     200 (redirects included), a body over the cap, and a body that is not a
     JSON object.
     """
-    url = _parse_client_id(client_id, allow_insecure_localhost)
+    spec = FetchSpec(
+        url_label="client_id",
+        document_label="client metadata",
+        timeout=FETCH_TIMEOUT_SECONDS,
+        max_bytes=MAX_DOCUMENT_BYTES,
+        error=ClientMetadataError,
+    )
+    insecure: Insecure = "loopback" if allow_insecure_localhost else "off"
+    return await fetch_public_json(client_id, spec, insecure=insecure)
+
+
+async def fetch_public_json(
+    raw_url: str, spec: FetchSpec, *, insecure: Insecure = "off"
+) -> dict[str, Any]:
+    """Fetch the JSON object at ``raw_url`` under the guard; raises ``spec.error``."""
+    url = parse_url(raw_url, spec, insecure=insecure)
     try:
-        async with asyncio.timeout(FETCH_TIMEOUT_SECONDS):
-            addresses = await _checked_addresses(
-                url, allow_loopback=url.scheme == "http"
-            )
-            body = await _get_from_any(url, addresses)
+        async with asyncio.timeout(spec.timeout):
+            addresses = await _checked_addresses(url, spec, insecure=insecure)
+            body = await _get_from_any(url, addresses, spec)
     except TimeoutError as exc:
-        raise ClientMetadataError(
-            f"client metadata fetch timed out after {FETCH_TIMEOUT_SECONDS:g}s"
+        raise spec.error(
+            f"{spec.document_label} fetch timed out after {spec.timeout:g}s"
         ) from exc
-    return _parse_document(body)
+    return _parse_document(body, spec)
 
 
-def _parse_client_id(client_id: str, allow_insecure_localhost: bool) -> SplitResult:
+def parse_url(
+    raw_url: str, spec: FetchSpec, *, insecure: Insecure = "off"
+) -> SplitResult:
+    """Parse an absolute URL the guard may fetch; raises ``spec.error``."""
+    label = spec.url_label
     # A URI is ASCII (RFC 3986); an IDN host arrives in its xn-- form. Refusing
     # the rest up front keeps raw Unicode out of the Host header and the SNI,
     # which httpx encodes as ASCII.
-    if not client_id.isascii():
-        raise ClientMetadataError("client_id must be an ASCII URL")
+    if not raw_url.isascii():
+        raise spec.error(f"{label} must be an ASCII URL")
     try:
-        url = urlsplit(client_id)
+        url = urlsplit(raw_url)
         url.port  # raises on a port that is not a number in range
-        httpx.URL(client_id)  # refuses control characters urlsplit keeps
+        httpx.URL(raw_url)  # refuses control characters urlsplit keeps
     except (ValueError, httpx.InvalidURL) as exc:
-        raise ClientMetadataError("client_id is not a valid URL") from exc
+        raise spec.error(f"{label} is not a valid URL") from exc
     if not url.hostname:
-        raise ClientMetadataError("client_id must be an absolute URL")
+        raise spec.error(f"{label} must be an absolute URL")
     if url.scheme == "https" or (
-        allow_insecure_localhost
-        and url.scheme == "http"
-        and url.hostname in LOOPBACK_HOSTS
+        url.scheme == "http"
+        and (
+            insecure == "private"
+            or (insecure == "loopback" and url.hostname in LOOPBACK_HOSTS)
+        )
     ):
         return url
-    raise ClientMetadataError("client_id must be an https URL")
+    raise spec.refused(f"{label} must be an https URL")
+
+
+async def check_public_host(
+    url: SplitResult, spec: FetchSpec, *, insecure: Insecure = "off"
+) -> None:
+    """Refuse a host that does not resolve, or resolves to an address the
+    guard would not fetch from; raises ``spec.error``."""
+    try:
+        async with asyncio.timeout(spec.timeout):
+            await _checked_addresses(url, spec, insecure=insecure)
+    except TimeoutError as exc:
+        raise spec.error(
+            f"{spec.url_label} host lookup timed out after {spec.timeout:g}s"
+        ) from exc
 
 
 async def _checked_addresses(
-    url: SplitResult, *, allow_loopback: bool
+    url: SplitResult, spec: FetchSpec, *, insecure: Insecure
 ) -> list[IPAddress]:
     """Resolve the host and return its addresses, if every one is allowed.
 
@@ -131,18 +195,25 @@ async def _checked_addresses(
     to one public and one private address is refused, since which of them
     gets connected to is not something to rely on.
     """
+    label = spec.url_label
     addresses = await _resolve(url.hostname)
     if not addresses:
-        raise ClientMetadataError(f"client_id host {url.hostname!r} did not resolve")
+        raise spec.error(f"{label} host {url.hostname!r} did not resolve")
+    allow_loopback = insecure == "loopback" and url.scheme == "http"
     for address in addresses:
-        if not (_is_public(address) or (allow_loopback and address.is_loopback)):
-            raise ClientMetadataError(
-                f"client_id host {url.hostname!r} resolves to a non-public address"
+        if not (
+            insecure == "private"
+            or _is_public(address)
+            or (allow_loopback and address.is_loopback)
+        ):
+            raise spec.refused(
+                f"{label} host {url.hostname!r} resolves to a non-public address"
             )
     return addresses
 
 
 async def _resolve(host: str) -> list[IPAddress]:
+    """The host's addresses; none when it does not resolve."""
     loop = asyncio.get_running_loop()
     try:
         infos = await loop.run_in_executor(
@@ -150,8 +221,8 @@ async def _resolve(host: str) -> list[IPAddress]:
         )
     # UnicodeError: the idna codec refuses an empty or over-long label before
     # any lookup.
-    except (socket.gaierror, UnicodeError) as exc:
-        raise ClientMetadataError(f"client_id host {host!r} did not resolve") from exc
+    except (socket.gaierror, UnicodeError):
+        return []
     # A link-local answer keeps its zone ("fe80::1%eth0"); ip_address parses
     # it and still classifies the address as link-local.
     return [ipaddress.ip_address(info[4][0]) for info in infos]
@@ -186,7 +257,9 @@ def _embedded_ipv4(address: IPAddress) -> ipaddress.IPv4Address | None:
     return None
 
 
-async def _get_from_any(url: SplitResult, addresses: list[IPAddress]) -> bytes:
+async def _get_from_any(
+    url: SplitResult, addresses: list[IPAddress], spec: FetchSpec
+) -> bytes:
     """GET ``url`` from the first address that accepts a connection.
 
     Only a failure to connect moves on to the next address, and httpcore
@@ -196,23 +269,28 @@ async def _get_from_any(url: SplitResult, addresses: list[IPAddress]) -> bytes:
     for index, address in enumerate(addresses):
         last = index == len(addresses) - 1
         try:
-            return await _get(url, address, None if last else _CONNECT_TIMEOUT_SECONDS)
+            return await _get(
+                url, address, spec, None if last else _CONNECT_TIMEOUT_SECONDS
+            )
         except (httpx.ConnectError, httpx.ConnectTimeout):
             continue
         # ssl.SSLError: a TLS alert after the handshake (a server demanding a
         # client certificate under TLS 1.3) reaches here unmapped by httpcore.
         except (httpx.HTTPError, ssl.SSLError) as exc:
-            raise ClientMetadataError(
-                f"client metadata fetch failed: {type(exc).__name__}"
+            raise spec.error(
+                f"{spec.document_label} fetch failed: {type(exc).__name__}"
             ) from exc
-    raise ClientMetadataError(
-        f"could not connect to client_id host {url.hostname!r} or verify its "
+    raise spec.error(
+        f"could not connect to {spec.url_label} host {url.hostname!r} or verify its "
         "certificate"
     )
 
 
 async def _get(
-    url: SplitResult, address: IPAddress, connect_timeout: float | None
+    url: SplitResult,
+    address: IPAddress,
+    spec: FetchSpec,
+    connect_timeout: float | None,
 ) -> bytes:
     """GET ``url`` from ``address``, keeping the URL's host for Host and TLS.
 
@@ -233,7 +311,7 @@ async def _get(
     async with httpx.AsyncClient(
         transport=_transport(),
         follow_redirects=False,
-        timeout=httpx.Timeout(FETCH_TIMEOUT_SECONDS, connect=connect_timeout),
+        timeout=httpx.Timeout(spec.timeout, connect=connect_timeout),
     ) as client:
         async with client.stream(
             "GET",
@@ -246,51 +324,47 @@ async def _get(
             extensions={"sni_hostname": url.hostname},
         ) as response:
             if response.is_redirect:
-                raise ClientMetadataError(
-                    "client_id answered with a redirect, which is not followed"
+                raise spec.error(
+                    f"{spec.url_label} answered with a redirect, which is not followed"
                 )
             if response.status_code != 200:
-                raise ClientMetadataError(
-                    f"client_id answered HTTP {response.status_code}"
+                raise spec.error(
+                    f"{spec.url_label} answered HTTP {response.status_code}"
                 )
-            return await _read_capped(response)
+            return await _read_capped(response, spec)
 
 
 def _transport() -> httpx.AsyncBaseTransport:
     return httpx.AsyncHTTPTransport(verify=_SSL_CONTEXT)
 
 
-async def _read_capped(response: httpx.Response) -> bytes:
+async def _read_capped(response: httpx.Response, spec: FetchSpec) -> bytes:
     """Read the raw body, refusing it as soon as it passes the cap.
 
     Raw bytes, not decoded ones: the request asks for no compression, so a
     compressed answer fails to parse rather than inflating past the cap.
     """
-    too_large = ClientMetadataError(
-        f"client metadata document exceeds {MAX_DOCUMENT_BYTES} bytes"
+    too_large = spec.error(
+        f"{spec.document_label} document exceeds {spec.max_bytes} bytes"
     )
     declared = response.headers.get("Content-Length")
-    if (
-        declared is not None
-        and declared.isdigit()
-        and int(declared) > MAX_DOCUMENT_BYTES
-    ):
+    if declared is not None and declared.isdigit() and int(declared) > spec.max_bytes:
         raise too_large
     body = bytearray()
     async for chunk in response.aiter_raw():
         body += chunk
-        if len(body) > MAX_DOCUMENT_BYTES:
+        if len(body) > spec.max_bytes:
             raise too_large
     return bytes(body)
 
 
-def _parse_document(body: bytes) -> dict[str, Any]:
+def _parse_document(body: bytes, spec: FetchSpec) -> dict[str, Any]:
     try:
         document = json.loads(body)
     # ValueError covers JSONDecodeError and UnicodeDecodeError; a deeply nested
     # array fits in the cap and overflows the parser's recursion instead.
     except (ValueError, RecursionError) as exc:
-        raise ClientMetadataError("client metadata document is not valid JSON") from exc
+        raise spec.error(f"{spec.document_label} document is not valid JSON") from exc
     if not isinstance(document, dict):
-        raise ClientMetadataError("client metadata document is not a JSON object")
+        raise spec.error(f"{spec.document_label} document is not a JSON object")
     return document
