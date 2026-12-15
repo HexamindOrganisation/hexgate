@@ -1,0 +1,25 @@
+{
+  "name": "hexgate-auth",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "check": "tsc --noEmit",
+    "test": "docker compose -f test/compose.yml up -d --wait && vitest run"
+  },
+  "dependencies": {
+    "@better-auth/sso": "1.7.30",
+    "better-auth": "1.7.30",
+    "jose": "6.3.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
