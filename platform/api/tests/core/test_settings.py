@@ -13,7 +13,13 @@ def _settings(**kwargs) -> Settings:
     # _env_file=None so a developer's local .env can't flip test outcomes.
     # The flag pinned off too: load_dotenv may already have exported it.
     return Settings(
-        _env_file=None, **{"oauth_allow_insecure_client_ids": False, **kwargs}
+        _env_file=None,
+        **{
+            "oauth_allow_insecure_client_ids": False,
+            "sso_allow_http_issuer": False,
+            "sso_enabled": False,
+            **kwargs,
+        },
     )
 
 
@@ -139,3 +145,31 @@ def test_when_insecure_client_ids_on_local_public_url_then_allowed() -> None:
         public_url="http://127.0.0.1:8000", oauth_allow_insecure_client_ids=True
     )
     assert s.oauth_allow_insecure_client_ids
+
+
+def test_when_http_issuer_allowed_on_remote_dashboard_url_then_refused() -> None:
+    with pytest.raises(ValidationError, match="sso_allow_http_issuer"):
+        _settings(dashboard_url="https://app.hexgate.ai", sso_allow_http_issuer=True)
+
+
+def test_when_http_issuer_allowed_on_local_dashboard_url_then_allowed() -> None:
+    s = _settings(dashboard_url="http://localhost:5173", sso_allow_http_issuer=True)
+    assert s.sso_allow_http_issuer
+
+
+def test_when_sso_enabled_without_auth_token_then_refused() -> None:
+    with pytest.raises(ValidationError, match="auth_internal_token"):
+        _settings(sso_enabled=True, auth_internal_token="")
+
+
+def test_when_sso_enabled_with_auth_token_then_allowed() -> None:
+    assert _settings(sso_enabled=True, auth_internal_token="t").sso_enabled
+
+
+def test_when_http_issuer_allowed_on_remote_public_url_then_refused() -> None:
+    with pytest.raises(ValidationError, match="public_url host"):
+        _settings(
+            public_url="https://app.hexgate.ai",
+            dashboard_url="http://localhost:5173",
+            sso_allow_http_issuer=True,
+        )
