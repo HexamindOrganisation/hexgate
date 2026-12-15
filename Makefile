@@ -540,24 +540,24 @@ dashboard-typecheck: ## Typecheck dashboard TypeScript
 #
 # STAGE selects the env: project hexgate-<stage> + platform/.env.<stage>, each an
 # isolated stack. Defaults to staging so prod must be named explicitly. Ports come
-# from HEXGATE_HTTP_PORT in the env file. The second env file holds the policy
-# assistant's secrets (DEPLOY.md section 3). platform/scripts/lib/stage.sh repeats this
+# from HEXGATE_HTTP_PORT in the env file. The second and third env files hold
+# the policy assistant's and the auth service's secrets (DEPLOY.md section 3). platform/scripts/lib/stage.sh repeats this
 # command line; keep the two in step. Full runbook: platform/DEPLOY.md.
 STAGE ?= staging
-DEPLOY_COMPOSE = docker compose -p hexgate-$(STAGE) --env-file platform/.env.$(STAGE) --env-file platform/.env.$(STAGE).assistant -f platform/docker-compose.deploy.yml
+DEPLOY_COMPOSE = docker compose -p hexgate-$(STAGE) --env-file platform/.env.$(STAGE) --env-file platform/.env.$(STAGE).assistant --env-file platform/.env.$(STAGE).auth -f platform/docker-compose.deploy.yml
 
 .PHONY: nginx-check
 nginx-check: ## nginx -t on the box's per-stage includes (platform/nginx), and prod/staging drift (needs nginx)
 	bash platform/nginx/check.sh
 
 .PHONY: compose-check
-compose-check: ## The assistant's secrets reach only its services in the deploy compose (needs docker compose, jq)
+compose-check: ## The assistant's and auth's secrets reach only their services in the deploy compose (needs docker compose, jq)
 	bash platform/scripts/compose-secrets-check.sh
 
-# The env files are pulled from Scaleway (secrets /hexgate/<stage> and
-# /hexgate/<stage>-assistant), not hand-copied.
+# The env files are pulled from Scaleway (secrets /hexgate/<stage>,
+# /hexgate/<stage>-assistant and /hexgate/<stage>-auth), not hand-copied.
 .PHONY: platform-env-pull
-platform-env-pull: ## Pull platform/.env.<stage> and .env.<stage>.assistant from Scaleway: make platform-env-pull STAGE=prod
+platform-env-pull: ## Pull platform/.env.<stage>, .env.<stage>.assistant and .env.<stage>.auth from Scaleway: make platform-env-pull STAGE=prod
 	@bash platform/scripts/env-secret.sh $(STAGE)
 	@bash platform/scripts/env-split-check.sh platform/.env.$(STAGE)
 
@@ -568,9 +568,10 @@ platform-env-pull: ## Pull platform/.env.<stage> and .env.<stage>.assistant from
 _require-stage-env:
 	@test -f platform/.env.$(STAGE) || bash platform/scripts/env-secret.sh $(STAGE) main
 	@test -f platform/.env.$(STAGE).assistant || bash platform/scripts/env-secret.sh $(STAGE) assistant
+	@test -f platform/.env.$(STAGE).auth || bash platform/scripts/env-secret.sh $(STAGE) auth
 
-# The targets that start or change containers also refuse an assistant secret
-# in the main file, where the api would load it, before the upgrade stops
+# The targets that start or change containers also refuse an assistant or
+# auth secret in the main file, where the api would load it, before the upgrade stops
 # anything. platform-down and platform-logs do not: an operator must be able
 # to stop the stack or read its logs without first fixing a secret.
 .PHONY: _require-stage-env-split
@@ -585,7 +586,8 @@ DEPLOY_WRITERS = api enricher
 
 # A target rather than a raw compose line in the runbook. This is the FIRST
 # command of every upgrade, and its prerequisite _require-stage-env is the only
-# thing that pulls a missing .env.<stage> or .env.<stage>.assistant — a
+# thing that pulls a missing .env.<stage>, .env.<stage>.assistant or
+# .env.<stage>.auth — a
 # hand-written `docker compose --env-file` here dies
 # with `couldn't find env file` before platform-migrate would have fetched it.
 .PHONY: platform-stop-writers
@@ -635,9 +637,9 @@ platform-backfill: _require-stage-env-split ## One-time backfill, writers stoppe
 
 .PHONY: platform-up
 platform-up: _require-stage-env-split ## Build + (re)start a deploy stack: make platform-up STAGE=prod (default staging)
-	@# Compose starts a finished one-shot again only when its config changes,
-	@# so an edit to service_db.sql (a bind mount) would never reach a stage.
-	@# A failure stops here, before any container is replaced.
+	@# Run first, one after the other, so a failure stops here, before any
+	@# container is replaced. `up` then starts both one-shots again, together;
+	@# service_db.sql takes an advisory lock so they cannot fail each other.
 	$(DEPLOY_COMPOSE) run --rm assistant-db-init
 	$(DEPLOY_COMPOSE) run --rm auth-db-init
 	$(DEPLOY_COMPOSE) up -d --build

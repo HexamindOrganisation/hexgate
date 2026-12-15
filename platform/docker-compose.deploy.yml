@@ -3,8 +3,8 @@
 # The api serves both /v1 and the dashboard SPA same-origin (no separate edge).
 # Run once per env as a distinct Compose PROJECT, which isolates its network +
 # volumes:
-#   make platform-up STAGE=prod      # -p hexgate-prod    --env-file platform/.env.prod{,.assistant}
-#   make platform-up STAGE=staging   # -p hexgate-staging --env-file platform/.env.staging{,.assistant}
+#   make platform-up STAGE=prod      # -p hexgate-prod    --env-file platform/.env.prod{,.assistant,.auth}
+#   make platform-up STAGE=staging   # -p hexgate-staging --env-file platform/.env.staging{,.assistant,.auth}
 #
 # Five services bind host ports, all loopback-only: the api (HEXGATE_HTTP_PORT:
 # 7000 prod / 7200 staging), the collector's OTLP/HTTP receiver
@@ -13,10 +13,10 @@
 # and the SSO sign-in service (HEXGATE_AUTH_PORT: 7004 / 7204).
 # The box's existing reverse proxy owns
 # 80/443 + TLS and routes to them by hostname and path (see platform/DEPLOY.md).
-# Secrets/per-deploy values live in .env.<env>, except the policy assistant's,
-# which live in .env.<env>.assistant (a second --env-file, see the Makefile):
-# the api, api-init and enricher load all of .env.<env>, and those secrets
-# belong to the assistant alone.
+# Secrets/per-deploy values live in .env.<env>, except the policy assistant's
+# and the auth service's, which live in .env.<env>.assistant and
+# .env.<env>.auth (more --env-file, see the Makefile): the api, api-init and
+# enricher load all of .env.<env>, and those secrets belong to one service.
 
 # The OAuth token issuer and the resource URLs. One definition, merged into
 # the api, mcp and assistant environments, so the services cannot disagree: a
@@ -125,10 +125,10 @@ services:
       # otherwise, though the container runs on every stage.
       HEXGATE_ASSISTANT_ENABLED: ${HEXGATE_ASSISTANT_ENABLED:-false}
       # The internal provider routes of the auth service, on the compose
-      # network only. The api does not depend on auth: an auth outage costs
-      # SSO sign-in and nothing else.
+      # network only; HEXGATE_AUTH_INTERNAL_TOKEN comes from env_file. The api
+      # does not depend on auth: an auth outage costs SSO sign-in and nothing
+      # else.
       HEXGATE_AUTH_INTERNAL_URL: http://auth:3000
-      HEXGATE_AUTH_INTERNAL_TOKEN: ${HEXGATE_AUTH_INTERNAL_TOKEN:?HEXGATE_AUTH_INTERNAL_TOKEN missing - add it to the /hexgate/<stage> secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
       # The OAuth token `iss` and audiences, shared with the mcp and assistant
       # services, and the hand-off token's `iss`, shared with auth.
       <<: [*oauth-urls, *auth-issuer]
@@ -499,8 +499,8 @@ services:
       # where a URL-special character would break it: node-postgres reads
       # PGPASSWORD when the URL has none.
       HEXGATE_AUTH_DATABASE_URL: postgres://hexgate_auth@postgres:5432/hexgate_auth
-      PGPASSWORD: ${HEXGATE_AUTH_POSTGRES_PASSWORD:?HEXGATE_AUTH_POSTGRES_PASSWORD missing - add it to the /hexgate/<stage> secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
-      HEXGATE_AUTH_SECRET: ${HEXGATE_AUTH_SECRET:?HEXGATE_AUTH_SECRET missing - add it to the /hexgate/<stage> secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
+      PGPASSWORD: ${HEXGATE_AUTH_POSTGRES_PASSWORD:?HEXGATE_AUTH_POSTGRES_PASSWORD missing - add it to the /hexgate/<stage>-auth secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
+      HEXGATE_AUTH_SECRET: ${HEXGATE_AUTH_SECRET:?HEXGATE_AUTH_SECRET missing - add it to the /hexgate/<stage>-auth secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
       HEXGATE_AUTH_INTERNAL_TOKEN: ${HEXGATE_AUTH_INTERNAL_TOKEN:?HEXGATE_AUTH_INTERNAL_TOKEN missing - add it to the /hexgate/<stage> secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
       <<: *auth-issuer
     depends_on:
@@ -522,7 +522,7 @@ services:
       PGUSER: hexgate
       PGDATABASE: hexgate
       PGPASSWORD: ${HEXGATE_POSTGRES_PASSWORD:?set HEXGATE_POSTGRES_PASSWORD in .env.<env>}
-      HEXGATE_AUTH_POSTGRES_PASSWORD: ${HEXGATE_AUTH_POSTGRES_PASSWORD:?HEXGATE_AUTH_POSTGRES_PASSWORD missing - add it to the /hexgate/<stage> secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
+      HEXGATE_AUTH_POSTGRES_PASSWORD: ${HEXGATE_AUTH_POSTGRES_PASSWORD:?HEXGATE_AUTH_POSTGRES_PASSWORD missing - add it to the /hexgate/<stage>-auth secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}
     volumes:
       - ./postgres/service_db.sql:/init/service_db.sql:ro
     depends_on:

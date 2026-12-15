@@ -355,10 +355,8 @@ jobs:
       # checks passwords on this address.
       - name: The assistant's and the auth service's database scripts
         run: |
-          for service in assistant auth; do
-            PGHOST="$(hostname -I | awk '{print $1}')" PGUSER=hexgate PGPASSWORD=ci PGDATABASE=hexgate \
-              bash platform/scripts/service-db-check.sh "$service"
-          done
+          PGHOST="$(hostname -I | awk '{print $1}')" PGUSER=hexgate PGPASSWORD=ci PGDATABASE=hexgate \
+            bash platform/scripts/service-db-check.sh assistant auth
 
   dashboard:
     name: Dashboard

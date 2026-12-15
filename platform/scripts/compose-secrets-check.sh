@@ -9,12 +9,14 @@
 #   2. The assistant receives exactly its own environment (an allowlist of
 #      keys), no env_file and no volume, so no secret of .env.<stage> and no
 #      signing key reaches it.
-#   3. auth receives exactly its own environment, no secret of .env.<stage>
-#      but its own, no volume, and the deploy compose never names the
-#      dev-only HEXGATE_AUTH_DEV_TRUSTED_ORIGINS.
+#   3. The auth service's two secrets (.env.<stage>.auth) reach only auth
+#      (and auth-db-init, for its database password); auth receives exactly
+#      its own environment, no secret of .env.<stage> but its internal token,
+#      no volume; and the deploy compose never names the dev-only
+#      HEXGATE_AUTH_DEV_TRUSTED_ORIGINS.
 #   4. The deploy targets that start or change containers, and
 #      platform-env-pull, refuse a .env.<stage> that holds one of the
-#      assistant's secrets (env-split-check.sh); down and logs do not.
+#      assistant's or auth's secrets (env-split-check.sh); down and logs do not.
 #      Compose cannot tell where an interpolated value came from, so that is
 #      checked on the file.
 # Needs docker compose and jq; without them the check is skipped with a
@@ -48,8 +50,6 @@ HEXGATE_AUTH_PORT=7904
 HEXGATE_PUBLIC_URL=https://check.invalid
 HEXGATE_POSTGRES_PASSWORD=main-secret-marker
 HEXGATE_CLICKHOUSE_PASSWORD=main-secret-marker
-HEXGATE_AUTH_POSTGRES_PASSWORD=auth-db-marker
-HEXGATE_AUTH_SECRET=auth-secret-marker
 HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker
 EOF
 cat >"$tmp/.env.check.assistant" <<'EOF'
@@ -57,11 +57,16 @@ HEXGATE_ASSISTANT_POSTGRES_PASSWORD=assistant-secret-marker
 HEXGATE_ASSISTANT_MODEL=assistant-secret-marker
 HEXGATE_ASSISTANT_OPENROUTER_KEY=assistant-secret-marker
 EOF
+cat >"$tmp/.env.check.auth" <<'EOF'
+HEXGATE_AUTH_POSTGRES_PASSWORD=auth-db-marker
+HEXGATE_AUTH_SECRET=auth-secret-marker
+EOF
 # Compose prefers the shell's own variables to --env-file, so a key exported
 # here would replace its marker; unset each key the marker files set.
 # shellcheck disable=SC2046
-unset $(cut -d= -f1 "$tmp/.env.check" "$tmp/.env.check.assistant")
+unset $(cut -d= -f1 "$tmp/.env.check" "$tmp/.env.check.assistant" "$tmp/.env.check.auth")
 docker compose -p check --env-file "$tmp/.env.check" --env-file "$tmp/.env.check.assistant" \
+    --env-file "$tmp/.env.check.auth" \
     -f "$tmp/docker-compose.deploy.yml" config --format json >"$tmp/config.json"
 
 # Services whose definition (environment, labels, command, build args...)
@@ -78,6 +83,15 @@ if [[ "$assistant_holders" != "assistant,assistant-db-init" ]]; then
     echo "the assistant's secrets reach '$assistant_holders' (want: assistant,assistant-db-init)" >&2
     fail=1
 fi
+# auth's two secrets (.env.<stage>.auth): its database password reaches auth
+# and auth-db-init, Better Auth's secret auth alone.
+for want in auth-db-marker:auth,auth-db-init auth-secret-marker:auth; do
+    got="$(holders "${want%%:*}")"
+    if [[ "$got" != "${want#*:}" ]]; then
+        echo "${want%%:*} reaches '$got' (want: ${want#*:})" >&2
+        fail=1
+    fi
+done
 
 # A service with no env_file: its whole environment, by name, no secret of
 # .env.<stage> but its own, and no volume. A key added to the service has to
@@ -122,13 +136,12 @@ HEXGATE_ASSISTANT_RESOURCE_URL,HEXGATE_MCP_RESOURCE_URL,HEXGATE_PUBLIC_URL"
 receives assistant:HEXGATE_ASSISTANT_POSTGRES_PASSWORD=assistant-secret-marker \
     assistant:HEXGATE_ASSISTANT_MODEL=assistant-secret-marker assistant:HEXGATE_ASSISTANT_OPENROUTER_KEY=assistant-secret-marker
 
-# auth's secrets live in .env.<stage> (the api already holds the superuser
-# password that opens its database), so the check is on what auth receives,
-# not on who else does. The api gets the token and the same issuer, which it
-# pins as the hand-off's `iss`.
+# auth's internal token stays in .env.<stage>, where the api's env_file reads
+# it (pinning it on the api here would prove nothing); the api gets the same
+# issuer, which it pins as the hand-off's `iss`.
 isolated auth "HEXGATE_AUTH_DATABASE_URL,HEXGATE_AUTH_INTERNAL_TOKEN,HEXGATE_AUTH_ISSUER,HEXGATE_AUTH_SECRET,PGPASSWORD"
 receives auth:PGPASSWORD=auth-db-marker auth:HEXGATE_AUTH_SECRET=auth-secret-marker \
-    auth:HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker api:HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker \
+    auth:HEXGATE_AUTH_INTERNAL_TOKEN=auth-token-marker \
     auth:HEXGATE_AUTH_ISSUER=https://check.invalid/api/auth api:HEXGATE_AUTH_ISSUER=https://check.invalid/api/auth \
     auth:HEXGATE_AUTH_DATABASE_URL=postgres://hexgate_auth@postgres:5432/hexgate_auth \
     api:HEXGATE_AUTH_INTERNAL_URL=http://auth:3000
@@ -144,11 +157,12 @@ fi
 # marker file, refuses it with a secret added, and the deploy targets run it.
 split_check="$here/scripts/env-split-check.sh"
 if ! bash "$split_check" "$tmp/.env.check" 2>/dev/null; then
-    echo "env-split-check.sh refuses a main file with no assistant secret" >&2
+    echo "env-split-check.sh refuses a main file with no assistant or auth secret" >&2
     fail=1
 fi
 for line in HEXGATE_ASSISTANT_POSTGRES_PASSWORD=m HEXGATE_ASSISTANT_MODEL=m HEXGATE_ASSISTANT_OPENROUTER_KEY=m \
-        "HEXGATE_ASSISTANT_OPENROUTER_KEY = m" "HEXGATE_ASSISTANT_OPENROUTER_KEY: m" "  export HEXGATE_ASSISTANT_MODEL=m"; do
+        "HEXGATE_ASSISTANT_OPENROUTER_KEY = m" "HEXGATE_ASSISTANT_OPENROUTER_KEY: m" "  export HEXGATE_ASSISTANT_MODEL=m" \
+        HEXGATE_AUTH_POSTGRES_PASSWORD=m HEXGATE_AUTH_SECRET=m "export HEXGATE_AUTH_SECRET: m"; do
     { cat "$tmp/.env.check"; echo "$line"; } >"$tmp/.env.leak"
     if bash "$split_check" "$tmp/.env.leak" 2>/dev/null; then
         echo "env-split-check.sh accepts a main file holding '$line'" >&2
@@ -184,4 +198,4 @@ for target in platform-stop-writers platform-migrate platform-backfill platform-
 done
 
 (( fail == 0 )) || exit 1
-echo "compose: the assistant's secrets reach only assistant and assistant-db-init, the assistant and auth hold only their allowlists, and the deploy targets refuse the assistant's secrets in .env.<stage>"
+echo "compose: the assistant's and auth's secrets reach only their own services, both hold only their allowlists, and the deploy targets refuse their secrets in .env.<stage>"

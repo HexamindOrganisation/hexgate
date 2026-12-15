@@ -19,6 +19,11 @@
 \else
   DO $$ BEGIN RAISE EXCEPTION 'run with -v service=<assistant|auth>'; END $$;
 \endif
+-- One run at a time across services: `compose up` restarts every one-shot
+-- together, and two concurrent `REVOKE CONNECT ON DATABASE hexgate` fail one
+-- of them with "tuple concurrently updated". Session-level, released when
+-- psql disconnects.
+SELECT pg_advisory_lock(hashtext('hexgate service_db.sql')) AS locked \gset
 SELECT 'hexgate_' || :'service' AS login,
        'HEXGATE_' || upper(:'service') || '_POSTGRES_PASSWORD' AS password_var \gset
 
