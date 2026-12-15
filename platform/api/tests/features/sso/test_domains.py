@@ -1,0 +1,577 @@
+"""Domain claims on the connection PUT, and their DNS verification."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import timedelta
+
+import pytest
+import pytest_asyncio
+from sqlmodel import select
+
+from hexgate_api.features.orgs.service import create_org
+from hexgate_api.features.sso import dns as sso_dns
+from hexgate_api.features.sso import domains
+from hexgate_api.models import SsoConnection, SsoDomain, User, utcnow
+from hexgate_api.settings import get_settings
+from tests.features.sso.conftest import (
+    ADMIN_ID,
+    ISSUER,
+    ORIGIN,
+    OWNER_ID,
+    as_user,
+    put_sso,
+)
+
+OTHER_OWNER_ID = "00000000-0000-0000-0000-0000000005b1"
+
+
+@pytest_asyncio.fixture
+async def other_conn(factory) -> str:
+    """Another org's connection, with no domains yet."""
+    async with factory() as session:
+        session.add(User(id=OTHER_OWNER_ID, email="owner@globex.example"))
+        await session.commit()
+        org = await create_org(
+            session,
+            name="globex",
+            slug="globex",
+            owner_user_id=OTHER_OWNER_ID,
+            created_by_user_id=OTHER_OWNER_ID,
+        )
+        conn = SsoConnection(
+            org_id=org.id,
+            provider_id="sso_globexglobex",
+            protocol="oidc",
+            issuer=ISSUER,
+            issuer_key="0" * 16,
+            client_id="globex",
+        )
+        session.add(conn)
+        await session.commit()
+        return conn.id
+
+
+async def _claim(factory, conn_id, domain, *, verified=False, age=timedelta(0)):
+    async with factory() as session:
+        session.add(
+            SsoDomain(
+                connection_id=conn_id,
+                domain=domain,
+                verification_token=f"token-{domain}",
+                verified_at=utcnow() if verified else None,
+                claimed_at=utcnow() - age,
+            )
+        )
+        await session.commit()
+
+
+async def _claims(factory) -> dict[tuple[str, str], SsoDomain]:
+    async with factory() as session:
+        rows = (await session.exec(select(SsoDomain))).all()
+    return {(row.connection_id, row.domain): row for row in rows}
+
+
+async def _own_conn_id(factory) -> str:
+    async with factory() as session:
+        return (
+            await session.exec(
+                select(SsoConnection.id).where(SsoConnection.org_id == factory.org_id)
+            )
+        ).one()
+
+
+# --- normalisation ---------------------------------------------------------
+
+
+def test_normalise_happy_path():
+    assert domains.normalise(" Bücher.Example. ") == "xn--bcher-kva.example"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "com",
+        "co.uk",
+        "github.io",
+        "localhost",
+        "hexgate.ai",
+        "eu.hexgate.ai",
+        "a_b.example",
+        "a%.example",
+        "",
+        "..",
+        ("a" * 60 + ".") * 5 + "example",
+    ],
+)
+def test_when_domain_not_claimable_then_refused(raw):
+    with pytest.raises(domains.DomainNotAllowed):
+        domains.normalise(raw)
+
+
+def test_when_domain_listed_twice_then_kept_once():
+    assert domains.normalise_all(["Acme.Example", "acme.example.", "b.example"]) == [
+        "acme.example",
+        "b.example",
+    ]
+
+
+def test_self_and_parents_stops_at_the_registrable_domain():
+    assert domains._self_and_parents("x.eu.acme.co.uk") == [
+        "x.eu.acme.co.uk",
+        "eu.acme.co.uk",
+        "acme.co.uk",
+    ]
+
+
+# --- PUT -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("raw", ["co.uk", "hexgate.ai", "a_b.example"])
+async def test_when_put_names_an_unclaimable_domain_then_422(
+    client, url, auth, factory, raw
+):
+    response = put_sso(client, url, domains=["acme.example", raw])
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "code": "sso_domain_not_allowed",
+        "domain": raw,
+    }
+    assert await _claims(factory) == {}
+    assert auth.calls("PUT") == []
+
+
+async def test_when_another_org_claims_unverified_then_put_not_blocked(
+    client, url, factory, other_conn
+):
+    await _claim(factory, other_conn, "acme.example")
+
+    response = put_sso(client, url, domains=["acme.example"])
+
+    assert response.status_code == 200, response.text
+    own = await _own_conn_id(factory)
+    assert set(await _claims(factory)) == {
+        (other_conn, "acme.example"),
+        (own, "acme.example"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("theirs", "ours"),
+    [
+        ("acme.example", "acme.example"),
+        ("acme.example", "eu.acme.example"),
+        ("eu.acme.example", "acme.example"),
+    ],
+)
+async def test_when_another_org_verified_domain_parent_or_child_then_409(
+    client, url, auth, factory, other_conn, theirs, ours
+):
+    await _claim(factory, other_conn, theirs, verified=True)
+
+    response = put_sso(client, url, domains=["free.example", ours])
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "sso_domain_taken", "domain": ours}
+    assert set(await _claims(factory)) == {(other_conn, theirs)}
+    assert auth.calls("PUT") == []
+
+
+@pytest.mark.parametrize("theirs", ["xacme.example", "acme.example.org"])
+async def test_when_another_org_verified_a_lookalike_then_put_not_blocked(
+    client, url, factory, other_conn, theirs
+):
+    await _claim(factory, other_conn, theirs, verified=True)
+
+    assert put_sso(client, url, domains=["acme.example"]).status_code == 200
+
+
+async def test_when_own_org_verified_a_parent_then_child_claim_allowed(
+    client, url, factory
+):
+    put_sso(client, url, domains=["acme.example"])
+    async with factory() as session:
+        row = (await session.exec(select(SsoDomain))).one()
+        row.verified_at = utcnow()
+        session.add(row)
+        await session.commit()
+
+    response = put_sso(client, url, domains=["acme.example", "eu.acme.example"])
+
+    assert response.status_code == 200, response.text
+
+
+async def test_when_put_keeps_a_domain_then_token_and_verified_at_kept(
+    client, url, factory
+):
+    put_sso(client, url, domains=["acme.example", "old.example"])
+    async with factory() as session:
+        row = (
+            await session.exec(
+                select(SsoDomain).where(SsoDomain.domain == "acme.example")
+            )
+        ).one()
+        row.verified_at = utcnow()
+        session.add(row)
+        await session.commit()
+    before = (await _claims(factory))[(row.connection_id, "acme.example")]
+
+    response = put_sso(client, url, domains=["acme.example", "new.example"])
+
+    assert response.status_code == 200, response.text
+    after = await _claims(factory)
+    assert {domain for _, domain in after} == {"acme.example", "new.example"}
+    kept = after[(row.connection_id, "acme.example")]
+    assert kept.verification_token == before.verification_token
+    assert kept.verified_at == before.verified_at
+    assert response.json()["domains"][0]["verified_at"] is not None
+
+
+@pytest.mark.parametrize("mode", ["down", 500])
+async def test_when_auth_unavailable_then_no_domain_rows_committed(
+    client, url, auth, factory, mode
+):
+    put_sso(client, url, domains=["acme.example"])
+    [first] = (await _claims(factory)).values()
+    auth.mode = mode
+
+    response = put_sso(client, url, domains=["other.example"])
+
+    assert response.status_code == 503
+    [kept] = (await _claims(factory)).values()
+    assert (kept.domain, kept.verification_token) == (
+        "acme.example",
+        first.verification_token,
+    )
+
+
+async def test_when_auth_unavailable_on_create_then_no_domain_rows(
+    client, url, auth, factory
+):
+    auth.mode = "down"
+
+    assert put_sso(client, url, domains=["acme.example"]).status_code == 503
+    assert await _claims(factory) == {}
+
+
+async def test_when_secret_required_then_no_domain_rows(client, url, factory):
+    response = put_sso(client, url, client_secret=None, domains=["acme.example"])
+
+    assert response.json()["detail"] == {"code": "sso_secret_required"}
+    assert await _claims(factory) == {}
+
+
+async def test_when_auth_wants_the_secret_again_then_no_domain_rows(
+    client, url, auth, factory
+):
+    put_sso(client, url, domains=["acme.example"])
+    auth.providers.clear()  # auth's database was rebuilt
+
+    response = put_sso(client, url, client_secret=None, domains=["new.example"])
+
+    assert response.json()["detail"] == {"code": "sso_secret_required"}
+    assert {domain for _, domain in await _claims(factory)} == {"acme.example"}
+
+
+async def test_when_put_then_week_old_unverified_claims_swept(
+    client, url, factory, other_conn
+):
+    await _claim(factory, other_conn, "stale.example", age=timedelta(days=8))
+    await _claim(factory, other_conn, "fresh.example", age=timedelta(days=6))
+    await _claim(
+        factory, other_conn, "old.example", verified=True, age=timedelta(days=30)
+    )
+
+    put_sso(client, url, domains=["acme.example"])
+
+    remaining = {d for c, d in await _claims(factory) if c == other_conn}
+    assert remaining == {"fresh.example", "old.example"}
+
+
+async def test_get_sso_lists_domains_with_their_txt_record(client, url, factory):
+    put_sso(client, url, domains=["b.example", "a.example"])
+
+    body = client.get(url, headers=as_user(OWNER_ID)).json()
+
+    claims = await _claims(factory)
+    conn_id = await _own_conn_id(factory)
+    assert body["domains"] == [
+        {
+            "domain": d,
+            "txt_name": f"_hexgate-verification.{d}",
+            "txt_value": "hexgate-verification="
+            + claims[(conn_id, d)].verification_token,
+            "verified_at": None,
+        }
+        for d in ("a.example", "b.example")
+    ]
+
+
+async def test_when_connection_deleted_then_its_domains_deleted(
+    client, url, factory, other_conn
+):
+    await _claim(factory, other_conn, "globex.example")
+    put_sso(client, url, domains=["acme.example"])
+
+    assert client.delete(url, headers=as_user(OWNER_ID, **ORIGIN)).status_code == 204
+
+    assert set(await _claims(factory)) == {(other_conn, "globex.example")}
+
+
+# --- verify ----------------------------------------------------------------
+
+
+@dataclass
+class FakeDns:
+    # name -> TXT values; a name missing here has no record.
+    records: dict[str, list[str]] = field(default_factory=dict)
+    lookups: list[str] = field(default_factory=list)
+
+    async def txt_records(self, name: str) -> list[str]:
+        self.lookups.append(name)
+        return self.records.get(name, [])
+
+
+@pytest.fixture
+def txt(monkeypatch) -> FakeDns:
+    fake = FakeDns()
+    monkeypatch.setattr(sso_dns, "txt_records", fake.txt_records)
+    return fake
+
+
+def _verify(client, url, domain, user_id=OWNER_ID, **headers):
+    return client.post(
+        f"{url}/domains/{domain}/verify",
+        headers=as_user(user_id, **{**ORIGIN, **headers}),
+    )
+
+
+async def _publish(factory, txt, domain):
+    conn_id = await _own_conn_id(factory)
+    token = (await _claims(factory))[(conn_id, domain)].verification_token
+    txt.records[f"_hexgate-verification.{domain}"] = [
+        "v=spf1 -all",
+        f"hexgate-verification={token}",
+    ]
+
+
+async def test_verify_sso_domain_happy_path(client, url, factory, txt):
+    put_sso(client, url, domains=["acme.example"])
+    await _publish(factory, txt, "acme.example")
+
+    response = _verify(client, url, "acme.example")
+
+    assert response.status_code == 200, response.text
+    [row] = (await _claims(factory)).values()
+    assert row.verified_at is not None
+    assert set(response.json()) == {"verified_at"}
+    get = client.get(url, headers=as_user(OWNER_ID)).json()
+    assert get["domains"][0]["verified_at"] is not None
+
+
+async def test_when_verify_names_the_domain_unnormalised_then_found(
+    client, url, factory, txt
+):
+    put_sso(client, url, domains=["bücher.example"])
+    await _publish(factory, txt, "xn--bcher-kva.example")
+
+    assert _verify(client, url, "Bücher.Example.").status_code == 200
+
+
+@pytest.mark.parametrize("record", [None, "hexgate-verification=wrong"])
+async def test_when_txt_absent_or_wrong_then_409(client, url, factory, txt, record):
+    put_sso(client, url, domains=["acme.example"])
+    if record:
+        txt.records["_hexgate-verification.acme.example"] = [record]
+
+    response = _verify(client, url, "acme.example")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "sso_txt_not_found"}
+    [row] = (await _claims(factory)).values()
+    assert row.verified_at is None
+
+
+async def test_when_token_published_on_another_name_then_409(client, url, factory, txt):
+    put_sso(client, url, domains=["acme.example", "eu.acme.example"])
+    await _publish(factory, txt, "eu.acme.example")
+    txt.records["_hexgate-verification.acme.example"] = txt.records.pop(
+        "_hexgate-verification.eu.acme.example"
+    )
+
+    assert _verify(client, url, "acme.example").status_code == 409
+
+
+async def test_when_verified_then_other_orgs_unverified_related_claims_evicted(
+    client, url, factory, txt, other_conn
+):
+    for domain in ("acme.example", "eu.acme.example", "xacme.example", "a.example"):
+        await _claim(factory, other_conn, domain)
+    put_sso(client, url, domains=["acme.example", "eu.acme.example"])
+    await _publish(factory, txt, "acme.example")
+
+    assert _verify(client, url, "acme.example").status_code == 200
+
+    own = await _own_conn_id(factory)
+    assert set(await _claims(factory)) == {
+        (own, "acme.example"),
+        (own, "eu.acme.example"),
+        (other_conn, "xacme.example"),
+        (other_conn, "a.example"),
+    }
+
+
+async def test_when_child_verified_then_other_orgs_parent_claim_evicted(
+    client, url, factory, txt, other_conn
+):
+    await _claim(factory, other_conn, "acme.example")
+    put_sso(client, url, domains=["eu.acme.example"])
+    await _publish(factory, txt, "eu.acme.example")
+
+    assert _verify(client, url, "eu.acme.example").status_code == 200
+
+    assert (other_conn, "acme.example") not in await _claims(factory)
+
+
+@pytest.mark.parametrize(
+    ("theirs", "ours"),
+    [
+        ("acme.example", "acme.example"),
+        ("acme.example", "eu.acme.example"),
+        ("eu.acme.example", "acme.example"),
+    ],
+)
+async def test_when_another_org_verified_first_then_verify_409(
+    client, url, factory, txt, other_conn, theirs, ours
+):
+    put_sso(client, url, domains=[ours])
+    await _claim(factory, other_conn, theirs, verified=True)
+    await _publish(factory, txt, ours)
+
+    response = _verify(client, url, ours)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "sso_domain_taken", "domain": ours}
+    own = await _own_conn_id(factory)
+    assert (await _claims(factory))[(own, ours)].verified_at is None
+
+
+async def test_when_already_verified_then_200_without_a_lookup(
+    client, url, factory, txt
+):
+    put_sso(client, url, domains=["acme.example"])
+    await _publish(factory, txt, "acme.example")
+    first = _verify(client, url, "acme.example").json()
+    txt.lookups.clear()
+
+    response = _verify(client, url, "acme.example")
+
+    # SQLite reads the stored time back without its zone.
+    assert response.json()["verified_at"].rstrip("Z") == first["verified_at"].rstrip(
+        "Z"
+    )
+    assert txt.lookups == []
+
+
+@pytest.mark.parametrize("domain", ["other.example", "com"])
+async def test_when_domain_not_claimed_then_404(client, url, factory, txt, domain):
+    put_sso(client, url, domains=["acme.example"])
+
+    response = _verify(client, url, domain)
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == {"code": "sso_domain_not_claimed"}
+
+
+async def test_when_another_orgs_claim_only_then_404(
+    client, url, factory, txt, other_conn
+):
+    await _claim(factory, other_conn, "globex.example")
+    put_sso(client, url, domains=["acme.example"])
+    txt.records["_hexgate-verification.globex.example"] = [
+        "hexgate-verification=token-globex.example"
+    ]
+
+    assert _verify(client, url, "globex.example").status_code == 404
+
+
+async def test_when_own_claim_expired_then_404_and_swept(client, url, factory, txt):
+    put_sso(client, url, domains=["acme.example"])
+    await _publish(factory, txt, "acme.example")
+    async with factory() as session:
+        row = (await session.exec(select(SsoDomain))).one()
+        row.claimed_at = utcnow() - timedelta(days=8)
+        session.add(row)
+        await session.commit()
+
+    assert _verify(client, url, "acme.example").status_code == 404
+    assert await _claims(factory) == {}
+
+
+async def test_when_no_connection_then_verify_404(client, url, txt):
+    response = _verify(client, url, "acme.example")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == {"code": "sso_not_configured"}
+
+
+async def test_when_verify_by_admin_then_403(client, url, factory, txt):
+    put_sso(client, url, domains=["acme.example"])
+    await _publish(factory, txt, "acme.example")
+
+    assert _verify(client, url, "acme.example", user_id=ADMIN_ID).status_code == 403
+    [row] = (await _claims(factory)).values()
+    assert row.verified_at is None
+
+
+async def test_when_verify_without_dashboard_origin_then_403(client, url, factory, txt):
+    put_sso(client, url, domains=["acme.example"])
+    await _publish(factory, txt, "acme.example")
+
+    response = _verify(client, url, "acme.example", Origin="https://evil.example")
+
+    assert response.status_code == 403
+
+
+async def test_when_sso_disabled_then_verify_404(client, url, factory, monkeypatch):
+    monkeypatch.setenv("HEXGATE_SSO_ENABLED", "0")
+    get_settings.cache_clear()
+
+    assert _verify(client, url, "acme.example").status_code == 404
+
+
+# --- the TXT lookup ----------------------------------------------------------
+
+
+class _Rdata:
+    def __init__(self, *strings: bytes):
+        self.strings = strings
+
+
+async def test_txt_records_happy_path(monkeypatch):
+    async def resolve(name, rdtype, lifetime):
+        assert (name, rdtype) == ("_hexgate-verification.acme.example", "TXT")
+        return [_Rdata(b"hexgate-verification=", b"abc"), _Rdata(b"v=spf1")]
+
+    monkeypatch.setattr(sso_dns.dns.asyncresolver, "resolve", resolve)
+
+    assert await sso_dns.txt_records("_hexgate-verification.acme.example") == [
+        "hexgate-verification=abc",
+        "v=spf1",
+    ]
+
+
+@pytest.mark.parametrize("error", ["NXDOMAIN", "NoAnswer", "Timeout"])
+async def test_when_lookup_fails_then_no_records(monkeypatch, error):
+    import dns.exception
+    import dns.resolver
+
+    exc = getattr(dns.resolver, error, None) or getattr(dns.exception, error)
+
+    async def resolve(name, rdtype, lifetime):
+        raise exc()
+
+    monkeypatch.setattr(sso_dns.dns.asyncresolver, "resolve", resolve)
+
+    assert await sso_dns.txt_records("_hexgate-verification.acme.example") == []

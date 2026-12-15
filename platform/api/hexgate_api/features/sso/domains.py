@@ -30,7 +30,6 @@ TXT_VALUE_PREFIX = "hexgate-verification="
 # Hexgate's own domain: a customer claiming it would route our staff's
 # sign-ins to their IdP.
 RESERVED = "hexgate.ai"
-MAX_LENGTH = 253
 
 # The list bundled with the package; never fetched at runtime.
 _psl = PublicSuffixList()
@@ -68,7 +67,7 @@ def normalise(raw: str) -> str:
     except idna.IDNAError:
         raise DomainNotAllowed(raw) from None
     # A public suffix (any single label included) has no registrable domain.
-    if len(domain) > MAX_LENGTH or registrable(domain) is None:
+    if registrable(domain) is None:
         raise DomainNotAllowed(raw)
     if domain == RESERVED or domain.endswith("." + RESERVED):
         raise DomainNotAllowed(raw)
@@ -193,7 +192,9 @@ async def verify_domain(
         domain = normalise(raw)
     except DomainNotAllowed:
         raise DomainNotClaimed from None
+    # Committed at once, so an expired claim is gone even when this fails.
     await sweep_expired(session)
+    await session.commit()
     row = (
         await session.exec(
             select(SsoDomain).where(
