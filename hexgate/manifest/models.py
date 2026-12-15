@@ -345,3 +345,27 @@ class InputProperty(BaseModel):
 
     title: str = Field(description="The title of the property")
     type: str = Field(description="The type of the property")
+
+
+def json_schema_type(prop: object) -> str:
+    """The type of a JSON Schema property, defaulting to ``"string"``.
+
+    An optional argument (``amount: float | None``) has no top-level ``type``:
+    pydantic writes ``anyOf: [{"type": "number"}, {"type": "null"}]`` and some
+    MCP servers write ``"type": ["number", "null"]``. Its type is the one
+    non-null branch's, so an optional number is recorded as a number.
+    """
+    if not isinstance(prop, dict):
+        return "string"
+    t = prop.get("type")
+    if isinstance(t, list):
+        t = next((x for x in t if x != "null"), None)
+    if isinstance(t, str):
+        return t.lower()
+    for key in ("anyOf", "oneOf"):
+        branches = prop.get(key)
+        if isinstance(branches, list):
+            kinds = [json_schema_type(b) for b in branches if b != {"type": "null"}]
+            if kinds:
+                return kinds[0]
+    return "string"
