@@ -1,0 +1,6 @@
+# Build context is the repo ROOT. BuildKit uses this file INSTEAD of the
+# repo-root .dockerignore. An allowlist of what the Dockerfile COPYs.
+*
+!platform/auth/package.json
+!platform/auth/package-lock.json
+!platform/auth/src
