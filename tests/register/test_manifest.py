@@ -547,6 +547,86 @@ def test_manifest_records_the_type_of_a_nullable_json_schema_argument():
     assert types == {"amount": "number", "count": "integer", "note": "string"}
 
 
+@pytest.mark.parametrize(
+    ("prop", "expected"),
+    [
+        ({"type": "number"}, "number"),
+        ({"type": "NUMBER"}, "number"),
+        ({"type": ["number", "null"]}, "number"),
+        ({"type": ["null", "number"]}, "number"),
+        ({"type": ["null"]}, "string"),
+        ({"anyOf": [{"type": "number"}, {"type": "null"}]}, "number"),
+        ({"anyOf": [{"type": "null"}, {"type": "integer"}]}, "integer"),
+        ({"oneOf": [{"type": "integer"}, {"type": "null"}]}, "integer"),
+        # Two real types: the first non-null branch wins.
+        ({"anyOf": [{"type": "integer"}, {"type": "string"}]}, "integer"),
+        ({"anyOf": [{"type": ["array", "null"]}, {"type": "null"}]}, "array"),
+        ({"anyOf": [{"type": "null"}]}, "string"),
+        ({"anyOf": []}, "string"),
+        ({"description": "free text"}, "string"),
+        ("not a dict", "string"),
+        (None, "string"),
+    ],
+)
+def test_json_schema_type(prop, expected):
+    from hexgate.manifest.models import json_schema_type
+
+    assert json_schema_type(prop) == expected
+
+
+@pytest.mark.parametrize(
+    ("branches", "expected"),
+    [
+        (["NUMBER", "NULL"], "number"),
+        (["NULL", "NUMBER"], "number"),
+        (["INTEGER", "STRING"], "integer"),
+        (["NULL"], "string"),
+        ([], "string"),
+    ],
+)
+def test_adk_schema_type_of_an_any_of(branches, expected):
+    """ADK declares `x: float | None` as any_of the type and NULL, no type."""
+    from google.genai import types
+
+    from hexgate.manifest.google import _schema_type
+
+    schema = types.Schema(any_of=[types.Schema(type=b) for b in branches])
+    assert _schema_type(schema) == expected
+
+
+def test_google_manifest_records_the_type_of_an_optional_mcp_argument():
+    """An MCP tool on ADK carries a raw JSON Schema (parametersJsonSchema),
+    which spells an optional argument as a type list or anyOf."""
+    from mcp.types import Tool as MCPTool
+
+    from hexgate.adapters.google.mcp import wrap_mcp_toolset
+    from hexgate.manifest.google import _to_tool_definition
+    from hexgate.mcp import MCPServerConfig
+    from hexgate.mcp.proxy import _build_proxy as build
+    from hexgate.mcp.proxy import _ToolsetState
+
+    class _FakeClient:
+        def __init__(self, config):
+            self.config = config
+
+    cfg = MCPServerConfig(name="shop", transport="stdio", command="shop-mcp")
+    schema = {
+        "type": "object",
+        "properties": {
+            "amount": {"type": ["null", "number"]},
+            "count": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        },
+    }
+    mcp_tool = MCPTool(name="refund", description="Refund", inputSchema=schema)
+    stub = type("_Stub", (), {})()
+    stub.proxies = [build(_ToolsetState(_FakeClient(cfg)), cfg, mcp_tool)]
+    [adk_tool] = wrap_mcp_toolset(stub)
+
+    tool_def = _to_tool_definition(adk_tool)
+    types = {name: p.type for name, p in tool_def.input_schema.properties.items()}
+    assert types == {"amount": "number", "count": "integer"}
+
+
 def test_hexgate_manifest_system_message_prompt():
     """SystemMessage system prompts are flattened to their text content."""
     from langchain_core.messages import SystemMessage
