@@ -143,6 +143,30 @@ def test_envelope_survives_deeply_nested_text_block() -> None:
     assert env["ok"] is True
 
 
+def test_envelope_keeps_json_text_without_structured_content() -> None:
+    """Without structuredContent there is nothing to dedupe against, so a
+    text block that happens to be JSON (here ``null``) is kept."""
+    result = CallToolResult(
+        content=[TextContent(type="text", text="null")], isError=False
+    )
+    assert _result_to_envelope("mcp-x-y", result)["content"] == "null"
+
+
+def test_envelope_drops_every_copy_of_structured_content() -> None:
+    """Every text block equal to structuredContent is dropped, not only the
+    first block or the first match."""
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text="Posted"),
+            TextContent(type="text", text='{"ts": "17"}'),
+            TextContent(type="text", text='{\n  "ts": "17"\n}'),
+        ],
+        structuredContent={"ts": "17"},
+        isError=False,
+    )
+    assert _result_to_envelope("mcp-x-y", result)["content"] == '{"ts": "17"}\nPosted'
+
+
 def test_envelope_extracts_text_from_embedded_resource() -> None:
     """EmbeddedResource wrapping a text-typed resource must reach the LLM."""
     resource = TextResourceContents(
