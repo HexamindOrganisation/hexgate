@@ -26,20 +26,45 @@ export function errorRedirectQuery(returned: unknown): URLSearchParams | null {
   return url?.searchParams.has("error") ? url.searchParams : null;
 }
 
-// Long enough for any IdP or fetch message, short enough that one request cannot flood the log.
-const MAX_LOGGED = 200;
+// The caller who starts a sign-in chooses `error` and `error_description`
+// freely (the IdP's error path, and an errorCallbackURL whose query only the
+// origin check sees), so the log line is built to hold for any count and content.
+
+/** Long enough for an Entra AADSTS description with its trace, correlation id and timestamp. */
+const MAX_VALUE = 1_000;
+/** The whole line, after escaping, whatever the number of values. */
+export const MAX_LINE = 2_000;
+/** Kept free for the " +N more" marker, with N up to 8 digits; the final cut covers a longer one. */
+const MARKER_ROOM = 16;
 
 /**
- * One value as the log shows it: JSON-quoted, so a newline or other control
- * character in it cannot start a forged log line, and cut at MAX_LOGGED.
- * The caller who starts a sign-in chooses `error` and `error_description` freely.
+ * One value as the log shows it: JSON-quoted, with every character outside
+ * printable ASCII written as \uXXXX, so no line break, control or bidi
+ * character reaches the log. Cut at MAX_VALUE, marked with "...".
  */
-const quoted = (value: string) => JSON.stringify(value.slice(0, MAX_LOGGED)) + (value.length > MAX_LOGGED ? "…" : "");
+function quoted(value: string): string {
+  const json = JSON.stringify(value.slice(0, MAX_VALUE));
+  const ascii = json.replace(/[^\x20-\x7e]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return value.length > MAX_VALUE ? `${ascii}...` : ascii;
+}
 
-/** What the log keeps of a failed callback, on one line: the provider and every error and description Better Auth gave. */
+/**
+ * What the log keeps of a failed callback, as one printable-ASCII line of at
+ * most MAX_LINE characters: the provider, then every error and description
+ * Better Auth gave, as many as fit, then "+N more" for the rest.
+ */
 export function describeFailure(providerId: string | undefined, query: URLSearchParams): string {
   // The configured error URL already carries SSO_FAILED; Better Auth appends its own after it.
-  const errors = query.getAll("error").filter(e => e !== SSO_FAILED);
-  const descriptions = query.getAll("error_description");
-  return [`provider ${quoted(providerId ?? "?")}`, ...[...errors, ...descriptions].map(quoted)].join(": ");
+  const values = [...query.getAll("error").filter(e => e !== SSO_FAILED), ...query.getAll("error_description")];
+  let line = `provider ${quoted(providerId ?? "?")}`;
+  for (const [i, value] of values.entries()) {
+    const next = `${line}: ${quoted(value)}`;
+    if (next.length > MAX_LINE - MARKER_ROOM) {
+      line += ` +${values.length - i} more`;
+      break;
+    }
+    line = next;
+  }
+  // The provider alone, or the marker, can still pass the cap.
+  return line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 3)}...` : line;
 }

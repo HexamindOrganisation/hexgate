@@ -1,7 +1,7 @@
 import { APIError } from "better-auth/api";
 import { createServer, type Server } from "node:http";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
-import { describeFailure, errorRedirectQuery } from "../src/callback.ts";
+import { describeFailure, errorRedirectQuery, MAX_LINE } from "../src/callback.ts";
 import { acmeProvider, APP, Browser, createIdpUser, internal, ISSUER, signIn, signInBody, startApp, unique, type App } from "./harness.ts";
 
 // Two token endpoints an attacker could point a provider at: nothing listens
@@ -45,17 +45,35 @@ test("test_when_token_endpoint_closed_or_plain_http_then_identical_location", as
   expect(logged).toHaveBeenCalledWith("sso callback failed:", 'provider "sso_plain": "invalid_provider": "Not Found"');
 });
 
-// The most common real failure: the IdP sends the user back with an error. Its
-// description is the IdP's (or the caller's) text, so it must not break the log line.
-test("test_when_idp_returns_error_with_newline_then_one_quoted_log_line", async () => {
+/** Starts a sign-in, then returns from the IdP with `error` params; gives the callback's Location and its log line. */
+async function idpReturnsError(params: Record<string, string>, errorCallbackURL = SSO_FAILED) {
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   const browser = new Browser();
-  const start = await browser.postJson(`${ISSUER}/sign-in/sso`, signInBody("sso_ok"));
+  const start = await browser.postJson(`${ISSUER}/sign-in/sso`, { ...signInBody("sso_ok"), errorCallbackURL });
   const state = new URL(((await start.json()) as { url: string }).url).searchParams.get("state")!;
-  const query = new URLSearchParams({ error: "access_denied", error_description: "a\nhand-off refused: forged", state });
-  const res = await browser.fetch(`${ISSUER}/sso/callback/sso_ok?${query}`);
-  expect(res.headers.get("location")).toBe(SSO_FAILED);
-  expect(logged).toHaveBeenCalledWith("sso callback failed:", 'provider "sso_ok": "access_denied": "a\\nhand-off refused: forged"');
+  const res = await browser.fetch(`${ISSUER}/sso/callback/sso_ok?${new URLSearchParams({ ...params, state })}`);
+  const lines = logged.mock.calls.filter(([prefix]) => prefix === "sso callback failed:").map(([, line]) => line as string);
+  expect(lines).toHaveLength(1);
+  return { location: res.headers.get("location"), line: lines[0] };
+}
+
+// The most common real failure: the IdP sends the user back with an error. Its
+// description is the IdP's (or the caller's) text, so it must not break the log line.
+test("test_when_idp_returns_error_with_line_breaks_then_one_ascii_log_line", async () => {
+  // Newline, CR, NEL, DEL, C1, line and paragraph separators, a bidi override.
+  const description = "a\n\r\u0085\u007f\u009b\u2028\u2029\u202ehand-off refused: forged";
+  const { location, line } = await idpReturnsError({ error: "access_denied", error_description: description });
+  expect(location).toBe(SSO_FAILED);
+  expect(line).toBe(String.raw`provider "sso_ok": "access_denied": "a\n\r\u0085\u007f\u009b\u2028\u2029\u202ehand-off refused: forged"`);
+});
+
+// The errorCallbackURL is the caller's: only its origin is checked, so it may repeat `error`.
+test("test_when_error_url_repeats_error_then_log_line_bounded", async () => {
+  const many = new URLSearchParams(Array.from({ length: 5_000 }, (_, i) => ["error", `e${i}`]));
+  const { location, line } = await idpReturnsError({ error: "access_denied" }, `${APP}/sign-in?${many}`);
+  expect(location).toBe(SSO_FAILED);
+  expect(line.length).toBeLessThanOrEqual(MAX_LINE);
+  expect(line).toMatch(/^provider "sso_ok": "e0": "e1": .* \+\d+ more$/);
 });
 
 test("test_when_sign_in_succeeds_then_location_untouched", async () => {
@@ -76,5 +94,21 @@ test.each([
 
 test("test_when_value_is_long_then_log_keeps_only_its_start", () => {
   const line = describeFailure("p", new URLSearchParams({ error: "x", error_description: "d".repeat(10_000) }));
-  expect(line).toBe(`provider "p": "x": "${"d".repeat(200)}"…`);
+  expect(line).toBe(`provider "p": "x": "${"d".repeat(1_000)}"...`);
+});
+
+// An Entra AADSTS description keeps its Trace ID, Correlation ID and Timestamp tail.
+test("test_when_value_fits_then_logged_whole", () => {
+  const description = "d".repeat(999);
+  expect(describeFailure("p", new URLSearchParams({ error_description: description }))).toBe(`provider "p": "${description}"`);
+});
+
+test.each([
+  ["many_values", new URLSearchParams(Array.from({ length: 100_000 }, (_, i) => ["error", `e${i}`])), "p"],
+  ["escapes_that_grow", new URLSearchParams({ error: "\u2028".repeat(10_000) }), "p"],
+  ["long_provider", new URLSearchParams({ error: "x" }), "\u2028".repeat(10_000)],
+])("test_when_%s_then_line_within_cap", (_, query, providerId) => {
+  const line = describeFailure(providerId, query);
+  expect(line.length).toBeLessThanOrEqual(MAX_LINE);
+  expect(line).toMatch(/^[\x20-\x7e]+$/);
 });
