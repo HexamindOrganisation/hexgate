@@ -444,3 +444,86 @@ async def test_when_sso_disabled_then_every_route_404(client, url, auth, monkeyp
     assert client.delete(url).status_code == 404
     assert _put(client, url).status_code == 404
     assert auth.requests == []
+
+
+async def test_when_sso_disabled_then_malformed_put_body_is_404(
+    client, url, monkeypatch
+):
+    monkeypatch.setenv("HEXGATE_SSO_ENABLED", "0")
+    get_settings.cache_clear()
+
+    response = client.put(
+        url,
+        content=b"{not json",
+        headers=_as(OWNER_ID, **ORIGIN, **{"Content-Type": "application/json"}),
+    )
+
+    assert response.status_code == 404
+
+
+async def test_when_unauthenticated_then_put_and_delete_401(client, url, factory, auth):
+    body = {"issuer": ISSUER, "client_id": "hexgate", "client_secret": SECRET}
+    assert client.put(url, json=body, headers=ORIGIN).status_code == 401
+    assert client.delete(url, headers=ORIGIN).status_code == 401
+    assert await _rows(factory) == []
+    assert auth.requests == []
+
+
+async def test_when_an_endpoint_host_is_private_then_422_not_public(
+    client, url, idp, auth, factory
+):
+    idp.hosts["internal.acme.example"] = ["10.1.2.3"]
+    idp.document = discovery_document(token_endpoint="https://internal.acme.example/t")
+
+    response = _put(client, url)
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "sso_issuer_not_public"
+    assert auth.requests == []
+    assert await _rows(factory) == []
+
+
+async def test_when_token_endpoint_hides_a_host_behind_a_backslash_then_422(
+    client, url, idp, auth
+):
+    idp.document = discovery_document(
+        token_endpoint="https://10.0.0.5\\@idp.acme.example/t"
+    )
+
+    response = _put(client, url)
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "sso_issuer_not_public"
+    assert auth.requests == []
+
+
+async def test_when_create_commit_fails_then_auth_provider_deleted(
+    client, url, auth, factory, monkeypatch
+):
+    async def failing_commit(self):
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(AsyncSession, "commit", failing_commit)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        _put(client, url)
+
+    assert [r.method for r in auth.requests] == ["PUT", "DELETE"]
+    assert auth.providers == {}
+
+
+async def test_when_update_commit_fails_then_auth_provider_kept(
+    client, url, auth, monkeypatch
+):
+    _put(client, url)
+
+    async def failing_commit(self):
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(AsyncSession, "commit", failing_commit)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        _put(client, url, client_id="other")
+
+    assert auth.calls("DELETE") == []
+    assert len(auth.providers) == 1

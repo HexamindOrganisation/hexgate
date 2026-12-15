@@ -187,3 +187,36 @@ async def test_when_endpoints_share_hosts_then_each_host_resolved_once(
     await discover(ISSUER)
 
     assert sorted(lookups) == ["idp.acme.example", "keys.acme.example"]
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        # Python reads host idp.acme.example; Node's new URL() reads 10.0.0.5.
+        "https://10.0.0.5\\@idp.acme.example/t",
+        "https://idp.acme.example\\@10.0.0.5/t",
+        "https://user@idp.acme.example/t",
+        "https://%31%30.0.0.5/t",
+        "https://idp.acme.example/a\\b",
+    ],
+)
+async def test_when_an_endpoint_could_be_read_two_ways_then_refused(idp, endpoint):
+    idp.document = discovery_document(token_endpoint=endpoint)
+
+    with pytest.raises(NotPublicError, match="plain host"):
+        await discover(ISSUER)
+
+
+async def test_when_issuer_has_a_backslash_then_refused_unfetched(idp):
+    with pytest.raises(NotPublicError, match="plain host"):
+        await discover("https://10.0.0.5\\@idp.acme.example/realms/acme")
+    assert idp.requests == []
+
+
+async def test_when_issuer_has_a_port_then_endpoints_keep_it(idp):
+    issuer = "https://idp.acme.example:8443/realms/acme"
+    idp.document = discovery_document(issuer=issuer)
+
+    endpoints = await discover(issuer)
+
+    assert endpoints.jwks == f"{issuer}/protocol/openid-connect/certs"

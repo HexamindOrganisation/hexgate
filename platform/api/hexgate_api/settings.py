@@ -131,12 +131,18 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _refuse_http_issuer_on_remote_host(self) -> "Settings":
-        host = urlsplit(self.dashboard_url).hostname
-        if self.sso_allow_http_issuer and host not in _LOCAL_HOSTS:
-            raise ValueError(
-                f"sso_allow_http_issuer is set but dashboard_url host {host!r} is "
-                "not local — unset HEXGATE_SSO_ALLOW_HTTP_ISSUER."
-            )
+        # As for insecure client ids: both URLs, since a deploy may leave one
+        # at its local default.
+        for name, url in (
+            ("public_url", self.public_url),
+            ("dashboard_url", self.dashboard_url),
+        ):
+            host = urlsplit(url).hostname
+            if self.sso_allow_http_issuer and host not in _LOCAL_HOSTS:
+                raise ValueError(
+                    f"sso_allow_http_issuer is set but {name} host {host!r} is "
+                    "not local — unset HEXGATE_SSO_ALLOW_HTTP_ISSUER."
+                )
         return self
 
     @model_validator(mode="after")

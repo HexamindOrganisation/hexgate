@@ -10,11 +10,14 @@ explicitly and never runs discovery itself.
 
 from __future__ import annotations
 
-from dataclasses import astuple, dataclass
+import re
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import SplitResult, urlunsplit
 
 from hexgate_api.features.oauth.client_metadata import (
     FetchSpec,
+    NotPublicError,
     PublicFetchError,
     check_public_host,
     fetch_public_json,
@@ -28,6 +31,10 @@ MAX_DOCUMENT_BYTES = 64 * 1024
 WELL_KNOWN_PATH = "/.well-known/openid-configuration"
 
 ENDPOINT_KEYS = ("authorization_endpoint", "token_endpoint", "jwks_uri")
+
+# A host and an optional port, with nothing a browser-style URL parser could
+# read differently: no userinfo, no backslash, no percent-encoding.
+_PLAIN_NETLOC = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?")
 
 
 @dataclass(frozen=True)
@@ -54,21 +61,23 @@ async def discover(issuer: str) -> Endpoints:
     not on a public address, ``PublicFetchError`` for any other failure.
     """
     spec = _spec("issuer")
-    url = parse_url(issuer, spec)
+    url = _parse_plain(issuer, spec)
     if url.query or url.fragment:
         raise PublicFetchError("issuer must have no query or fragment")
     document = await fetch_public_json(issuer.rstrip("/") + WELL_KNOWN_PATH, spec)
     # OIDC Discovery 1.0 §4.3: the document's issuer is the typed one, exactly.
     if document.get("issuer") != issuer:
         raise PublicFetchError("discovery document names a different issuer")
-    endpoints = Endpoints(*(_endpoint(document, key) for key in ENDPOINT_KEYS))
+    endpoint_spec = _spec("endpoint")
+    keys = list(ENDPOINT_KEYS)
     # userinfo is checked though auth is never sent it: a document naming a
     # private address there is not a document from a public IdP.
-    checked = list(astuple(endpoints))
     if document.get("userinfo_endpoint") is not None:
-        checked.append(_endpoint(document, "userinfo_endpoint"))
-    await _check_endpoints(checked, already_checked=url.hostname)
-    return endpoints
+        keys.append("userinfo_endpoint")
+    urls = [_parse_plain(_endpoint(document, key), endpoint_spec) for key in keys]
+    await _check_hosts(urls, endpoint_spec, already_checked=url.hostname)
+    # auth gets the URLs as parsed here, never the document's own strings.
+    return Endpoints(*(urlunsplit(u) for u in urls[: len(ENDPOINT_KEYS)]))
 
 
 def _endpoint(document: dict[str, Any], key: str) -> str:
@@ -78,11 +87,27 @@ def _endpoint(document: dict[str, Any], key: str) -> str:
     return value
 
 
-async def _check_endpoints(endpoints: list[str], *, already_checked: str) -> None:
-    """https on each endpoint, and each host resolved once: they mostly share
-    the issuer's host, which the fetch has just checked."""
-    spec = _spec("endpoint")
-    urls = [parse_url(endpoint, spec) for endpoint in endpoints]
+def _parse_plain(raw: str, spec: FetchSpec) -> SplitResult:
+    """``parse_url``, refusing any URL whose host auth could read differently.
+
+    auth (Node) parses these with WHATWG ``new URL()``, which reads
+    ``https://10.0.0.5\\@idp.example/`` as host 10.0.0.5 where Python reads
+    idp.example: the host checked here would not be the host auth calls.
+    """
+    url = parse_url(raw, spec)
+    if "\\" in raw or not _PLAIN_NETLOC.fullmatch(url.netloc):
+        raise NotPublicError(
+            f"{spec.url_label} must name a plain host, with no user part, "
+            "backslash or percent-encoding"
+        )
+    return url
+
+
+async def _check_hosts(
+    urls: list[SplitResult], spec: FetchSpec, *, already_checked: str
+) -> None:
+    """Each host resolved once: endpoints mostly share the issuer's host,
+    which the fetch has just checked."""
     hosts = {url.hostname: url for url in urls if url.hostname != already_checked}
     for url in hosts.values():
         await check_public_host(url, spec)

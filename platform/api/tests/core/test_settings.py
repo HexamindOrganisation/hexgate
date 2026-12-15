@@ -164,3 +164,12 @@ def test_when_sso_enabled_without_auth_token_then_refused() -> None:
 
 def test_when_sso_enabled_with_auth_token_then_allowed() -> None:
     assert _settings(sso_enabled=True, auth_internal_token="t").sso_enabled
+
+
+def test_when_http_issuer_allowed_on_remote_public_url_then_refused() -> None:
+    with pytest.raises(ValidationError, match="public_url host"):
+        _settings(
+            public_url="https://app.hexgate.ai",
+            dashboard_url="http://localhost:5173",
+            sso_allow_http_issuer=True,
+        )

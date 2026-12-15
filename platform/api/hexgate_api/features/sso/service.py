@@ -1,14 +1,16 @@
 """An org's SSO connection: platform-api's row and auth's provider, kept in step.
 
 The two live in two databases, so a write changes platform-api's row first,
-calls auth last, and commits only once auth has accepted. A commit that fails
-after that leaves auth ahead; the owner's next PUT overwrites it, since auth's
-PUT is idempotent.
+calls auth last, and commits only once auth has accepted. If that commit
+fails on an update, auth is ahead until the owner's next PUT overwrites it
+(auth's PUT is idempotent). On a create the next PUT would make a new
+provider id, so the provider auth just stored is deleted again.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
 
 from sqlmodel import select
@@ -17,12 +19,15 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from hexgate_api.features.sso.auth_client import (
     AuthClient,
     AuthSecretRequired,
+    AuthUnavailable,
     ProviderConfig,
 )
 from hexgate_api.features.sso.discovery import discover
 from hexgate_api.models import SsoConnection, utcnow
 from hexgate_api.schemas import SsoConnectionPut, SsoConnectionRead
 from hexgate_api.settings import get_settings
+
+_log = logging.getLogger(__name__)
 
 # The scopes auth requests; the owner's IdP app must allow them.
 SCOPES = ["openid", "email", "profile"]
@@ -96,6 +101,7 @@ async def put_connection(
     if new_client and body.client_secret is None:
         raise SecretRequired
     endpoints = await discover(body.issuer)
+    created = conn is None
     if conn is None:
         conn = SsoConnection(
             org_id=org_id,
@@ -125,8 +131,21 @@ async def put_connection(
         )
     except AuthSecretRequired as exc:
         raise SecretRequired from exc
-    await session.commit()
+    try:
+        await session.commit()
+    except Exception:
+        if created:
+            await _forget_provider(auth, conn.provider_id)
+        raise
     return conn
+
+
+async def _forget_provider(auth: AuthClient, provider_id: str) -> None:
+    """Delete a provider no committed row names; logged if auth is down."""
+    try:
+        await auth.delete_provider(provider_id)
+    except AuthUnavailable:
+        _log.error("auth provider %s is orphaned: delete it by hand", provider_id)
 
 
 async def delete_connection(

@@ -7,7 +7,11 @@ these unmarked routes.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.routing import APIRoute
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.core.db import get_session
@@ -34,16 +38,25 @@ from hexgate_api.schemas import SsoConnectionPut, SsoConnectionRead
 from hexgate_api.settings import get_settings
 
 
-def require_sso_enabled() -> None:
-    if not get_settings().sso_enabled:
-        raise HTTPException(status_code=404, detail="Not Found")
+class _SsoRoute(APIRoute):
+    """Answers 404 while SSO is off, before FastAPI reads the body.
+
+    A dependency would run too late: FastAPI parses a JSON body before any
+    dependency, so a malformed PUT would get its 422 and show the route exists.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def gated(request: Request) -> Response:
+            if not get_settings().sso_enabled:
+                raise HTTPException(status_code=404, detail="Not Found")
+            return await handler(request)
+
+        return gated
 
 
-router = APIRouter(
-    prefix="/orgs/{org_id}/sso",
-    tags=["sso"],
-    dependencies=[Depends(require_sso_enabled)],
-)
+router = APIRouter(prefix="/orgs/{org_id}/sso", tags=["sso"], route_class=_SsoRoute)
 
 _NO_CONNECTION = HTTPException(status_code=404, detail={"code": "sso_not_configured"})
 _AUTH_UNAVAILABLE = HTTPException(
