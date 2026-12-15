@@ -506,6 +506,14 @@ explains, since held-out transcripts aren't read. Median $0.093 a sample. No
 sample of a case not held out read the SDK's code, and each read both shared
 pages.
 
+Read 123 of 123 with care. The 28 cases not held out are the ones the skill
+was tuned on and the docs were completed against, so passing them shows
+nothing broke, not that the skill generalises; that signal comes from the 7
+held-out cases alone, 21 samples, too few to tell `unknown_argument`'s change
+from noise. And at 100% the set no longer tells a better version from a worse
+one: the next gains need new held-out cases (composed policies written from
+scratch, several agents, role boundaries, `ctx.*` keys) or rephrased requests.
+
 Two cases came after v4's full run, so the tables above don't count them:
 `robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
 revoke a policy's only reach entry. A reach gate is on only while some role
