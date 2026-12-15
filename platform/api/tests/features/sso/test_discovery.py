@@ -4,12 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from hexgate_api.features.sso.discovery import (
-    DiscoveryFailed,
-    Endpoints,
-    IssuerNotPublic,
-    discover,
-)
+from hexgate_api.features.oauth.client_metadata import NotPublicError, PublicFetchError
+from hexgate_api.features.sso.discovery import Endpoints, discover
 from hexgate_api.settings import get_settings
 from tests.features.sso.conftest import ISSUER, discovery_document
 
@@ -46,7 +42,7 @@ async def test_when_issuer_has_trailing_slash_then_one_slash_before_well_known(i
 async def test_when_document_names_another_issuer_then_refused(idp):
     idp.document = discovery_document(issuer="https://idp.acme.example/realms/other")
 
-    with pytest.raises(DiscoveryFailed, match="different issuer"):
+    with pytest.raises(PublicFetchError, match="different issuer"):
         await discover(ISSUER)
 
 
@@ -56,7 +52,7 @@ async def test_when_document_names_another_issuer_then_refused(idp):
 async def test_when_document_lacks_a_required_endpoint_then_refused(idp, missing):
     idp.document = discovery_document(**{missing: None})
 
-    with pytest.raises(DiscoveryFailed, match=missing):
+    with pytest.raises(PublicFetchError, match=missing):
         await discover(ISSUER)
 
 
@@ -69,12 +65,12 @@ async def test_when_no_userinfo_endpoint_then_accepted(idp):
 async def test_when_issuer_answers_404_then_refused(idp):
     idp.status = 404
 
-    with pytest.raises(DiscoveryFailed, match="HTTP 404"):
+    with pytest.raises(PublicFetchError, match="HTTP 404"):
         await discover(ISSUER)
 
 
 async def test_when_issuer_has_query_then_refused(idp):
-    with pytest.raises(DiscoveryFailed, match="query"):
+    with pytest.raises(PublicFetchError, match="query"):
         await discover(ISSUER + "?x=1")
     assert idp.requests == []
 
@@ -88,7 +84,7 @@ async def test_when_issuer_has_query_then_refused(idp):
     ],
 )
 async def test_when_issuer_is_http_then_not_public(idp, issuer):
-    with pytest.raises(IssuerNotPublic, match="https"):
+    with pytest.raises(NotPublicError, match="https"):
         await discover(issuer)
     assert idp.requests == []
 
@@ -97,7 +93,7 @@ async def test_when_issuer_is_http_then_not_public(idp, issuer):
 async def test_when_issuer_resolves_to_private_address_then_not_public(idp, address):
     idp.hosts["idp.acme.example"] = [address]
 
-    with pytest.raises(IssuerNotPublic, match="non-public"):
+    with pytest.raises(NotPublicError, match="non-public"):
         await discover(ISSUER)
     assert idp.requests == []
 
@@ -109,7 +105,7 @@ async def test_when_issuer_resolves_to_private_address_then_not_public(idp, addr
 async def test_when_an_endpoint_is_http_then_not_public(idp, key):
     idp.document = discovery_document(**{key: "http://idp.acme.example/x"})
 
-    with pytest.raises(IssuerNotPublic, match="https"):
+    with pytest.raises(NotPublicError, match="https"):
         await discover(ISSUER)
 
 
@@ -121,14 +117,14 @@ async def test_when_an_endpoint_host_is_private_then_not_public(idp, key):
     idp.hosts["internal.acme.example"] = ["10.1.2.3"]
     idp.document = discovery_document(**{key: "https://internal.acme.example/x"})
 
-    with pytest.raises(IssuerNotPublic, match="non-public"):
+    with pytest.raises(NotPublicError, match="non-public"):
         await discover(ISSUER)
 
 
 async def test_when_an_endpoint_host_does_not_resolve_then_refused(idp):
     idp.document = discovery_document(token_endpoint="https://nowhere.example/t")
 
-    with pytest.raises(DiscoveryFailed, match="did not resolve"):
+    with pytest.raises(PublicFetchError, match="did not resolve"):
         await discover(ISSUER)
 
 
@@ -165,5 +161,29 @@ async def test_when_an_endpoint_lookup_hangs_then_refused(idp, monkeypatch):
     )
     idp.document = discovery_document(token_endpoint="https://slow.example/t")
 
-    with pytest.raises(DiscoveryFailed, match="timed out"):
+    with pytest.raises(PublicFetchError, match="timed out"):
         await discover(ISSUER)
+
+
+async def test_when_endpoints_share_hosts_then_each_host_resolved_once(
+    idp, monkeypatch
+):
+    from hexgate_api.features.oauth import client_metadata
+
+    lookups: list[str] = []
+    resolve = idp.resolve
+
+    async def counting(host):
+        lookups.append(host)
+        return await resolve(host)
+
+    monkeypatch.setattr(client_metadata, "_resolve", counting)
+    idp.hosts["keys.acme.example"] = ["93.184.216.35"]
+    idp.document = discovery_document(
+        jwks_uri="https://keys.acme.example/certs",
+        userinfo_endpoint="https://keys.acme.example/userinfo",
+    )
+
+    await discover(ISSUER)
+
+    assert sorted(lookups) == ["idp.acme.example", "keys.acme.example"]

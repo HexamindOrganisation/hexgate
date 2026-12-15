@@ -10,12 +10,11 @@ explicitly and never runs discovery itself.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from typing import Any
 
 from hexgate_api.features.oauth.client_metadata import (
     FetchSpec,
-    Insecure,
     PublicFetchError,
     check_public_host,
     fetch_public_json,
@@ -28,13 +27,7 @@ MAX_DOCUMENT_BYTES = 64 * 1024
 
 WELL_KNOWN_PATH = "/.well-known/openid-configuration"
 
-
-class DiscoveryFailed(PublicFetchError):
-    """No usable discovery document at the issuer."""
-
-
-class IssuerNotPublic(PublicFetchError):
-    """The issuer or an endpoint is not https or not on a public address."""
+ENDPOINT_KEYS = ("authorization_endpoint", "token_endpoint", "jwks_uri")
 
 
 @dataclass(frozen=True)
@@ -50,54 +43,46 @@ def _spec(url_label: str) -> FetchSpec:
         document_label="discovery",
         timeout=TIMEOUT_SECONDS,
         max_bytes=MAX_DOCUMENT_BYTES,
-        error=DiscoveryFailed,
-        not_public_error=IssuerNotPublic,
+        insecure="private" if get_settings().sso_allow_http_issuer else "off",
     )
-
-
-def _insecure() -> Insecure:
-    return "private" if get_settings().sso_allow_http_issuer else "off"
 
 
 async def discover(issuer: str) -> Endpoints:
     """Fetch ``issuer``'s discovery document and return its endpoints.
 
-    Raises ``IssuerNotPublic`` or ``DiscoveryFailed``.
+    Raises ``NotPublicError`` when the issuer or an endpoint is not https or
+    not on a public address, ``PublicFetchError`` for any other failure.
     """
     spec = _spec("issuer")
-    url = parse_url(issuer, spec, insecure=_insecure())
+    url = parse_url(issuer, spec)
     if url.query or url.fragment:
-        raise DiscoveryFailed("issuer must have no query or fragment")
-    document = await fetch_public_json(
-        issuer.rstrip("/") + WELL_KNOWN_PATH, spec, insecure=_insecure()
-    )
+        raise PublicFetchError("issuer must have no query or fragment")
+    document = await fetch_public_json(issuer.rstrip("/") + WELL_KNOWN_PATH, spec)
     # OIDC Discovery 1.0 §4.3: the document's issuer is the typed one, exactly.
     if document.get("issuer") != issuer:
-        raise DiscoveryFailed("discovery document names a different issuer")
-    endpoints = Endpoints(
-        authorization=_endpoint(document, "authorization_endpoint"),
-        token=_endpoint(document, "token_endpoint"),
-        jwks=_endpoint(document, "jwks_uri"),
-    )
+        raise PublicFetchError("discovery document names a different issuer")
+    endpoints = Endpoints(*(_endpoint(document, key) for key in ENDPOINT_KEYS))
     # userinfo is checked though auth is never sent it: a document naming a
     # private address there is not a document from a public IdP.
-    optional = document.get("userinfo_endpoint")
-    checked = [endpoints.authorization, endpoints.token, endpoints.jwks]
-    if optional is not None:
+    checked = list(astuple(endpoints))
+    if document.get("userinfo_endpoint") is not None:
         checked.append(_endpoint(document, "userinfo_endpoint"))
-    for endpoint in checked:
-        await _check_endpoint(endpoint)
+    await _check_endpoints(checked, already_checked=url.hostname)
     return endpoints
 
 
 def _endpoint(document: dict[str, Any], key: str) -> str:
     value = document.get(key)
     if not isinstance(value, str) or not value:
-        raise DiscoveryFailed(f"discovery document has no {key}")
+        raise PublicFetchError(f"discovery document has no {key}")
     return value
 
 
-async def _check_endpoint(endpoint: str) -> None:
+async def _check_endpoints(endpoints: list[str], *, already_checked: str) -> None:
+    """https on each endpoint, and each host resolved once: they mostly share
+    the issuer's host, which the fetch has just checked."""
     spec = _spec("endpoint")
-    url = parse_url(endpoint, spec, insecure=_insecure())
-    await check_public_host(url, spec, insecure=_insecure())
+    urls = [parse_url(endpoint, spec) for endpoint in endpoints]
+    hosts = {url.hostname: url for url in urls if url.hostname != already_checked}
+    for url in hosts.values():
+        await check_public_host(url, spec)

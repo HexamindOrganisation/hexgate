@@ -101,9 +101,6 @@ async def put_connection(
             org_id=org_id,
             provider_id=new_provider_id(),
             protocol="oidc",
-            issuer=body.issuer,
-            issuer_key=issuer_key(body.issuer),
-            client_id=body.client_id,
             created_by_user_id=actor_id,
         )
     conn.issuer = body.issuer

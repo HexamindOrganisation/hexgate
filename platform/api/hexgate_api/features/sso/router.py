@@ -13,13 +13,15 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from hexgate_api.core.db import get_session
 from hexgate_api.deps.org import require_org_owner
 from hexgate_api.deps.origin import require_dashboard_origin
-from hexgate_api.features.oauth.client_metadata import PublicFetchError
+from hexgate_api.features.oauth.client_metadata import (
+    NotPublicError,
+    PublicFetchError,
+)
 from hexgate_api.features.sso.auth_client import (
     AuthClient,
     AuthUnavailable,
     get_auth_client,
 )
-from hexgate_api.features.sso.discovery import IssuerNotPublic
 from hexgate_api.features.sso.service import (
     SecretRequired,
     delete_connection,
@@ -86,7 +88,7 @@ async def api_put_sso(
         raise HTTPException(
             status_code=422, detail={"code": "sso_secret_required"}
         ) from None
-    except IssuerNotPublic as exc:
+    except NotPublicError as exc:
         raise HTTPException(
             status_code=422,
             detail={"code": "sso_issuer_not_public", "message": str(exc)},

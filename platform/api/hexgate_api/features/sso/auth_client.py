@@ -63,8 +63,10 @@ class AuthClient:
 
     async def provider_exists(self, provider_id: str) -> bool:
         response = await self._send("GET", provider_id)
-        if response.status_code in (200, 404):
-            return response.status_code == 200
+        if response.status_code == 200:
+            return True
+        if response.status_code == 404:
+            return False
         raise self._unexpected(response)
 
     async def put_provider(self, provider_id: str, config: ProviderConfig) -> None:
@@ -82,10 +84,10 @@ class AuthClient:
             raise self._unexpected(response)
 
     async def _send(self, method: str, provider_id: str, **kwargs) -> httpx.Response:
-        # The explicit transport also keeps httpx from routing through a proxy
-        # named in the environment.
+        # trust_env=False: auth is on the compose network, never via a proxy.
         async with httpx.AsyncClient(
-            transport=self._transport or httpx.AsyncHTTPTransport(),
+            transport=self._transport,
+            trust_env=False,
             timeout=TIMEOUT_SECONDS,
             follow_redirects=False,
         ) as client:

@@ -81,8 +81,15 @@ class PublicFetchError(Exception):
     """
 
 
-class ClientMetadataError(PublicFetchError):
-    """The client's metadata document could not be fetched or is not a JSON object."""
+class NotPublicError(PublicFetchError):
+    """The URL is not https, or its host resolves to a non-public address."""
+
+
+class ClientMetadataError(Exception):
+    """The client's metadata document could not be fetched or is not a JSON object.
+
+    Carries the guard's message, which names no internal address.
+    """
 
 
 @dataclass(frozen=True)
@@ -93,13 +100,7 @@ class FetchSpec:
     document_label: str  # names the document: "client metadata"
     timeout: float
     max_bytes: int
-    error: type[PublicFetchError]
-    # Raised instead of ``error`` when the URL is not https or its host is not
-    # public, for a caller that answers those differently.
-    not_public_error: type[PublicFetchError] | None = None
-
-    def refused(self, message: str) -> PublicFetchError:
-        return (self.not_public_error or self.error)(message)
+    insecure: Insecure = "off"
 
 
 async def fetch_client_metadata(
@@ -121,46 +122,48 @@ async def fetch_client_metadata(
         document_label="client metadata",
         timeout=FETCH_TIMEOUT_SECONDS,
         max_bytes=MAX_DOCUMENT_BYTES,
-        error=ClientMetadataError,
+        insecure="loopback" if allow_insecure_localhost else "off",
     )
-    insecure: Insecure = "loopback" if allow_insecure_localhost else "off"
-    return await fetch_public_json(client_id, spec, insecure=insecure)
+    try:
+        return await fetch_public_json(client_id, spec)
+    except PublicFetchError as exc:
+        raise ClientMetadataError(str(exc)) from exc
 
 
-async def fetch_public_json(
-    raw_url: str, spec: FetchSpec, *, insecure: Insecure = "off"
-) -> dict[str, Any]:
-    """Fetch the JSON object at ``raw_url`` under the guard; raises ``spec.error``."""
-    url = parse_url(raw_url, spec, insecure=insecure)
+async def fetch_public_json(raw_url: str, spec: FetchSpec) -> dict[str, Any]:
+    """Fetch the JSON object at ``raw_url`` under the guard.
+
+    Raises ``NotPublicError`` for a URL that is not https or a host that is
+    not public, ``PublicFetchError`` for every other failure.
+    """
+    url = parse_url(raw_url, spec)
     try:
         async with asyncio.timeout(spec.timeout):
-            addresses = await _checked_addresses(url, spec, insecure=insecure)
+            addresses = await _checked_addresses(url, spec)
             body = await _get_from_any(url, addresses, spec)
     except TimeoutError as exc:
-        raise spec.error(
+        raise PublicFetchError(
             f"{spec.document_label} fetch timed out after {spec.timeout:g}s"
         ) from exc
     return _parse_document(body, spec)
 
 
-def parse_url(
-    raw_url: str, spec: FetchSpec, *, insecure: Insecure = "off"
-) -> SplitResult:
-    """Parse an absolute URL the guard may fetch; raises ``spec.error``."""
-    label = spec.url_label
+def parse_url(raw_url: str, spec: FetchSpec) -> SplitResult:
+    """Parse an absolute URL the guard may fetch."""
+    label, insecure = spec.url_label, spec.insecure
     # A URI is ASCII (RFC 3986); an IDN host arrives in its xn-- form. Refusing
     # the rest up front keeps raw Unicode out of the Host header and the SNI,
     # which httpx encodes as ASCII.
     if not raw_url.isascii():
-        raise spec.error(f"{label} must be an ASCII URL")
+        raise PublicFetchError(f"{label} must be an ASCII URL")
     try:
         url = urlsplit(raw_url)
         url.port  # raises on a port that is not a number in range
         httpx.URL(raw_url)  # refuses control characters urlsplit keeps
     except (ValueError, httpx.InvalidURL) as exc:
-        raise spec.error(f"{label} is not a valid URL") from exc
+        raise PublicFetchError(f"{label} is not a valid URL") from exc
     if not url.hostname:
-        raise spec.error(f"{label} must be an absolute URL")
+        raise PublicFetchError(f"{label} must be an absolute URL")
     if url.scheme == "https" or (
         url.scheme == "http"
         and (
@@ -169,36 +172,32 @@ def parse_url(
         )
     ):
         return url
-    raise spec.refused(f"{label} must be an https URL")
+    raise NotPublicError(f"{label} must be an https URL")
 
 
-async def check_public_host(
-    url: SplitResult, spec: FetchSpec, *, insecure: Insecure = "off"
-) -> None:
+async def check_public_host(url: SplitResult, spec: FetchSpec) -> None:
     """Refuse a host that does not resolve, or resolves to an address the
-    guard would not fetch from; raises ``spec.error``."""
+    guard would not fetch from."""
     try:
         async with asyncio.timeout(spec.timeout):
-            await _checked_addresses(url, spec, insecure=insecure)
+            await _checked_addresses(url, spec)
     except TimeoutError as exc:
-        raise spec.error(
+        raise PublicFetchError(
             f"{spec.url_label} host lookup timed out after {spec.timeout:g}s"
         ) from exc
 
 
-async def _checked_addresses(
-    url: SplitResult, spec: FetchSpec, *, insecure: Insecure
-) -> list[IPAddress]:
+async def _checked_addresses(url: SplitResult, spec: FetchSpec) -> list[IPAddress]:
     """Resolve the host and return its addresses, if every one is allowed.
 
     All of them are checked, not only the one that answers: a host resolving
     to one public and one private address is refused, since which of them
     gets connected to is not something to rely on.
     """
-    label = spec.url_label
+    label, insecure = spec.url_label, spec.insecure
     addresses = await _resolve(url.hostname)
     if not addresses:
-        raise spec.error(f"{label} host {url.hostname!r} did not resolve")
+        raise PublicFetchError(f"{label} host {url.hostname!r} did not resolve")
     allow_loopback = insecure == "loopback" and url.scheme == "http"
     for address in addresses:
         if not (
@@ -206,7 +205,7 @@ async def _checked_addresses(
             or _is_public(address)
             or (allow_loopback and address.is_loopback)
         ):
-            raise spec.refused(
+            raise NotPublicError(
                 f"{label} host {url.hostname!r} resolves to a non-public address"
             )
     return addresses
@@ -277,10 +276,10 @@ async def _get_from_any(
         # ssl.SSLError: a TLS alert after the handshake (a server demanding a
         # client certificate under TLS 1.3) reaches here unmapped by httpcore.
         except (httpx.HTTPError, ssl.SSLError) as exc:
-            raise spec.error(
+            raise PublicFetchError(
                 f"{spec.document_label} fetch failed: {type(exc).__name__}"
             ) from exc
-    raise spec.error(
+    raise PublicFetchError(
         f"could not connect to {spec.url_label} host {url.hostname!r} or verify its "
         "certificate"
     )
@@ -324,11 +323,11 @@ async def _get(
             extensions={"sni_hostname": url.hostname},
         ) as response:
             if response.is_redirect:
-                raise spec.error(
+                raise PublicFetchError(
                     f"{spec.url_label} answered with a redirect, which is not followed"
                 )
             if response.status_code != 200:
-                raise spec.error(
+                raise PublicFetchError(
                     f"{spec.url_label} answered HTTP {response.status_code}"
                 )
             return await _read_capped(response, spec)
@@ -344,7 +343,7 @@ async def _read_capped(response: httpx.Response, spec: FetchSpec) -> bytes:
     Raw bytes, not decoded ones: the request asks for no compression, so a
     compressed answer fails to parse rather than inflating past the cap.
     """
-    too_large = spec.error(
+    too_large = PublicFetchError(
         f"{spec.document_label} document exceeds {spec.max_bytes} bytes"
     )
     declared = response.headers.get("Content-Length")
@@ -364,7 +363,9 @@ def _parse_document(body: bytes, spec: FetchSpec) -> dict[str, Any]:
     # ValueError covers JSONDecodeError and UnicodeDecodeError; a deeply nested
     # array fits in the cap and overflows the parser's recursion instead.
     except (ValueError, RecursionError) as exc:
-        raise spec.error(f"{spec.document_label} document is not valid JSON") from exc
+        raise PublicFetchError(
+            f"{spec.document_label} document is not valid JSON"
+        ) from exc
     if not isinstance(document, dict):
-        raise spec.error(f"{spec.document_label} document is not a JSON object")
+        raise PublicFetchError(f"{spec.document_label} document is not a JSON object")
     return document
