@@ -221,6 +221,21 @@ describe("InspectorTabs", () => {
     expect(screen.getByText("grant never used")).toBeInTheDocument();
   });
 
+  it("moves from Lints to Test and back to Resolved", async () => {
+    renderInspector();
+    await userEvent.click(screen.getByRole("button", { name: /lints/i }));
+    expect(
+      screen.queryByRole("columnheader", { name: "support" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(screen.getByText("Role")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Resolved" }));
+    expect(
+      screen.getByRole("columnheader", { name: "support" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Role")).not.toBeInTheDocument();
+  });
+
   it("hides the graph launcher on a classic project", () => {
     renderInspector({ modular: false });
     expect(

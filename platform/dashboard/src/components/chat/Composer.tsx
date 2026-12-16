@@ -1,22 +1,35 @@
 import { useState } from "react";
 import { ArrowUp } from "lucide-react";
 
-/** Holds its own text, so a keystroke re-renders the box, not the transcript. */
+import { rememberCaret, useComposerDraft } from "@/lib/composer_drafts";
+
+/** Holds its own text, so a keystroke re-renders the box, not the
+ * transcript; or, given a `draftKey`, the text kept for it, which every
+ * composer with that key shares. */
 export function Composer({
   onSubmit,
   agentName,
   identity,
   disabled = false,
+  draftKey,
 }: {
   /** A promise that resolves false means the message was not sent: the box
-   * gets its text back, unless something new has been typed since. */
+   * gets its text back, unless something new has been typed since. With a
+   * `draftKey`, it does even once this box is gone: the composer that took
+   * over shows it. */
   onSubmit: (text: string) => void | Promise<boolean>;
   agentName: string | null;
   identity: React.ReactNode;
   /** Keeps the text and refuses to send, e.g. while an answer streams. */
   disabled?: boolean;
+  /** Keeps the text under this key (`lib/composer_drafts`) rather than in
+   * the box: a composer replacing this one with the same key shows it. */
+  draftKey?: string;
 }) {
-  const [value, setValue] = useState("");
+  const [own, setOwn] = useState("");
+  const [kept, setKept] = useComposerDraft(draftKey ?? "");
+  const value = draftKey === undefined ? own : kept;
+  const setValue = draftKey === undefined ? setOwn : setKept;
   const text = value.trim();
   const canSend = text !== "" && !disabled;
   const send = () => {
@@ -32,6 +45,18 @@ export function Composer({
       <textarea
         value={value}
         onChange={(e) => setValue(e.target.value)}
+        // Where the caret stands, for a composer taking the draft over to
+        // put it back there (focusComposer).
+        onSelect={
+          draftKey === undefined
+            ? undefined
+            : (e) =>
+                rememberCaret(
+                  draftKey,
+                  e.currentTarget.selectionStart,
+                  e.currentTarget.selectionEnd,
+                )
+        }
         onKeyDown={(e) => {
           // Enter confirming an IME candidate isn't a send (Safari reports
           // it as keyCode 229 rather than isComposing).
