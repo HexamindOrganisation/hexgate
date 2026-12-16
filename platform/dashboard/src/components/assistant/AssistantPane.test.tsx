@@ -774,6 +774,59 @@ describe("AssistantPane", () => {
       await closes();
     });
 
+    it("counts on through events that show nothing new", async () => {
+      const turn = liveTurn();
+      stubTurns([turn.response]);
+      renderWithProviders(<AssistantPane projectId="p1" editor={EDITOR} />);
+      await ask("hi");
+      await opened();
+      // A slow setup: RUN_STARTED comes alone, and changes nothing shown.
+      await wait(2000);
+      await turn.push(sse({ type: "RUN_STARTED", threadId: "s1" }));
+      await wait(1000);
+      expect(elapsed()).toBe("3s");
+    });
+
+    it("stays open through a save's arguments, counting on until its result", async () => {
+      const turn = liveTurn();
+      stubTurns([turn.response]);
+      renderWithProviders(<AssistantPane projectId="p1" editor={EDITOR} />);
+      await ask("hi");
+      // As the server streams a save: the step shows at its start; its
+      // arguments come with its end once the model has written the file.
+      await turn.push(
+        say("Saving it") +
+          sse({
+            type: "TOOL_CALL_START",
+            toolCallId: "c1",
+            toolCallName: "apply_change",
+          }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText("Thinking…")).not.toBeInTheDocument(),
+      );
+      await wait(1000);
+      await opened();
+      await wait(6000);
+      expect(elapsed()).toBe("7s");
+      await turn.push(
+        sse(
+          { type: "TOOL_CALL_ARGS", toolCallId: "c1", delta: "{}" },
+          { type: "TOOL_CALL_END", toolCallId: "c1" },
+          { type: "TEXT_MESSAGE_END", messageId: "m" },
+        ),
+      );
+      // Still open, and still counting: nothing new is shown.
+      expect(reveal()).toHaveAttribute("data-open", "true");
+      await wait(2000);
+      expect(elapsed()).toBe("9s");
+      // The result changes the step's state: the turn has moved on.
+      await turn.push(
+        sse({ type: "TOOL_CALL_RESULT", toolCallId: "c1", content: "ok" }),
+      );
+      await closes();
+    });
+
     it("thinks again under the text after a pause, until it moves on", async () => {
       const turn = liveTurn();
       stubTurns([turn.response]);

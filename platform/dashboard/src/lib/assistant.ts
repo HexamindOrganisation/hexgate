@@ -113,8 +113,9 @@ export interface PolicyAssistantTurn extends ChatTurn {
   tools: AssistantToolCall[];
   /** The change this turn saved, when it saved one. */
   change?: AssistantChange;
-  /** When the turn last moved (sent, or its latest event; the server's
-   * pings don't count), in `Date.now()` ms: a pause is measured from it. */
+  /** When the turn last showed something new (sent, or an event that
+   * changed what it shows: see `shown`), in `Date.now()` ms: a pause is
+   * measured from it. */
   activeAt: number;
 }
 
@@ -443,15 +444,31 @@ async function readStream(
     const events = parser.feed(decoder.decode(value, { stream: true }));
     // A ping parses to no event: it is no activity, and no update.
     if (events.length === 0) continue;
-    // One store update per chunk, not per event.
+    // One store update per chunk, not per event. The turn moves only when
+    // what it shows changes: RUN_STARTED, a tool's arguments (in its folded
+    // step) and the end markers show nothing new, and moving on them would
+    // restart "Thinking… Ns" in the middle of the same wait.
     const at = Date.now();
-    updateFromTurn(turn, (s) =>
-      updateTurn((events as AssistantEvent[]).reduce(applyEvent, s), (t) => ({
-        ...t,
-        activeAt: at,
-      })),
-    );
+    updateFromTurn(turn, (s) => {
+      const next = (events as AssistantEvent[]).reduce(applyEvent, s);
+      if (shown(next) === shown(s)) return next;
+      return updateTurn(next, (t) => ({ ...t, activeAt: at }));
+    });
   }
+}
+
+/** What the running turn shows, as a key: its text, each tool step's name
+ * and state (a step's arguments and result stay folded), its change and its
+ * error. */
+function shown(state: AssistantState): string {
+  const last = state.messages[state.messages.length - 1];
+  const turn = last?.turn;
+  return JSON.stringify([
+    last?.content,
+    turn?.tools.map((t) => [t.name, t.state]),
+    turn?.change?.change_id ?? null,
+    turn?.error ?? null,
+  ]);
 }
 
 /** Posts the turn and returns its open stream; throws when the turn is
