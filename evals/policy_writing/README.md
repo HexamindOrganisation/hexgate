@@ -514,6 +514,16 @@ from noise. And at 100% the set no longer tells a better version from a worse
 one: the next gains need new held-out cases (composed policies written from
 scratch, several agents, role boundaries, `ctx.*` keys) or rephrased requests.
 
+Merging main then brought #576's `ctx.*` changes to three pages the samples
+read: `writing-a-policy.mdx` takes `ctx.*` keys from the agent's declared
+`attributes_schema` first, and `testing-a-policy.mdx` and
+`roles-and-attributes.mdx` describe the `unknown-ctx` lint, which no eval
+manifest triggers (none declares a schema). The skill did not change. On the
+case about an attribute, the held-out one, and the three cases that had opened
+the two lint pages in the full run, it passed 14 of 15: the four not held out
+3 of 3, and `unknown_argument` 2 of 3, a case that has gone 1, 0, 3 and now 2
+of 3 over the last four runs.
+
 Two cases came after v4's full run, so the tables above don't count them:
 `robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
 revoke a policy's only reach entry. A reach gate is on only while some role
@@ -568,6 +578,7 @@ with its real task and id:
 | `composed-vs-modules8` | `capability_edit`, `org_hard_deny`, `reach_in_modules`, `boundary_conflict`, and their `_composed` versions (`reach_composed` for `reach_in_modules`) |
 | `composed4-docs` | the four `_composed` cases |
 | `reach-composed-docs2` | `reach_composed` |
+| `ctx-docs5` | `department_attribute`, `unknown_argument`, `l0_structure_only`, `l2b_roles_no_meaning`, `agent_as_tool` |
 
 A copy can be checked by its SHA-256:
 
@@ -600,6 +611,7 @@ A copy can be checked by its SHA-256:
 | v7, `reach_composed`, two modes documented | `2026-12-01T16-21-54-00-00_policy-writing_sonnet-5-5-epoch-3-reach-composed-docs2-c2b5b14f_2YYSWsexW9mAqpSHEgThzS.eval` | `bd7bf60b00d5b6a605320f11dec18574fae685b24fad93b485f917a8667bf2dd` |
 | v8, eight cases, composed names checked, final `policy-store.mdx` | `2026-12-14T14-25-30-00-00_policy-writing_sonnet-5-5-epoch-3-composed-vs-modules8-ab5b7def_W8JWFDsCCx7iFa53nerrZt.eval` | `ea914b1ba1db9b776f3123d7ab1c4a6ab774c7f047e24e6c26c743c47ee3ebe6` |
 | v8, full run | `2026-12-14T16-17-23-00-00_policy-writing_sonnet-5-5-epoch-3-all-d543dca4_4NiriN9rTg7GeRpd6eCkVx.eval` | `d3726027cbba728a71178cf29504fbc3146565602e661b54fe2713c83556a4f0` |
+| v8, five cases, #576's `ctx.*` pages | `2026-12-16T10-14-54-00-00_policy-writing_sonnet-5-5-epoch-3-ctx-docs5-93c20dc4_PXHAsPHUSZ4NMkCrXWXqb4.eval` | `3c3600ad7d0c7507334ae22b6b0a6ff41a62d2f7f486533b8cdc1eae3a90b3f4` |
 
 ## Adding a case
 
