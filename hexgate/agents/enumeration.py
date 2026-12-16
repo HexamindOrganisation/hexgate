@@ -42,15 +42,19 @@ class SubagentLink:
     ``target`` is the canonical target-agent name (the ``agent.<via>:<target>``
     reach key's target); ``via`` is the edge kind; ``child`` is the live target
     object when the framework exposes one (to recurse into), else ``None``.
+    ``tool_name`` is the name of the tool that carries a ``tool`` edge (the name the
+    model calls, and the one the manifest lists under ``tools``), else ``None``.
 
     ``child`` is excluded from equality/hash (``compare=False``): a framework agent
     (OpenAI ``Agent``, Google ``LlmAgent``) is unhashable, and a link's identity is
     its ``(target, via)`` — so ``set(enumerate_subagents(...))`` dedups by edge.
+    ``tool_name`` is excluded too, for the same reason.
     """
 
     target: str
     via: AgentVia
     child: Any = field(default=None, compare=False)
+    tool_name: str | None = field(default=None, compare=False)
 
 
 def enumerate_subagents(agent: object) -> list[SubagentLink]:
@@ -62,7 +66,12 @@ def enumerate_subagents(agent: object) -> list[SubagentLink]:
         # the gate uses at every seam, and it defaults a missing name to 'default'
         # rather than raising AttributeError on a handoff child that isn't a HexgateAgent.
         return [
-            SubagentLink(canonical_agent_name(edge.child), edge.via, edge.child)
+            SubagentLink(
+                canonical_agent_name(edge.child),
+                edge.via,
+                edge.child,
+                edge.as_name if edge.via == "tool" else None,
+            )
             for edge in agent.subagents
         ]
 
@@ -115,7 +124,12 @@ def _openai_links(agent: object) -> list[SubagentLink]:
             # The live sub-agent handle lives on ``FunctionTool._agent_instance``; the
             # as_tool origin metadata carries only ``agent_name``, not the object.
             links.append(
-                SubagentLink(target, "tool", getattr(tool, "_agent_instance", None))
+                SubagentLink(
+                    target,
+                    "tool",
+                    getattr(tool, "_agent_instance", None),
+                    tool.name,
+                )
             )
     return links
 
@@ -140,7 +154,7 @@ def _google_links(agent: object) -> list[SubagentLink]:
             tool
         )  # canonical name, or None for a nameless agent
         if target:
-            links.append(SubagentLink(target, "tool", tool.agent))
+            links.append(SubagentLink(target, "tool", tool.agent, tool.name))
     return links
 
 

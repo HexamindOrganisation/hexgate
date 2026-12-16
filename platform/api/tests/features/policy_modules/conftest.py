@@ -112,7 +112,12 @@ def register(session_factory, monkeypatch):
             name=name,
             framework=AgentFramework.LANGCHAIN,
             tools=[_tool(t) for t in tools],
-            subagents=[SubagentRef(name=n, via=via) for n, via in subagents] or None,
+            # (name, via) or (name, via, tool_name)
+            subagents=[
+                SubagentRef(name=ref[0], via=ref[1], tool_name=(ref[2:] or (None,))[0])
+                for ref in subagents
+            ]
+            or None,
         )
         async with session_factory() as session:
             await agents_service.register_manifest(

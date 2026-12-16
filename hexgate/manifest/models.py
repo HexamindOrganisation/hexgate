@@ -194,10 +194,19 @@ class SubagentRef(BaseModel):
     Mirrors the policy ``agent.<via>:<name>`` key: ``name`` is the (canonical)
     target agent, ``via`` is the edge kind (``tool`` or ``handoff``). A flat named
     reference, not a nested subtree — each sub-agent is registered as its own agent.
+
+    ``tool_name`` links a ``tool`` edge to the entry in the manifest's ``tools`` that
+    carries it (an OpenAI ``as_tool``, a Google ``AgentTool``, a native delegation
+    tool), so coverage and lints can tell that tool from an ordinary one. Kept
+    ``None`` on a handoff, and when the framework exposes no tool name.
     """
 
     name: str = Field(description="The canonical name of the target sub-agent")
     via: AgentVia = Field(description="The reach edge kind: 'tool' or 'handoff'")
+    tool_name: str | None = Field(
+        default=None,
+        description="For a 'tool' edge, the name of the tool that reaches the sub-agent",
+    )
 
 
 class GuardManifest(BaseModel):

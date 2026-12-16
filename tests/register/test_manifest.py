@@ -919,7 +919,11 @@ def test_create_manifest_populates_subagents_native():
         name="support_bot",
     )
     manifest = create_manifest(agent)
-    assert manifest.subagents == [SubagentRef(name="billing_bot", via="tool")]
+    assert manifest.subagents == [
+        SubagentRef(name="billing_bot", via="tool", tool_name="delegate_to_billing_bot")
+    ]
+    # The ref names the manifest tool that carries the edge.
+    assert manifest.subagents[0].tool_name in {t.name for t in manifest.tools}
     # And it now participates in the canonical dump (hash covers it).
     assert "subagents" in manifest.model_dump(mode="json", exclude_none=True)
 
@@ -933,6 +937,22 @@ def test_create_manifest_populates_subagents_openai_handoff():
     agent = Agent(name="parent", handoffs=[Agent(name="billing_bot")])
     manifest = create_manifest(agent)
     assert manifest.subagents == [SubagentRef(name="billing_bot", via="handoff")]
+    # A handoff carries no tool, so no tool_name, and the canonical dump omits it.
+    dumped = manifest.model_dump(mode="json", exclude_none=True)["subagents"]
+    assert dumped == [{"name": "billing_bot", "via": "handoff"}]
+
+
+def test_create_manifest_records_tool_name_on_openai_as_tool():
+    """An OpenAI ``as_tool`` edge names the manifest tool that carries it."""
+    from agents import Agent
+
+    child = Agent(name="Research")
+    tool = child.as_tool(tool_name="research_agent", tool_description="d")
+    manifest = create_manifest(Agent(name="parent", tools=[tool]))
+
+    (ref,) = manifest.subagents
+    assert (ref.via, ref.tool_name) == ("tool", "research_agent")
+    assert "research_agent" in {t.name for t in manifest.tools}
 
 
 def _fake_skill(
