@@ -20,6 +20,7 @@ from hexgate.manifest.models import (
     SkillDefinition,
     SkillResources,
     ToolDefinition,
+    json_schema_type,
 )
 from hexgate.manifest.skill_hash import skill_content_hash
 
@@ -367,7 +368,7 @@ def _properties_from_json_schema(
     properties = {
         prop_name: InputProperty(
             title=prop_name,
-            type=_json_schema_prop_type(prop),
+            type=json_schema_type(prop),
         )
         for prop_name, prop in raw_properties.items()
     }
@@ -380,19 +381,19 @@ def _properties_from_json_schema(
     return properties, required
 
 
-def _json_schema_prop_type(prop: Any) -> str:
-    """Read the ``type`` field off a raw JSON Schema property dict."""
-    if isinstance(prop, dict):
-        t = prop.get("type")
-        if isinstance(t, str):
-            return t.lower()
-    return "string"
-
-
 def _schema_type(schema: Any) -> str:
-    """Convert a Google ADK Schema's Type enum to a JSON-Schema type string."""
+    """Convert a Google ADK Schema's Type enum to a JSON-Schema type string.
+
+    ADK declares an optional argument as ``any_of`` the type and NULL, with
+    no ``type`` of its own; its type is the non-null branch's.
+    """
     type_value = getattr(schema, "type", None)
     if type_value is None:
-        return "string"
+        branches = [
+            b
+            for b in getattr(schema, "any_of", None) or []
+            if _schema_type(b) != "null"
+        ]
+        return _schema_type(branches[0]) if branches else "string"
     raw = getattr(type_value, "value", type_value)
     return str(raw).lower()
