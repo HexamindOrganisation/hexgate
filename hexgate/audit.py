@@ -411,6 +411,11 @@ class AuditEvent:
             # Spread so the wire names live in one place.
             **d.run.as_span_attributes(),
         }
+        if d.halted_by is not None:
+            # A guard label, not caller data: neither redacted nor capped here
+            # (the platform bounds it on ``DecisionEvent``).
+            attrs[semconv.HALTED_BY] = d.halted_by
+            attrs[semconv.GUARD_POSITION] = d.guard_position or ""
         agent_state = d.usage_state
         if agent_state is not None:
             attrs[semconv.USAGE_STATE] = agent_state

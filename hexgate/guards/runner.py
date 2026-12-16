@@ -42,6 +42,7 @@ from hexgate.runtime.run_facts import get_run_facts
 from hexgate.security.decision import (
     Decision,
     DecisionOutcome,
+    GuardPosition,
     RunAttribution,
     Verdict,
 )
@@ -251,8 +252,14 @@ def _apply_post_proceed(
     return replace(outcome, value=proceed.result)
 
 
-def _halt_to_decision(halt: Halt, call: ToolCall) -> Decision:
+def _halt_to_decision(
+    halt: Halt, call: ToolCall, guard: Guard, position: GuardPosition
+) -> Decision:
     """Render a ``Halt`` as a :class:`Decision`.
+
+    ``halted_by`` (the guard's label) and ``guard_position`` let the audit trail
+    say which guard stopped the call; the halt's ``detail`` is free text that may
+    carry user data, so it is not recorded.
 
     ``reason`` is the model-facing text; ``detail`` stays on the observer
     channel. The arguments are attached for the audit trail only, since
@@ -278,6 +285,7 @@ def _halt_to_decision(halt: Halt, call: ToolCall) -> Decision:
         # timeline keeps the row explaining why the run stopped.
         run=RunAttribution.from_namespace(get_run_facts().as_namespace(call.tool_name)),
     )
+    decision = replace(decision, halted_by=guard.label, guard_position=position)
     if halt.outcome is DecisionOutcome.DENY:
         decision = replace(decision, error_type="guard_denied")
     return decision
@@ -402,11 +410,14 @@ async def _call_guard_async(guard: Guard, *guard_args: Any) -> Proceed | Halt | 
 
 
 async def _halt_approved_async(
-    halt: Halt, call: ToolCall, approval_handler: "ApprovalHandler | None"
+    decision: Decision, approval_handler: "ApprovalHandler | None"
 ) -> bool:
-    if halt.outcome is not DecisionOutcome.NEEDS_APPROVAL or approval_handler is None:
+    if (
+        decision.outcome is not DecisionOutcome.NEEDS_APPROVAL
+        or approval_handler is None
+    ):
         return False
-    return await resolve_approval_async(approval_handler, _halt_to_decision(halt, call))
+    return await resolve_approval_async(approval_handler, decision)
 
 
 async def _run_post_async(
@@ -438,10 +449,10 @@ async def _run_post_async(
             continue
         res = await _call_guard_async(guard, call, current)
         if isinstance(res, Halt):
-            halt_decision = _halt_to_decision(res, call)
+            halt_decision = _halt_to_decision(res, call, guard, "after_tool")
             # No execution recorded: the tool already counted around ``invoke``.
             _record_run_decision(halt_decision.outcome)
-            if await _halt_approved_async(res, call, approval_handler):
+            if await _halt_approved_async(halt_decision, approval_handler):
                 _record_halt(enforcer, halt_decision, call)
                 _notify(
                     pipeline, call, [], halt=res, halted_by=guard.label, approved=True
@@ -498,10 +509,10 @@ async def run_guarded_async(
                 continue
             outcome = await _call_guard_async(guard, call)
             if isinstance(outcome, Halt):
-                halt_decision = _halt_to_decision(outcome, call)
+                halt_decision = _halt_to_decision(outcome, call, guard, "before_tool")
                 # The tool hasn't run yet, whatever this halt's outcome is.
                 _record_run_decision(halt_decision.outcome)
-                if await _halt_approved_async(outcome, call, approval_handler):
+                if await _halt_approved_async(halt_decision, approval_handler):
                     # A granted guard approval is audited too, mirroring how
                     # ``decide`` records a policy NEEDS_APPROVAL — the human
                     # sign-off on a privileged call is the most worth keeping.
@@ -626,11 +637,14 @@ def _call_guard_sync(guard: Guard, *guard_args: Any) -> Proceed | Halt | None:
 
 
 def _halt_approved_sync(
-    halt: Halt, call: ToolCall, approval_handler: "ApprovalHandler | None"
+    decision: Decision, approval_handler: "ApprovalHandler | None"
 ) -> bool:
-    if halt.outcome is not DecisionOutcome.NEEDS_APPROVAL or approval_handler is None:
+    if (
+        decision.outcome is not DecisionOutcome.NEEDS_APPROVAL
+        or approval_handler is None
+    ):
         return False
-    return resolve_approval_sync(approval_handler, _halt_to_decision(halt, call))
+    return resolve_approval_sync(approval_handler, decision)
 
 
 def _run_post_sync(
@@ -652,10 +666,10 @@ def _run_post_sync(
             continue
         res = _call_guard_sync(guard, call, current)
         if isinstance(res, Halt):
-            halt_decision = _halt_to_decision(res, call)
+            halt_decision = _halt_to_decision(res, call, guard, "after_tool")
             # No execution recorded: the tool already counted around ``invoke``.
             _record_run_decision(halt_decision.outcome)
-            if _halt_approved_sync(res, call, approval_handler):
+            if _halt_approved_sync(halt_decision, approval_handler):
                 _record_halt(enforcer, halt_decision, call)
                 _notify(
                     pipeline, call, [], halt=res, halted_by=guard.label, approved=True
@@ -697,10 +711,10 @@ def run_guarded_sync(
                 continue
             outcome = _call_guard_sync(guard, call)
             if isinstance(outcome, Halt):
-                halt_decision = _halt_to_decision(outcome, call)
+                halt_decision = _halt_to_decision(outcome, call, guard, "before_tool")
                 # See the async path: recorded before the approval branch.
                 _record_run_decision(halt_decision.outcome)
-                if _halt_approved_sync(outcome, call, approval_handler):
+                if _halt_approved_sync(halt_decision, approval_handler):
                     # See the async path: a granted guard approval is audited.
                     _record_halt(enforcer, halt_decision, call)
                     _notify(

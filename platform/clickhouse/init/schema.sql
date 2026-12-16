@@ -49,7 +49,13 @@ CREATE TABLE IF NOT EXISTS hexgate_audit.policy_decision
     run_llm_calls       UInt32   DEFAULT 0 COMMENT 'run.llm_calls at decision time',
     run_denials         UInt32   DEFAULT 0 COMMENT 'run.denials at decision time',
     run_total_tokens    UInt32   DEFAULT 0 COMMENT 'run.total_tokens at decision time',
-    run_elapsed_ms      UInt32   DEFAULT 0 COMMENT 'run.elapsed_seconds * 1000 at decision time'
+    run_elapsed_ms      UInt32   DEFAULT 0 COMMENT 'run.elapsed_seconds * 1000 at decision time',
+
+    -- Guard attribution: which guard halted the call (its label) and where it
+    -- ran. Empty when no guard halted it, and on rows from an SDK that does not
+    -- send them. The guard's free-text detail is never stored.
+    halted_by           LowCardinality(String) DEFAULT '' COMMENT 'Label of the guard that halted the call; empty when no guard did',
+    guard_position      LowCardinality(String) DEFAULT '' COMMENT 'before_tool or after_tool; empty when no guard halted the call'
 )
 -- ReplacingMergeTree: SDK retries (same event_id) collapse on background
 -- merges — eventual dedup; exact counts use FINAL or count(DISTINCT event_id).

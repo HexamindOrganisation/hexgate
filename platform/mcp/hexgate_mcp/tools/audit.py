@@ -19,7 +19,7 @@ from hexgate_mcp.tools import READ_ONLY, Spec, caller, result_text, untrusted
 # it goes out as `untrusted_<field>`.
 ROW: Spec = dict.fromkeys(
     "event_id occurred_at received_at agent_name agent_version_id tool_name "
-    "outcome error_type run_id".split()
+    "outcome error_type run_id halted_by guard_position".split()
 )
 PAGE: Spec = {"rows": ROW, "total": None, "limit": None, "offset": None}
 

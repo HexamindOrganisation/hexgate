@@ -1283,6 +1283,11 @@ class DecisionEvent(AuditEnvelope):
     # an older SDK.
     deciding_role: str = Field(default="", max_length=256)
     error_type: str = Field(default="", max_length=64)
+    # The guard that halted the call (its label) and where it ran:
+    # "before_tool" or "after_tool". "" when no guard halted it, and from an
+    # SDK that does not send them. The guard's free-text detail is never sent.
+    halted_by: str = Field(default="", max_length=256)
+    guard_position: Literal["", "before_tool", "after_tool"] = ""
     reason: str = Field(default="", max_length=4096)
     # Per-item cap so 64 unbounded strings can't smuggle a multi-MB body.
     violations: list[Annotated[str, StringConstraints(max_length=1024)]] = Field(
@@ -1486,6 +1491,10 @@ class AuditDecisionRow(BaseModel):
     deciding_role: str = ""
     outcome: AuditOutcome
     error_type: str = ""
+    # "" when no guard halted the call, including every row written before the
+    # columns existed.
+    halted_by: str = ""
+    guard_position: str = ""
     reason: str = ""
     violations: list[str] = Field(default_factory=list)
     hint: Any = None
