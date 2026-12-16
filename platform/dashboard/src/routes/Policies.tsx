@@ -268,6 +268,12 @@ export function PoliciesPage() {
     [files],
   );
 
+  // A Save that ended after more was typed: the draft goes on, over the
+  // version that Save wrote.
+  const onRebase = useCallback((key: string, hash: string) => {
+    setBases((prev) => ({ ...prev, [key]: hash }));
+  }, []);
+
   // The editor's unsaved overlay (null = clean or unparseable) + whether the
   // buffer parses client-side (gates the server preview round-trip).
   const [draft, setDraft] = useState<PolicyFileDraft | null>(null);
@@ -692,6 +698,7 @@ export function PoliciesPage() {
                         assistantChange={changeShown?.change.change_id ?? null}
                         base={bases[active]}
                         onKeepEdits={onKeepEdits}
+                        onRebase={onRebase}
                         lastAssistantChange={lastToActive}
                         onOpenFile={openFile}
                       />

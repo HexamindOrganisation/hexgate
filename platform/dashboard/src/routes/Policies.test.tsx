@@ -726,7 +726,7 @@ describe("PoliciesPage after the assistant saves a change", () => {
      * it was sent. */
     function onSave(
       routes: Record<string, unknown>,
-      answer: () => Response = () =>
+      answer: () => Response | Promise<Response> = () =>
         Response.json(stored("policy.yaml", "# mine\n", "h-mine")),
     ) {
       const bodies: Record<string, unknown>[] = [];
@@ -779,6 +779,51 @@ describe("PoliciesPage after the assistant saves a change", () => {
       expect(screen.getByLabelText("policy editor")).toHaveValue(NEW);
       expect(screen.queryByText(BANNER)).toBeNull();
       expect(screen.queryByText(/unsaved changes/i)).toBeNull();
+    });
+
+    it("keeps what is typed during a Save as a draft over the saved version", async () => {
+      // The first Save is held until more has been typed.
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      let saves = 0;
+      const bodies = onSave(stubAssistant(), async () => {
+        saves += 1;
+        if (saves === 1) await held;
+        return Response.json(stored("policy.yaml", "# mine\n", "h-mine"));
+      });
+      renderWithProviders(<PoliciesPage />);
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(OLD));
+      fireEvent.change(editor, { target: { value: "# mine\n" } });
+      await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
+      fireEvent.change(editor, { target: { value: "# mine\n# more\n" } });
+      await act(async () => release());
+      await waitFor(() => expect(bodies).toHaveLength(1));
+
+      // Still the user's draft, over what that Save wrote.
+      expect(screen.getByLabelText("policy editor")).toHaveValue(
+        "# mine\n# more\n",
+      );
+      // The assistant then changes the file: the bar, Save off, and the
+      // assistant's line marks kept off the user's text.
+      await askForChange();
+      expect(
+        await screen.findByText(BANNER, {}, { timeout: 3000 }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
+      expect(marks()).toBe("");
+
+      // Keeping the edits, Save replaces the assistant's version knowingly.
+      await userEvent.click(
+        screen.getByRole("button", { name: "Keep my edits" }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
+      await waitFor(() =>
+        expect(bodies[1]).toEqual({
+          content: "# mine\n# more\n",
+          base_hash: "h-new",
+        }),
+      );
     });
 
     it("keeps the edits, and Save replaces the assistant's version knowingly", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { load, YAMLException } from "js-yaml";
 import { Loader2, RotateCcw, Save } from "lucide-react";
@@ -58,6 +58,7 @@ export function EditorPane({
   assistantChange = null,
   base,
   onKeepEdits,
+  onRebase,
   lastAssistantChange = null,
   onOpenFile,
 }: {
@@ -80,6 +81,9 @@ export function EditorPane({
   base?: string | null;
   /** Keep my edits: the draft now stands over the stored version. */
   onKeepEdits?: (name: string) => void;
+  /** The draft now stands over this stored version: what a Save that ended
+   * after more was typed just wrote. */
+  onRebase?: (name: string, base: string) => void;
   /** The assistant's latest change to the open file, with the hash it left:
    * names the assistant as the one who changed the file under a draft. */
   lastAssistantChange?: { change: AssistantChange; afterHash: string } | null;
@@ -109,6 +113,12 @@ export function EditorPane({
   }, [files, drafts]);
 
   const [draft, setDraft] = useState(() => drafts[name] ?? saved);
+  // The buffer as it stands now, for a Save that ends after more was typed:
+  // its handlers close over the buffer it sent.
+  const bufferRef = useRef(draft);
+  useEffect(() => {
+    bufferRef.current = draft;
+  }, [draft]);
   // The server's message from the last failed Save (422 invalid / 409 breaks
   // resolution), shown inline until the buffer changes or a Save succeeds.
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -178,6 +188,7 @@ export function EditorPane({
   useEffect(() => () => onDraftChange(null, true), [onDraftChange]);
 
   const handleChange = (next: string) => {
+    bufferRef.current = next;
     setDraft(next);
     setSaveError(null);
     // A new file is dirty until its first Save even when its buffer is empty —
@@ -253,12 +264,22 @@ export function EditorPane({
         : "info";
 
   function handleSave() {
+    const sent = draft;
     upsert.mutate(
-      { name, content: draft, base },
+      { name, content: sent, base },
       {
-        onSuccess: () => {
+        onSuccess: (row) => {
           setSaveError(null);
-          onPersist(name, draft, false);
+          const now = bufferRef.current;
+          if (now === sent) {
+            onPersist(name, sent, false);
+          } else {
+            // Typed while it saved: still a draft, now over the version just
+            // saved, so a later change elsewhere shows the bar and a Save
+            // can't overwrite it unchecked.
+            onPersist(name, now, true);
+            onRebase?.(name, row.text_hash);
+          }
           toast.success(`Saved ${name}`);
         },
         onError: (e) => {
