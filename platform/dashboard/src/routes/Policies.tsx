@@ -699,6 +699,7 @@ export function PoliciesPage() {
                         base={bases[active]}
                         onKeepEdits={onKeepEdits}
                         onRebase={onRebase}
+                        onFileGone={onFileDeleted}
                         lastAssistantChange={lastToActive}
                         onOpenFile={openFile}
                       />

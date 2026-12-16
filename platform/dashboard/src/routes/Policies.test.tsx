@@ -873,6 +873,38 @@ describe("PoliciesPage after the assistant saves a change", () => {
       expect(screen.queryByText(/stale/i)).toBeNull();
     });
 
+    it("closes the tab of a file deleted under the draft on Reload", async () => {
+      const routes = stubAssistant();
+      const bodies = onSave(routes, () => {
+        // Deleted elsewhere meanwhile.
+        routes[`/v1/projects/${PID}/policy-files`] = [
+          stored("caps.yaml", "tools: {}\n", "h-caps"),
+        ];
+        return Response.json({ detail: { code: "stale" } }, { status: 409 });
+      });
+      renderWithProviders(<PoliciesPage />);
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(OLD));
+      await userEvent.click(screen.getAllByText("policy.yaml")[0]);
+      fireEvent.change(editor, { target: { value: "# mine\n" } });
+      await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
+      expect(
+        await screen.findByText("Deleted since you started editing"),
+      ).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+      // No empty unsaved buffer left for a Save to create the file again.
+      expect(
+        screen.queryByText("Deleted since you started editing"),
+      ).toBeNull();
+      expect(screen.queryByText(/unsaved changes/i)).toBeNull();
+      expect(screen.queryByRole("tab", { name: /policy\.yaml/ })).toBeNull();
+      expect(
+        screen.queryByLabelText("policy editor") as HTMLTextAreaElement | null,
+      ).not.toHaveValue("");
+      expect(bodies).toHaveLength(1);
+    });
+
     it("says a file deleted under the draft is, and keeping the edits creates it again", async () => {
       const routes = stubAssistant();
       let refused = false;

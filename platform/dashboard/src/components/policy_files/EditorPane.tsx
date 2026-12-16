@@ -59,6 +59,7 @@ export function EditorPane({
   base,
   onKeepEdits,
   onRebase,
+  onFileGone,
   lastAssistantChange = null,
   onOpenFile,
 }: {
@@ -81,6 +82,9 @@ export function EditorPane({
   base?: string | null;
   /** Keep my edits: the draft now stands over the stored version. */
   onKeepEdits?: (name: string) => void;
+  /** The file is gone (deleted elsewhere under the draft): Reload closes its
+   * tab and drops the draft, as a delete from the tree does. */
+  onFileGone?: (name: string) => void;
   /** The draft now stands over this stored version: what a Save that ended
    * after more was typed just wrote. */
   onRebase?: (name: string, base: string) => void;
@@ -307,7 +311,11 @@ export function EditorPane({
         <StaleDraftBar
           by={byAssistant}
           deleted={storedHash === null}
-          onReload={discard}
+          // Nothing stored to reload: the tab closes, rather than leave an
+          // empty unsaved buffer whose Save would create the file again.
+          onReload={
+            storedHash === null && onFileGone ? () => onFileGone(name) : discard
+          }
           onKeep={() => onKeepEdits?.(name)}
         />
       )}
