@@ -258,7 +258,7 @@ export function PoliciesPage() {
     [files],
   );
 
-  // Keep my edits: the draft now stands over the stored version, so its next
+  // Keep mine: the draft now stands over the stored version, so its next
   // Save replaces it, knowingly.
   const onKeepEdits = useCallback(
     (key: string) => {

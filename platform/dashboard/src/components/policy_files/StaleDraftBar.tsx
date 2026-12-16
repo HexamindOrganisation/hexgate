@@ -1,26 +1,34 @@
+import { useState } from "react";
 import { Hexagon, TriangleAlert } from "lucide-react";
 
 import type { AssistantChange } from "@/lib/assistant";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 
 /**
  * The editor's warning that the open file was saved since its draft started,
  * so a Save would be refused: by the assistant (`by`, its change named), or
- * elsewhere (another tab, a colleague), or deleted. Reload drops the draft
- * for the stored file; Keep my edits keeps it, and the next Save replaces
- * the stored file knowingly.
+ * elsewhere (another tab, a colleague), or deleted. Its two choices say what
+ * they cost: Discard mine drops the draft for the stored file (closing the
+ * tab of a deleted one), once confirmed, as it can't be undone; Keep mine
+ * keeps it, and the next Save overwrites the stored file, or creates the
+ * deleted one again.
  */
 export function StaleDraftBar({
+  name,
   by,
   deleted,
   onReload,
   onKeep,
 }: {
+  /** The open file, for the confirm. */
+  name: string;
   by: AssistantChange | null;
   deleted: boolean;
   onReload: () => void;
   onKeep: () => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
   const what = by
     ? "Changed by the assistant since you started editing"
     : deleted
@@ -47,9 +55,9 @@ export function StaleDraftBar({
           size="sm"
           variant="ghost"
           className="h-6 cursor-pointer px-2 text-[11px]"
-          onClick={onReload}
+          onClick={() => setConfirming(true)}
         >
-          Reload
+          Discard mine
         </Button>
         <Button
           size="sm"
@@ -57,9 +65,26 @@ export function StaleDraftBar({
           className="h-6 cursor-pointer px-2 text-[11px]"
           onClick={onKeep}
         >
-          Keep my edits
+          {deleted
+            ? "Keep mine, create it again"
+            : "Keep mine, overwrite theirs"}
         </Button>
       </div>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={`Discard your edits to ${name}?`}
+        description={
+          deleted
+            ? "Your unsaved edits are dropped and the tab closes: the file no longer exists. This can't be undone."
+            : "Your unsaved edits are dropped, and the editor shows the file as it is saved now. This can't be undone."
+        }
+        confirmLabel="Discard mine"
+        onConfirm={() => {
+          setConfirming(false);
+          onReload();
+        }}
+      />
     </div>
   );
 }

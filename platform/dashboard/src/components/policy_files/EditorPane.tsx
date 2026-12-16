@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 
 /** Save's and Discard's hover while the file changed under the draft. */
 const STALE_SAVE_HINT =
-  "This file changed since you started editing: choose in the bar above, Reload or Keep my edits.";
+  "This file changed since you started editing: choose in the bar above, Discard mine or Keep mine.";
 
 interface ClientParse {
   ok: boolean;
@@ -80,7 +80,7 @@ export function EditorPane({
   /** The stored `text_hash` the open file's draft started from (null: no
    * such file then); undefined without a draft. Save sends it. */
   base?: string | null;
-  /** Keep my edits: the draft now stands over the stored version. */
+  /** Keep mine: the draft now stands over the stored version. */
   onKeepEdits?: (name: string) => void;
   /** The file is gone (deleted elsewhere under the draft): Reload closes its
    * tab and drops the draft, as a delete from the tree does. */
@@ -288,7 +288,7 @@ export function EditorPane({
         },
         onError: (e) => {
           // Saved since: the files refetch, and the bar over the editor says
-          // so, with Reload and Keep my edits. Not an error in the draft.
+          // so, with Discard mine and Keep mine. Not an error in the draft.
           if (isStaleWrite(e)) {
             toast.error(`${name} changed since you started editing`);
             return;
@@ -309,6 +309,7 @@ export function EditorPane({
     <div className="flex h-full flex-col bg-editor">
       {stale && (
         <StaleDraftBar
+          name={name}
           by={byAssistant}
           deleted={storedHash === null}
           // Nothing stored to reload: the tab closes, rather than leave an
@@ -351,7 +352,7 @@ export function EditorPane({
           </span>
           {/* Its label never changes, so it keeps its width while saving (the
               icon turns into a spinner). Off while the file changed under the
-              draft: the bar's Reload or Keep my edits comes first, and the
+              draft: the bar's Discard mine or Keep mine comes first, and the
               wrapper says so on hover (a disabled button gets no hover). */}
           <span
             className={cn("inline-flex", stale && "cursor-not-allowed")}

@@ -739,6 +739,17 @@ describe("PoliciesPage after the assistant saves a change", () => {
       return bodies;
     }
 
+    /** The bar's Discard mine, confirmed in its dialog. */
+    async function discardMine() {
+      await userEvent.click(
+        screen.getByRole("button", { name: "Discard mine" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Discard mine" }),
+      );
+    }
+
     async function editThenAsk() {
       const editor = await screen.findByLabelText("policy editor");
       await waitFor(() => expect(editor).toHaveValue(OLD));
@@ -782,10 +793,32 @@ describe("PoliciesPage after the assistant saves a change", () => {
         expect.stringMatching(/choose in the bar above/),
       );
 
-      await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+      await discardMine();
       expect(screen.getByLabelText("policy editor")).toHaveValue(NEW);
       expect(screen.queryByText(BANNER)).toBeNull();
       expect(screen.queryByText(/unsaved changes/i)).toBeNull();
+    });
+
+    it("asks before discarding the edits, and keeps them on Cancel", async () => {
+      stubAssistant();
+      renderWithProviders(<PoliciesPage />);
+      await editThenAsk();
+      // The choices say what they cost.
+      expect(
+        screen.getByRole("button", { name: "Keep mine, overwrite theirs" }),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Discard mine" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("Discard your edits to policy.yaml?");
+      expect(dialog).toHaveTextContent("can't be undone");
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Cancel" }),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByLabelText("policy editor")).toHaveValue("# mine\n");
+      expect(screen.getByText(BANNER)).toBeInTheDocument();
     });
 
     it("keeps what is typed during a Save as a draft over the saved version", async () => {
@@ -821,9 +854,7 @@ describe("PoliciesPage after the assistant saves a change", () => {
       expect(marks()).toBe("");
 
       // Keeping the edits, Save replaces the assistant's version knowingly.
-      await userEvent.click(
-        screen.getByRole("button", { name: "Keep my edits" }),
-      );
+      await userEvent.click(screen.getByRole("button", { name: /^Keep mine/ }));
       await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
       await waitFor(() =>
         expect(bodies[1]).toEqual({
@@ -838,9 +869,7 @@ describe("PoliciesPage after the assistant saves a change", () => {
       renderWithProviders(<PoliciesPage />);
       await editThenAsk();
 
-      await userEvent.click(
-        screen.getByRole("button", { name: "Keep my edits" }),
-      );
+      await userEvent.click(screen.getByRole("button", { name: /^Keep mine/ }));
       expect(screen.queryByText(BANNER)).toBeNull();
       expect(screen.getByLabelText("policy editor")).toHaveValue("# mine\n");
       await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
@@ -891,8 +920,12 @@ describe("PoliciesPage after the assistant saves a change", () => {
       expect(
         await screen.findByText("Deleted since you started editing"),
       ).toBeInTheDocument();
+      // Nothing to overwrite: keeping the edits creates the file again.
+      expect(
+        screen.getByRole("button", { name: "Keep mine, create it again" }),
+      ).toBeInTheDocument();
 
-      await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+      await discardMine();
       // No empty unsaved buffer left for a Save to create the file again.
       expect(
         screen.queryByText("Deleted since you started editing"),
@@ -930,9 +963,7 @@ describe("PoliciesPage after the assistant saves a change", () => {
         await screen.findByText("Deleted since you started editing"),
       ).toBeInTheDocument();
 
-      await userEvent.click(
-        screen.getByRole("button", { name: "Keep my edits" }),
-      );
+      await userEvent.click(screen.getByRole("button", { name: /^Keep mine/ }));
       await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
       // Created again, only if no one has created it since.
       await waitFor(() =>
