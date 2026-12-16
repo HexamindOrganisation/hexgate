@@ -39,6 +39,7 @@ ALLOWLIST = frozenset(
         "policy_risk_facts",
         "agents_list",
         "audit_decisions",
+        "context_attributes_seen",
     }
 )
 

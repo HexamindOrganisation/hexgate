@@ -3,6 +3,7 @@
 ## Tech Stack
 - Python ≥ 3.13 (`uv`), FastAPI (`platform/api/`), ClickHouse (Docker), Redpanda (Docker, Kafka-protocol-compatible; dev broker in `platform/docker-compose.yml`, deployed as the OTLP span buffer in `platform/docker-compose.deploy.yml`)
 - React, Vite, pnpm (`platform/dashboard/`)
+- Node, npm, Better Auth (`platform/auth/`)
 - Ruff (Python). WASM via `wasmtime`.
 
 ## Cross-package
@@ -15,6 +16,7 @@ platform/api/tests/   # API tests
 platform/collector/   # OTLP ingestion Collector (Go)
 platform/mcp/         # MCP server (FastMCP, own uv project; never imports hexgate_api)
 platform/assistant/   # Policy assistant service (Starlette, own uv project)
+platform/auth/        # SSO sign-in service (Node, Better Auth, own npm project)
 platform/dashboard/   # React/Vite frontend
 tests/                # hexgate package tests (agents, cli, security, tracing, streaming…)
 
@@ -24,7 +26,7 @@ tests/                # hexgate package tests (agents, cli, security, tracing, s
 
 ## Rules & Constants
 - **Branches:** `{initials}/{type}/{short_description}` (e.g., `vl/feat/web_search`)
-- **Commits:** `type(scope): description` (lowercase, imperative, no period). Scopes: `platform-api`, `platform-scripts`, `dashboard`, `sdk`, `cli`, `clickhouse`, `redpanda`, `collector`, `evals`, `mcp`, `demo`, `assistant`. Types: `feat`, `fix`, `docs`, `build`, `refactor`, `test`.
+- **Commits:** `type(scope): description` (lowercase, imperative, no period). Scopes: `platform-api`, `platform-scripts`, `dashboard`, `sdk`, `cli`, `clickhouse`, `redpanda`, `collector`, `evals`, `mcp`, `demo`, `assistant`, `auth`. Types: `feat`, `fix`, `docs`, `build`, `refactor`, `test`.
 - **Envs:** All prefixed with `HEXGATE_`. Exception: a demo app's own settings take the app's prefix (`SHIPYARD_MODEL`, `SHIPYARD_SCENARIO`). Never commit private keys.
 
 ## Agent Instruction Files

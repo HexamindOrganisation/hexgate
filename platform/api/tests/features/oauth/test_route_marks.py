@@ -13,6 +13,7 @@ login, demo login, the SPA).
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 import pytest
 import pytest_asyncio
@@ -30,6 +31,7 @@ from hexgate_api.constants import (
 from hexgate_api.deps.identity import require_user
 from hexgate_api.main import app
 from hexgate_api.models import AssistantChange
+from hexgate_api.settings import get_settings
 from tests.features.oauth.conftest import mint
 
 _P = "/v1/projects/{project_id}"
@@ -55,6 +57,9 @@ REGISTRY = {
     ("GET", f"{_P}/policy/changes/{{change_id}}"): _READ,
     ("PUT", f"{_P}/policy-files/{{name:path}}"): {OAUTH_SCOPE_KEY: "policy:write"},
     ("GET", f"{_P}/audit/decisions"): {OAUTH_SCOPE_KEY: "audit:read"},
+    ("GET", f"{_P}/agents/{{name}}/context-attributes"): {
+        OAUTH_SCOPE_KEY: "audit:read"
+    },
     ("GET", f"{_P}/agents/manifest"): {OAUTH_SCOPE_KEY: "agents:read"},
     ("GET", _P): {OAUTH_SCOPE_KEY: "projects:read"},
     ("GET", "/v1/orgs"): _FIND,
@@ -132,6 +137,17 @@ async def seeded_change(session_factory) -> None:
             )
         )
         await session.commit()
+
+
+@pytest.fixture(autouse=True)
+def _sso_enabled(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The SSO routes answer 404 before any auth while the feature is off,
+    which would hide their mark from these tests."""
+    monkeypatch.setenv("HEXGATE_SSO_ENABLED", "1")
+    monkeypatch.setenv("HEXGATE_AUTH_INTERNAL_TOKEN", "test-token")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture

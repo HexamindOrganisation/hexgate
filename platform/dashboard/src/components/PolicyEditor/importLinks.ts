@@ -53,6 +53,8 @@ import {
   type ImportFacts,
 } from "@/lib/imports";
 import { MOD_KEY_LABEL } from "@/lib/hotkeys";
+import type { Diagnostic } from "@codemirror/lint";
+import { messageWithCopy } from "./diagnostics";
 
 export interface ImportContext {
   /** The open file's project path: its imports resolve from its directory. */
@@ -295,16 +297,40 @@ function decorate(state: EditorState, refs: ImportRef[]): DecorationSet {
     refs.map(({ from, to, ref, scope }) => {
       const { path, problem } = importTarget(ctx, ref, scope);
       const open = path ? `${MOD_KEY_LABEL}click to open ${path}` : null;
+      // A refused entry's reason is a lint (`importDiagnostics`): its
+      // underline, gutter dot and tooltip; here only how to open it.
       return Decoration.mark({
         class: [
           problem ? "cm-import-error" : "cm-import-link",
           path ? "cm-import-open" : "",
         ].join(" "),
-        attributes: {
-          title: [problem, open].filter(Boolean).join(" · "),
-        },
+        attributes: open ? { title: open } : {},
       }).range(from, to);
     }),
+  );
+}
+
+/** The entries the SDK would refuse, as lint diagnostics: an error each,
+ * with the reason and a copy button, so they get the red underline, the
+ * gutter dot and the tooltip the server's lints get. Pushed along with
+ * them (PolicyEditor), as the lint state holds one list. */
+export function importDiagnostics(state: EditorState): Diagnostic[] {
+  const ctx = state.field(importContext, false);
+  if (!ctx) return [];
+  return importRefs(state.doc.toString(), treeOf(state)).flatMap(
+    ({ from, to, ref, scope }) => {
+      const { problem } = importTarget(ctx, ref, scope);
+      if (!problem) return [];
+      return [
+        {
+          from,
+          to,
+          severity: "error",
+          message: problem,
+          renderMessage: () => messageWithCopy(problem),
+        } satisfies Diagnostic,
+      ];
+    },
   );
 }
 
@@ -648,9 +674,6 @@ export const importLinks = [
     },
     ".cm-import-link:hover": { textDecorationStyle: "solid" },
     "&.cm-import-mod .cm-import-open": { cursor: "pointer" },
-    ".cm-import-error": {
-      textDecoration: "underline wavy var(--color-deny)",
-      textUnderlineOffset: "3px",
-    },
+    // A refused entry is underlined by its lint (importDiagnostics).
   }),
 ];

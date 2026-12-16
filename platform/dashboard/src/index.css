@@ -492,6 +492,93 @@
   }
 }
 
+/* ── Policies inspector reveal ───────────────────────────────────────────
+   A blank project's first file brings the inspector in: its column starts
+   as wide as the big chat it takes over and narrows to its width (a
+   transition in PolicyPanes), its left edge sliding over from the tree's
+   border. Its tab bar, which the big chat had not, unfolds meanwhile so the
+   chat below it slides down rather than jumps. Base styles are the end
+   state: with reduced motion the animation drops and the bar simply shows. */
+.inspector-entering [data-inspector-tabs] {
+  overflow: hidden;
+  animation: inspector-tabs-unfold 0.6s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+@keyframes inspector-tabs-unfold {
+  from {
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    opacity: 0;
+  }
+  to {
+    max-height: 3rem;
+    opacity: 1;
+  }
+}
+/* The way back (a project blank again): once the inspector has widened to
+   where the big chat will be, the bar (which the big chat has not) rises out
+   of sight. Its wrapper's one row closes with the bar held at its foot, so
+   the bar's top leaves first and the chat below rises along; it stays gone
+   until the big chat takes over. */
+[data-inspector-tabs-wrap] {
+  grid-template-rows: 1fr;
+}
+.inspector-leaving [data-inspector-tabs-wrap] {
+  animation: inspector-tabs-rise 0.3s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+@keyframes inspector-tabs-rise {
+  from {
+    grid-template-rows: 1fr;
+  }
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+/* Texts that come and go with the blank project's flow fade rather than
+   pop: the prompt's parts as it shows (`backwards`, so once done the prompt's
+   own fade-out on sending still applies), and the panel's empty-chat line
+   as the inspector enters and as it leaves for the big chat. */
+.pg-fade-in {
+  animation: pg-fade-in 0.35s ease-out backwards;
+}
+.inspector-entering [data-chat-empty] {
+  animation: pg-fade-in 0.6s ease-out backwards;
+}
+.inspector-leaving [data-chat-empty] {
+  animation: pg-fade-out 0.3s ease-in both;
+}
+@keyframes pg-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pg-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-fade-in,
+  .inspector-entering [data-chat-empty],
+  .inspector-leaving [data-chat-empty] {
+    animation: none;
+  }
+}
+/* Its composer's top border, which the big chat's has not, fades with it. */
+.inspector-leaving [data-composer-bar] {
+  border-top-color: transparent;
+  transition: border-top-color 0.3s cubic-bezier(0.65, 0, 0.35, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .inspector-entering [data-inspector-tabs],
+  .inspector-leaving [data-inspector-tabs-wrap] {
+    animation: none;
+  }
+  .inspector-leaving [data-composer-bar] {
+    transition: none;
+  }
+}
+
 /* ── Quickstart dialog scenes ────────────────────────────────────────────
    Each scene is remounted (React key) when its step shows or replays, so
    these one-shot animations run from the top. Base styles are the END
@@ -654,5 +741,62 @@
   /* Superseded frames would otherwise stay on screen. */
   .qs-out {
     display: none;
+  }
+}
+
+/* ── Agents' own policies: the "enforced" dot ────────────────────────────
+   A slow breath, not a beat: a glow around the dot, strongest at its edge
+   and fading out smoothly towards the outside (a radial gradient, no hard
+   rim), swells and settles back, eased both ways, while the dot itself
+   brightens a little at the peak. The glow is 2.75 times the dot, centred
+   on it. */
+.agent-breathe-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 275%;
+  height: 275%;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side,
+    hsl(var(--success) / 0.55),
+    hsl(var(--success) / 0.28) 40%,
+    hsl(var(--success) / 0.08) 75%,
+    hsl(var(--success) / 0)
+  );
+  animation: agent-breathe-halo 3.2s ease-in-out infinite;
+}
+.agent-breathe-dot {
+  animation: agent-breathe-dot 3.2s ease-in-out infinite;
+}
+@keyframes agent-breathe-halo {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.6);
+    opacity: 0.5;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
+@keyframes agent-breathe-dot {
+  0%,
+  100% {
+    opacity: 0.8;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-breathe-halo,
+  .agent-breathe-dot {
+    animation: none;
+  }
+  /* Still, the glow keeps its place around the dot. */
+  .agent-breathe-halo {
+    transform: translate(-50%, -50%) scale(0.8);
   }
 }

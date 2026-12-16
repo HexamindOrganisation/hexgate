@@ -32,6 +32,12 @@ MAX_RESOURCES_PER_SKILL = 100
 # the way a skill's is — the addressing key is designed with the policy guards block.
 MAX_GUARDS = 200
 
+# A contract is hand-written or generated from one model; these bound what a
+# badly generated one can put on the manifest the dashboard renders.
+MAX_CONTEXT_ATTRIBUTES = 100
+MAX_ATTRIBUTE_ENUM_VALUES = 100
+MAX_ATTRIBUTE_DESCRIPTION_CHARS = 500
+
 
 def _truncate[T](value: list[T], limit: int, label: str) -> list[T]:
     """Cap a list at ``limit``, warning on overflow.
@@ -149,6 +155,14 @@ class AgentManifest(BaseModel):
             "manifest hash (exclude_none) is unchanged for every agent that has none."
         ),
     )
+    attributes_schema: AttributesSchema | None = Field(
+        default=None,
+        description=(
+            "Caller attributes (ctx.*) the agent declares. None — not an empty "
+            "schema — when nothing is declared, so the manifest hash (exclude_none) "
+            "is unchanged for every agent without a contract."
+        ),
+    )
 
     @field_validator("skills")
     @classmethod
@@ -214,6 +228,36 @@ class GuardManifest(BaseModel):
         default=None,
         description="The hexgate.plugins identifier when official, else None",
     )
+
+
+AttributeType = Literal["string", "integer", "boolean", "array[string]"]
+
+
+class AttributeSpec(BaseModel):
+    """One declared caller attribute: what a ``ctx.<key>`` reference can read."""
+
+    type: AttributeType = Field(
+        description="One of the four ContextAttributeValue shapes"
+    )
+    required: bool = Field(
+        description="False when the field has a default or is nullable"
+    )
+    enum: list[str] | None = Field(
+        default=None, description="Allowed values, from a Literal of strings"
+    )
+    description: str | None = Field(
+        default=None, description="Developer free text; untrusted downstream"
+    )
+
+
+class AttributesSchema(BaseModel):
+    """The caller attributes an agent declares it is sent.
+
+    An empty ``attributes`` means "sends none". It is not the same as an agent
+    with no contract (``AgentManifest.attributes_schema is None``).
+    """
+
+    attributes: dict[str, AttributeSpec] = Field(default_factory=dict)
 
 
 class ToolDefinition(BaseModel):
@@ -301,3 +345,27 @@ class InputProperty(BaseModel):
 
     title: str = Field(description="The title of the property")
     type: str = Field(description="The type of the property")
+
+
+def json_schema_type(prop: object) -> str:
+    """The type of a JSON Schema property, defaulting to ``"string"``.
+
+    An optional argument (``amount: float | None``) has no top-level ``type``:
+    pydantic writes ``anyOf: [{"type": "number"}, {"type": "null"}]`` and some
+    MCP servers write ``"type": ["number", "null"]``. Its type is the one
+    non-null branch's, so an optional number is recorded as a number.
+    """
+    if not isinstance(prop, dict):
+        return "string"
+    t = prop.get("type")
+    if isinstance(t, list):
+        t = next((x for x in t if x != "null"), None)
+    if isinstance(t, str):
+        return t.lower()
+    for key in ("anyOf", "oneOf"):
+        branches = prop.get(key)
+        if isinstance(branches, list):
+            kinds = [json_schema_type(b) for b in branches if b != {"type": "null"}]
+            if kinds:
+                return kinds[0]
+    return "string"

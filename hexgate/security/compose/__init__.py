@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from hexgate.security.compose.grammar import Entry
 from hexgate.security.compose.lower import boundary_policy
-from hexgate.security.compose.parse import parse_entry
+from hexgate.security.compose.parse import is_composed, parse_entry
 from hexgate.security.compose.resolve import (
     file_loader,
     resolve_entry,
@@ -23,6 +23,7 @@ __all__ = [
     "Entry",
     "boundary_policy",
     "file_loader",
+    "is_composed",
     "parse_entry",
     "resolve_entry",
     "resolve_file",

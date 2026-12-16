@@ -22,10 +22,12 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import contextmanager
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, Response, status
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi_users import BaseUserManager, FastAPIUsers, schemas
 from fastapi_users.authentication import (
     AuthenticationBackend,
@@ -34,6 +36,8 @@ from fastapi_users.authentication import (
 )
 from fastapi_users.db import SQLAlchemyUserDatabase
 from httpx_oauth.clients.google import GoogleOAuth2
+from httpx_oauth.exceptions import HTTPXOAuthError
+from httpx_oauth.oauth2 import OAuth2Token
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.core.db import get_session
@@ -389,6 +393,90 @@ def _oauth_state_secret() -> str:
     ).hexdigest()
 
 
+# What the sign-in page gets in ``?error=`` when Google sign-in fails. One
+# stable code: Google's own wording stays in the log, never in the URL.
+GOOGLE_SIGNIN_FAILED = "google_signin_failed"
+
+# How much of the error's message, and of Google's body, goes into the log line.
+_GOOGLE_ERROR_LOG_LIMIT = 2048
+
+
+class _GoogleSignInFailed(HTTPException):
+    """A 303 back to the dashboard's sign-in page with ``GOOGLE_SIGNIN_FAILED``.
+
+    Raised as an exception because the failing calls sit inside
+    fastapi-users' callback route and its token dependency, which we do
+    not own; FastAPI's default handler turns it into the redirect.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_303_SEE_OTHER,
+            headers={
+                "location": f"{_dashboard_url()}/sign-in?error={GOOGLE_SIGNIN_FAILED}"
+            },
+        )
+
+
+@contextmanager
+def _google_call(step: str, *secrets: str) -> Iterator[None]:
+    """Turn a failed call to Google into one WARNING line and a redirect.
+
+    The line holds the error class, the class of the error it wraps
+    (``cause``), its message, and Google's status and body. A timeout or a
+    refused connection has no response and a timeout's message is empty;
+    at the token exchange httpx_oauth also wraps it in
+    ``GetAccessTokenError``, so ``cause`` (``ReadTimeout``) is then the only
+    reason. At the profile step the httpx error is logged as itself, with
+    ``cause=None``. Each failed callback logs its own line, with no dedup
+    or sampling: a retry is how we read Google's reason.
+    ``secrets`` (the code, the access token, the client secret) are masked
+    in the message and the body before each is cut to 2 KB, so a cut cannot
+    leave half of one behind.
+    """
+
+    def masked(text: str) -> str:
+        for secret in secrets:
+            if secret:
+                text = text.replace(secret, "[redacted]")
+        return text[:_GOOGLE_ERROR_LOG_LIMIT]
+
+    try:
+        yield
+    except (HTTPXOAuthError, httpx.HTTPError) as e:
+        response: httpx.Response | None = getattr(e, "response", None)
+        logger.warning(
+            "google sign-in failed at %s: %s cause=%s message=%r status=%s body=%r",
+            step,
+            type(e).__name__,
+            type(e.__cause__).__name__ if e.__cause__ is not None else None,
+            masked(str(e)),
+            response.status_code if response is not None else None,
+            masked(response.text) if response is not None else "",
+        )
+        raise _GoogleSignInFailed() from e
+
+
+class _GoogleOAuth2(GoogleOAuth2):
+    """Google's client, failing a sign-in with a log line and a redirect.
+
+    Without it, an error from Google's token or profile endpoint reaches the
+    browser as a bare 500 and Google's reason is lost (#559).
+    ``get_profile`` lets raw ``httpx`` transport errors through, so they are
+    caught alongside the library's own.
+    """
+
+    async def get_access_token(
+        self, code: str, redirect_uri: str, code_verifier: str | None = None
+    ) -> OAuth2Token:
+        with _google_call("token exchange", code, self.client_secret):
+            return await super().get_access_token(code, redirect_uri, code_verifier)
+
+    async def get_id_email(self, token: str) -> tuple[str, str | None]:
+        with _google_call("profile", token, self.client_secret):
+            return await super().get_id_email(token)
+
+
 def build_google_oauth_router() -> APIRouter | None:
     """Return the Google OAuth router if env-configured, else ``None``.
 
@@ -418,7 +506,7 @@ def build_google_oauth_router() -> APIRouter | None:
     client_secret = os.environ.get("HEXGATE_GOOGLE_CLIENT_SECRET")
     if not (client_id and client_secret):
         return None
-    google_client = GoogleOAuth2(client_id, client_secret)
+    google_client = _GoogleOAuth2(client_id, client_secret)
     return fastapi_users.get_oauth_router(
         google_client,
         oauth_auth_backend,
