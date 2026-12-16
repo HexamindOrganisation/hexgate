@@ -1,0 +1,74 @@
+// Better Auth: runs the OIDC code flow and reports who signed in. It decides
+// no access question; platform-api does (which connection a domain routes to,
+// who is admitted, which org they join).
+import { sso } from "@better-auth/sso";
+import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { jwt } from "better-auth/plugins";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { isAllowed } from "./allowlist.ts";
+import { stampSessionClaims } from "./claims.ts";
+import type { AuthConfig } from "./config.ts";
+
+export type AuthOptions = Pick<AuthConfig, "secret" | "issuer"> & {
+  /** Owned by the caller, which closes it. */
+  pool: pg.Pool;
+  /** Tests only: extra origins Better Auth may fetch from although they are not public (a local IdP). */
+  extraTrustedOrigins?: string[];
+};
+
+export function createAuth(options: AuthOptions) {
+  // The dashboard and this service share the app host's origin.
+  const dashboardOrigin = new URL(options.issuer).origin;
+  return betterAuth({
+    baseURL: dashboardOrigin,
+    basePath: "/api/auth",
+    secret: options.secret,
+    database: options.pool,
+    telemetry: { enabled: false },
+    // nginx limits /api/auth/ per client IP. In here the client IP is not known
+    // (no trusted forwarding header), so Better Auth's limiter would put every
+    // user in one bucket and throttle all sign-ins together.
+    rateLimit: { enabled: false },
+    // Issuer origins never go here: a trusted origin skips the SSRF guard on
+    // its endpoints and passes callbackURL checks.
+    trustedOrigins: [dashboardOrigin, ...(options.extraTrustedOrigins ?? [])],
+    // A callback Better Auth cannot tie to a sign-in (state expired after 10
+    // minutes at the IdP, a back button) lands on the dashboard, not on /error.
+    onAPIError: { errorURL: `${dashboardOrigin}/sign-in?error=sso_failed` },
+    // Throwaway: the dashboard exchanges the hand-off token and signs out.
+    session: {
+      expiresIn: 300,
+      additionalFields: {
+        idpEmail: { type: "string", required: false, input: false },
+        idpEmailVerified: { type: "boolean", required: false, input: false },
+      },
+    },
+    // One account per user, so the hand-off's provider and sub are unambiguous.
+    account: { accountLinking: { enabled: false } },
+    databaseHooks: {
+      // Better Auth finds a returning user by account (provider + sub) first and
+      // by email only when none matches. No user stores an IdP's email, so that
+      // email lookup never finds one: no other IdP's user, and no row left
+      // behind, can hold a person's address and refuse their sign-in.
+      user: { create: { before: async () => ({ data: { email: `${randomUUID()}@sso.invalid` } }) } },
+      session: { create: { before: stampSessionClaims } },
+    },
+    plugins: [
+      // platform-api owns domains and writes providers through the adapter.
+      sso({ providersLimit: 0, domainVerification: { enabled: false } }),
+      // No audience here: only the hand-off sets one, so no other JWT carries it.
+      jwt({ jwks: { keyPairConfig: { alg: "EdDSA" } } }),
+    ],
+    hooks: {
+      // Server-side calls (auth.api.*) carry no request and pass.
+      before: createAuthMiddleware(async ctx => {
+        if (!ctx.request) return;
+        if (!isAllowed(ctx.request.method, ctx.path, ctx.body, dashboardOrigin)) throw new APIError("NOT_FOUND");
+      }),
+    },
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;

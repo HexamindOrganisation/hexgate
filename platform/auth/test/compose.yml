@@ -1,0 +1,30 @@
+# Test dependencies for `npm test`: a real Postgres and one Keycloak realm
+# playing a customer's IdP. Loopback ports, apart from the dev stack's.
+name: hexgate-auth-test
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: hexgate_auth
+      POSTGRES_PASSWORD: local-test-password
+      POSTGRES_DB: hexgate_auth
+    ports: ["127.0.0.1:35432:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "hexgate_auth"]
+      interval: 2s
+      retries: 30
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    # One issuer for the test process and the scripted browser: http://localhost:38080/realms/acme
+    command: ["start-dev", "--import-realm", "--hostname=http://localhost:38080", "--health-enabled=true"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: local-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: local-admin-password
+    ports: ["127.0.0.1:38080:8080"]
+    volumes: ["./realm.json:/opt/keycloak/data/import/acme.json:ro"]
+    healthcheck:
+      # The image has no curl; probe the management port with bash.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 3s
+      retries: 60

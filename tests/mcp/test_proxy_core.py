@@ -98,6 +98,75 @@ def test_envelope_includes_structured_content() -> None:
     assert '"ts": "1700000000.001"' in env["content"]
 
 
+def test_envelope_does_not_repeat_structured_content_text_block() -> None:
+    """A server returning structuredContent also sends its JSON in a text
+    block, as the spec asks and the official SDK does (indented). The
+    envelope carries the structure once, not twice."""
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text='{\n  "channel_id": "C123",\n  "ts": "17"\n}')
+        ],
+        structuredContent={"channel_id": "C123", "ts": "17"},
+        isError=False,
+    )
+    env = _result_to_envelope("mcp-slack-send", result)
+    assert env == {"ok": True, "content": '{"channel_id": "C123", "ts": "17"}'}
+
+
+def test_envelope_keeps_text_blocks_that_differ_from_structured_content() -> None:
+    """Only the block that serializes structuredContent is dropped; other
+    text (a summary, a different JSON value) still reaches the LLM."""
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text="Posted to #general"),
+            TextContent(type="text", text='{"channel_id": "C999"}'),
+        ],
+        structuredContent={"channel_id": "C123"},
+        isError=True,
+    )
+    env = _result_to_envelope("mcp-slack-send", result)
+    assert env["error"]["message"] == (
+        '{"channel_id": "C123"}\nPosted to #general\n{"channel_id": "C999"}'
+    )
+
+
+def test_envelope_survives_deeply_nested_text_block() -> None:
+    """json.loads raises RecursionError, not ValueError, on deeply nested
+    JSON; comparing such a text block to structuredContent must not crash
+    the proxy."""
+    result = CallToolResult(
+        content=[TextContent(type="text", text="[" * 100_000)],
+        structuredContent={"a": 1},
+        isError=False,
+    )
+    env = _result_to_envelope("mcp-x-y", result)
+    assert env["ok"] is True
+
+
+def test_envelope_keeps_json_text_without_structured_content() -> None:
+    """Without structuredContent there is nothing to dedupe against, so a
+    text block that happens to be JSON (here ``null``) is kept."""
+    result = CallToolResult(
+        content=[TextContent(type="text", text="null")], isError=False
+    )
+    assert _result_to_envelope("mcp-x-y", result)["content"] == "null"
+
+
+def test_envelope_drops_every_copy_of_structured_content() -> None:
+    """Every text block equal to structuredContent is dropped, not only the
+    first block or the first match."""
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text="Posted"),
+            TextContent(type="text", text='{"ts": "17"}'),
+            TextContent(type="text", text='{\n  "ts": "17"\n}'),
+        ],
+        structuredContent={"ts": "17"},
+        isError=False,
+    )
+    assert _result_to_envelope("mcp-x-y", result)["content"] == '{"ts": "17"}\nPosted'
+
+
 def test_envelope_extracts_text_from_embedded_resource() -> None:
     """EmbeddedResource wrapping a text-typed resource must reach the LLM."""
     resource = TextResourceContents(

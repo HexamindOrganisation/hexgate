@@ -390,7 +390,10 @@ def _result_to_envelope(qualified: str, result: CallToolResult) -> dict[str, Any
       1. ``structuredContent`` — MCP's first-class typed return path.
          Rendered as JSON text so the LLM sees the structure even
          without a content block.
-      2. Text content blocks — joined with newlines.
+      2. Text content blocks — joined with newlines. The spec asks a
+         server that returns ``structuredContent`` to also put its JSON
+         serialization in a text block (the official SDK does), so a text
+         block that is that same JSON is skipped rather than repeated.
       3. ``(no textual content)`` — last resort so the LLM message
          isn't empty.
 
@@ -399,9 +402,11 @@ def _result_to_envelope(qualified: str, result: CallToolResult) -> dict[str, Any
     success.
     """
     parts: list[str] = []
+    texts = list(_iter_text_blocks(result.content))
     if result.structuredContent is not None:
         parts.append(_render_structured(result.structuredContent))
-    parts.extend(_iter_text_blocks(result.content))
+        texts = [t for t in texts if not _is_json_of(t, result.structuredContent)]
+    parts.extend(texts)
     body = "\n".join(p for p in parts if p) or "(no textual content)"
     if result.isError:
         return _error_envelope("tool_error", body, qualified)
@@ -425,6 +430,14 @@ def _iter_text_blocks(content: Iterable[Any]) -> Iterable[str]:
             inner = getattr(resource, "text", None)
             if isinstance(inner, str):
                 yield inner
+
+
+def _is_json_of(text: str, payload: Any) -> bool:
+    """Whether ``text`` is a JSON serialization of ``payload``."""
+    try:
+        return json.loads(text) == payload
+    except (ValueError, RecursionError):
+        return False
 
 
 def _render_structured(payload: Any) -> str:

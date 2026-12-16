@@ -101,6 +101,46 @@ class AssistantConfig(BaseModel):
     verified: bool
 
 
+class SsoDomainRead(BaseModel):
+    domain: str
+    txt_name: str
+    txt_value: str
+    verified_at: Optional[datetime]
+
+
+class SsoConnectionRead(BaseModel):
+    """``GET /v1/orgs/{org_id}/sso``: the org's IdP connection, never its secret."""
+
+    protocol: str
+    issuer: str
+    client_id: str
+    # Where the IdP sends a sign-in back; the owner registers it at the IdP.
+    redirect_uri: str
+    scopes: list[str]
+    enforced: bool
+    break_glass_user_id: Optional[str]
+    # auth has no provider for this connection (its database was rebuilt):
+    # sign-in fails until the owner enters the secret again.
+    needs_secret: bool
+    domains: list[SsoDomainRead]
+
+
+_SsoText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class SsoConnectionPut(BaseModel):
+    """``PUT /v1/orgs/{org_id}/sso``: create or replace the org's connection."""
+
+    issuer: Annotated[_SsoText, StringConstraints(max_length=2048)]
+    client_id: Annotated[_SsoText, StringConstraints(max_length=512)]
+    # Required on create and when issuer or client_id changes; absent keeps
+    # the one auth holds.
+    client_secret: Optional[
+        Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+    ] = None
+    domains: list[str] = []
+
+
 class MemberRead(BaseModel):
     """Row in ``GET /v1/orgs/{org_id}/members``.
 
