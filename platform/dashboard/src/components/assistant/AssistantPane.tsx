@@ -356,8 +356,10 @@ const Message = memo(function Message({
   return (
     <div className="flex items-start gap-2">
       <AssistantAvatar busy={!!turn?.streaming} />
-      {/* pt-1: the first line (16px) centres on the 24px avatar. */}
-      <div className="min-w-0 flex-1 space-y-2 pt-1">
+      {/* pt-1: the first line (16px) centres on the 24px avatar. What sits
+          just above "Thinking…" drops its space-y gap (a bottom margin, in
+          Tailwind 4): the pause brings its own, inside what opens. */}
+      <div className="min-w-0 flex-1 space-y-2 pt-1 [&>:has(+.pg-reveal)]:mb-0!">
         {turn?.tools.map((t) => (
           <ToolStep key={t.id} call={t} />
         ))}
@@ -499,9 +501,13 @@ function Pause({
 
   if (!mounted) return null;
   return (
-    <div className="pg-reveal mt-0!" data-open={want && open}>
-      <div className={cn(below && "pt-1")}>
-        <ThinkingGoo elapsed={formatElapsed(shown)} small />
+    // The whole gap above it opens and closes with it: on an inner box, as the
+    // grid item that closes to 0 can't shrink below its own padding.
+    <div className="pg-reveal mb-0!" data-open={want && open}>
+      <div>
+        <div className={cn(below && "pt-3")}>
+          <ThinkingGoo elapsed={formatElapsed(shown)} small />
+        </div>
       </div>
     </div>
   );

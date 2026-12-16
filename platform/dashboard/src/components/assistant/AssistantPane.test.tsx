@@ -795,7 +795,14 @@ describe("AssistantPane", () => {
         text.compareDocumentPosition(screen.getByText("Thinking…")) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
-      expect(reveal()?.firstElementChild).toHaveClass("pt-1");
+      // jsdom lays nothing out: the classes stand in. The closing grid item
+      // has no padding of its own; the text above drops its space-y margin.
+      const item = reveal()?.firstElementChild as HTMLElement;
+      expect(item.className).toBe("");
+      expect(item.firstElementChild).toHaveClass("pt-3");
+      expect(reveal()?.parentElement?.className).toContain(
+        "[&>:has(+.pg-reveal)]:mb-0!",
+      );
       // The server's pings are no progress: the time keeps counting.
       await turn.push(": ping\n\n");
       await wait(64_000);
