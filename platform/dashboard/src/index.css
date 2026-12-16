@@ -455,11 +455,6 @@
   min-height: 0;
   overflow: hidden;
 }
-@media (prefers-reduced-motion: reduce) {
-  .pg-reveal {
-    transition: none;
-  }
-}
 
 /* A band of light sweeping across the text, seamlessly: the gradient is a
    tile twice the text's width, repeated, and one cycle moves it by exactly
@@ -489,11 +484,6 @@
     background-position: -100% 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .pg-shimmer {
-    animation: none;
-  }
-}
 
 /* A segment running clockwise round a path, like a round spinner's arc: the
    path has pathLength="100", so the dash is a quarter of it, and one cycle
@@ -508,11 +498,6 @@
   }
   to {
     stroke-dashoffset: 100;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pg-hex-spin {
-    animation: none;
   }
 }
 
@@ -552,14 +537,20 @@
   }
 }
 
+/* Every animation of the chat above, stilled in one place, so the next one
+   isn't missed. */
 @media (prefers-reduced-motion: reduce) {
   .pg-goo .d1,
   .pg-goo .d2,
   .pg-goo .d3,
   .pg-caret,
   .pg-shimmer,
+  .pg-hex-spin,
   .pg-enter {
     animation: none;
+  }
+  .pg-reveal {
+    transition: none;
   }
 }
 

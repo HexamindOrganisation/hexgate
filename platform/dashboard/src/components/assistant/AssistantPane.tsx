@@ -169,6 +169,12 @@ export function AssistantPane({
     <div className="h-full flex flex-col" hidden={!active}>
       {/* The thinking dots' filter: only the playground declared it. */}
       <GooFilter />
+      {/* The one announcement of a running turn, for screen readers: always
+          mounted, so only its text changes, once as the turn starts and once
+          as it ends; "Thinking…" itself comes and goes at every pause. */}
+      <p role="status" className="sr-only">
+        {streaming ? "The assistant is thinking…" : ""}
+      </p>
       <div
         ref={transcriptRef}
         onScroll={(e) => {
@@ -356,10 +362,17 @@ const Message = memo(function Message({
   return (
     <div className="flex items-start gap-2">
       <AssistantAvatar busy={!!turn?.streaming} />
-      {/* pt-1: the first line (16px) centres on the 24px avatar. What sits
-          just above "Thinking…" drops its space-y gap (a bottom margin, in
-          Tailwind 4): the pause brings its own, inside what opens. */}
-      <div className="min-w-0 flex-1 space-y-2 pt-1 [&>:has(+.pg-reveal)]:mb-0!">
+      {/* pt-1: a first line of text or "Thinking…" (16px) centres on the
+          24px avatar; a tool step, about as tall as the avatar, needs none.
+          What sits just above "Thinking…" drops its space-y gap (a bottom
+          margin, in Tailwind 4): the pause brings its own, inside what
+          opens. */}
+      <div
+        className={cn(
+          "min-w-0 flex-1 space-y-2 [&>:has(+.pg-reveal)]:mb-0!",
+          !turn?.tools.length && "pt-1",
+        )}
+      >
         {turn?.tools.map((t) => (
           <ToolStep key={t.id} call={t} />
         ))}
@@ -506,7 +519,12 @@ function Pause({
     <div className="pg-reveal mb-0!" data-open={want && open}>
       <div>
         <div className={cn(below && "pt-3")}>
-          <ThinkingGoo elapsed={formatElapsed(shown)} small />
+          <ThinkingGoo
+            elapsed={formatElapsed(shown)}
+            small
+            // It shows at every pause: the pane announces the turn once.
+            announce={false}
+          />
         </div>
       </div>
     </div>

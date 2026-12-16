@@ -866,6 +866,49 @@ describe("AssistantPane", () => {
       await closes();
     });
 
+    it("announces a turn once, however many pauses it takes", async () => {
+      const turn = liveTurn();
+      stubTurns([turn.response]);
+      renderWithProviders(<AssistantPane projectId="p1" editor={EDITOR} />);
+      // One live region, mounted before any turn, empty.
+      expect(screen.getAllByRole("status")).toHaveLength(1);
+      expect(screen.getByRole("status")).toHaveTextContent("");
+      await ask("hi");
+      await turn.push(say("Looking"));
+      await wait(1000);
+      await opened();
+      // "Thinking…" shows under the text, but isn't a live region of its own.
+      expect(screen.getByText("Thinking…")).toBeInTheDocument();
+      expect(screen.getAllByRole("status")).toHaveLength(1);
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "The assistant is thinking…",
+      );
+      await turn.push(sse({ type: "RUN_FINISHED" }));
+      expect(screen.getByRole("status")).toHaveTextContent("");
+    });
+
+    it("centres a reply's first line on the avatar, and a tool step without padding", async () => {
+      const turn = liveTurn();
+      stubTurns([turn.response]);
+      const { container } = renderWithProviders(
+        <AssistantPane projectId="p1" editor={EDITOR} />,
+      );
+      await ask("hi");
+      // jsdom lays nothing out: the class stands in for the measured offset.
+      const column = () =>
+        container.querySelector("[data-busy]")?.nextElementSibling;
+      await turn.push(say("Looking"));
+      expect(column()).toHaveClass("pt-1");
+      await turn.push(
+        sse({
+          type: "TOOL_CALL_START",
+          toolCallId: "c1",
+          toolCallName: "list_policy_files",
+        }),
+      );
+      expect(column()).not.toHaveClass("pt-1");
+    });
+
     it("spins the avatar in the accent while the turn runs, and only then", async () => {
       const turn = liveTurn();
       stubTurns([turn.response]);

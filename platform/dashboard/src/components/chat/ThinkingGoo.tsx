@@ -7,13 +7,22 @@ import { cn } from "@/lib/utils";
 export function ThinkingGoo({
   elapsed,
   small = false,
-}: { elapsed?: string; small?: boolean } = {}) {
+  announce = true,
+}: {
+  elapsed?: string;
+  small?: boolean;
+  /** Whether it is its own live region. A caller that shows it again and
+   * again within one turn announces the turn once elsewhere instead: a
+   * region mounted already holding its text is read by some screen readers
+   * each time, by others never. */
+  announce?: boolean;
+} = {}) {
   // One announcement: the visible label carries the status; the goo and the
   // ticking time are decorative (read every second, they would be noise).
   return (
     <div
       className={cn("flex flex-col", small ? "gap-0.5" : "gap-1.5")}
-      role="status"
+      role={announce ? "status" : undefined}
     >
       <span className="flex items-baseline gap-2 text-xs">
         <span className="pg-shimmer font-medium">Thinking…</span>
