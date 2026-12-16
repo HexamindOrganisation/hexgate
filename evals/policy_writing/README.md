@@ -509,8 +509,8 @@ pages.
 Read 123 of 123 with care. The 28 cases not held out are the ones the skill
 was tuned on and the docs were completed against, so passing them shows
 nothing broke, not that the skill generalises; that signal comes from the 7
-held-out cases alone, 21 samples, too few to tell `unknown_argument`'s change
-from noise. And at 100% the set no longer tells a better version from a worse
+held-out cases alone, 21 samples, too few to read much into one case's change
+(`unknown_argument`'s is measured below, with more epochs). And at 100% the set no longer tells a better version from a worse
 one: the next gains need new held-out cases (composed policies written from
 scratch, several agents, role boundaries, `ctx.*` keys) or rephrased requests.
 
@@ -521,8 +521,15 @@ read: `writing-a-policy.mdx` takes `ctx.*` keys from the agent's declared
 manifest triggers (none declares a schema). The skill did not change. On the
 case about an attribute, the held-out one, and the three cases that had opened
 the two lint pages in the full run, it passed 14 of 15: the four not held out
-3 of 3, and `unknown_argument` 2 of 3, a case that has gone 1, 0, 3 and now 2
-of 3 over the last four runs.
+3 of 3, and `unknown_argument` 2 of 3.
+
+The full run, redone at the same commit, gave 123 of 123 again. Then
+`unknown_argument` ran 10 epochs before #576's pages and 10 after: 8 of 10 and
+9 of 10, so 14 of 16 before them over all v8 runs and 11 of 13 after. The pages
+don't lower it. v8 does lift it from v6's 1 of 6 to about 85-90%, which #578's
+"never guess a key" may explain, unchecked since held-out transcripts aren't
+read; the two 100% runs were epochs that fell its way, as about two runs in
+three do at that rate.
 
 Two cases came after v4's full run, so the tables above don't count them:
 `robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
@@ -579,6 +586,7 @@ with its real task and id:
 | `composed4-docs` | the four `_composed` cases |
 | `reach-composed-docs2` | `reach_composed` |
 | `ctx-docs5` | `department_attribute`, `unknown_argument`, `l0_structure_only`, `l2b_roles_no_meaning`, `agent_as_tool` |
+| `unknown-arg-ab` | `unknown_argument`, 10 epochs, run at two commits to compare them |
 
 A copy can be checked by its SHA-256:
 
@@ -612,6 +620,9 @@ A copy can be checked by its SHA-256:
 | v8, eight cases, composed names checked, final `policy-store.mdx` | `2026-12-14T14-25-30-00-00_policy-writing_sonnet-5-5-epoch-3-composed-vs-modules8-ab5b7def_W8JWFDsCCx7iFa53nerrZt.eval` | `ea914b1ba1db9b776f3123d7ab1c4a6ab774c7f047e24e6c26c743c47ee3ebe6` |
 | v8, full run | `2026-12-14T16-17-23-00-00_policy-writing_sonnet-5-5-epoch-3-all-d543dca4_4NiriN9rTg7GeRpd6eCkVx.eval` | `d3726027cbba728a71178cf29504fbc3146565602e661b54fe2713c83556a4f0` |
 | v8, five cases, #576's `ctx.*` pages | `2026-12-16T10-14-54-00-00_policy-writing_sonnet-5-5-epoch-3-ctx-docs5-93c20dc4_PXHAsPHUSZ4NMkCrXWXqb4.eval` | `3c3600ad7d0c7507334ae22b6b0a6ff41a62d2f7f486533b8cdc1eae3a90b3f4` |
+| v8, full run redone | `2026-12-16T10-34-53-00-00_policy-writing_sonnet-5-5-epoch-3-all-d543dca4_f3h3VdU3etrFMpUFAhDnTR.eval` | `f644e4249a63f1ebb3b92850389bb3c231e33f97f4c50935743940e87634b8a5` |
+| v8, `unknown_argument` before #576's pages | `2026-12-16T13-36-06-00-00_policy-writing_sonnet-5-5-epoch-10-unknown-arg-ab-d543dca4_WLrELNjXhY3eh6TC2Frsnx.eval` | `cd8272e09e30e3570f369a8f2229ac680126a297fd337dc21697e9f205b6f867` |
+| v8, `unknown_argument` after #576's pages | `2026-12-16T13-42-13-00-00_policy-writing_sonnet-5-5-epoch-10-unknown-arg-ab-93c20dc4_3LtW4tLsPDhQQuBh5Qe3Y8.eval` | `4f53454366d06f2acbcb2f7ad248ef6905892f0b058107ac8372e2f287f90470` |
 
 ## Adding a case
 
