@@ -774,6 +774,13 @@ describe("PoliciesPage after the assistant saves a change", () => {
         "title",
         expect.stringMatching(/changed since you started editing/),
       );
+      // Discard waits too: the bar's Reload is the same choice.
+      const discard = screen.getByRole("button", { name: /^discard$/i });
+      expect(discard).toBeDisabled();
+      expect(discard.parentElement).toHaveAttribute(
+        "title",
+        expect.stringMatching(/choose in the bar above/),
+      );
 
       await userEvent.click(screen.getByRole("button", { name: "Reload" }));
       expect(screen.getByLabelText("policy editor")).toHaveValue(NEW);

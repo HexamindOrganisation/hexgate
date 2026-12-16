@@ -23,9 +23,9 @@ import { PolicyEditor } from "@/components/PolicyEditor";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-/** Why Save is off while the file changed under the draft. */
+/** Save's and Discard's hover while the file changed under the draft. */
 const STALE_SAVE_HINT =
-  "This file changed since you started editing. Reload it or keep your edits, in the bar above, before saving.";
+  "This file changed since you started editing: choose in the bar above, Reload or Keep my edits.";
 
 interface ClientParse {
   ok: boolean;
@@ -322,17 +322,25 @@ export function EditorPane({
               Unsaved changes
             </span>
           )}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={discard}
-            disabled={!dirty || saving}
-            className="h-7 cursor-pointer gap-1.5"
-            title="Discard unsaved changes"
+          {/* Off, as Save is, while the file changed under the draft: the
+              choice is the bar's, whose Reload does what this does. */}
+          <span
+            className={cn("inline-flex", stale && "cursor-not-allowed")}
+            title={stale ? STALE_SAVE_HINT : undefined}
           >
-            <RotateCcw className="size-3.5" />
-            Discard
-          </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={discard}
+              disabled={!dirty || saving || stale}
+              className="h-7 cursor-pointer gap-1.5"
+              title={stale ? undefined : "Discard unsaved changes"}
+              aria-description={stale ? STALE_SAVE_HINT : undefined}
+            >
+              <RotateCcw className="size-3.5" />
+              Discard
+            </Button>
+          </span>
           {/* Its label never changes, so it keeps its width while saving (the
               icon turns into a spinner). Off while the file changed under the
               draft: the bar's Reload or Keep my edits comes first, and the
