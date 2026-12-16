@@ -290,7 +290,9 @@ export function EditorPane({
           // Saved since: the files refetch, and the bar over the editor says
           // so, with Discard mine and Keep mine. Not an error in the draft.
           if (isStaleWrite(e)) {
-            toast.error(`${name} changed since you started editing`);
+            // True either way: the refetch has yet to say whether it was
+            // saved or deleted, which the bar then does.
+            toast.error(`${name} was saved or deleted elsewhere`);
             return;
           }
           // Surface the server's 422 (invalid) / 409 (breaks resolution)

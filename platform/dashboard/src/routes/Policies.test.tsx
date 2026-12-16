@@ -16,6 +16,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 
 import { PoliciesPage } from "./Policies";
 import { useActive } from "@/lib/active";
@@ -879,6 +880,7 @@ describe("PoliciesPage after the assistant saves a change", () => {
     });
 
     it("shows a Save refused as stale as the bar, not as an error", async () => {
+      const errors = vi.spyOn(toast, "error");
       const routes = stubAssistant();
       onSave(routes, () => {
         // Saved from another tab meanwhile: the refetch reads that version.
@@ -900,6 +902,10 @@ describe("PoliciesPage after the assistant saves a change", () => {
       expect(screen.getByLabelText("policy editor")).toHaveValue("# mine\n");
       // Not listed as an error in the draft.
       expect(screen.queryByText(/stale/i)).toBeNull();
+      // The toast holds whether the file was saved or deleted meanwhile.
+      expect(errors).toHaveBeenCalledWith(
+        "policy.yaml was saved or deleted elsewhere",
+      );
     });
 
     it("closes the tab of a file deleted under the draft on Reload", async () => {
