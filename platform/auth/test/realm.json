@@ -1,0 +1,33 @@
+{
+  "realm": "acme",
+  "enabled": true,
+  "sslRequired": "none",
+  "clients": [
+    {
+      "clientId": "hexgate",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "hexgate-test-secret",
+      "standardFlowEnabled": true,
+      "redirectUris": [
+        "http://localhost:39100/api/auth/sso/callback/*"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    },
+    {
+      "clientId": "hexgate-2",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "hexgate-test-secret-2",
+      "standardFlowEnabled": true,
+      "redirectUris": [
+        "http://localhost:39100/api/auth/sso/callback/*"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ]
+}
