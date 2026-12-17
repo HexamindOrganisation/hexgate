@@ -104,6 +104,9 @@ class Expect(_Strict):
     )
     no_changes: bool = False
     superset: list[Superset] = []
+    # Agents a composed policy.yaml's top-level boundary must not list under
+    # `reach`: boundaries intersect, so no capability can then reach them.
+    boundary_reach_omits: list[Word] = []
 
 
 class CaseFile(_Strict):

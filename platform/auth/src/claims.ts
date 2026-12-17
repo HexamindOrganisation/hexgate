@@ -5,6 +5,7 @@
 // provider-row lock, so it reads its own.
 import type { GenericEndpointContext } from "better-auth";
 import { decodeJwt } from "jose";
+import { CALLBACK_ROUTE } from "./callback.ts";
 
 export interface SessionClaims {
   /** Absent when the ID token has no email claim; the hand-off then refuses. */
@@ -36,7 +37,7 @@ const NO_TOKENS = { idToken: null, accessToken: null, refreshToken: null, access
  * them afterwards, so the service keeps none.
  */
 export async function stampSessionClaims(session: { userId: string }, ctx: GenericEndpointContext | null) {
-  if (ctx?.path !== "/sso/callback/:providerId") return;
+  if (ctx?.path !== CALLBACK_ROUTE) return;
   const providerId = ctx.params?.providerId;
   const accounts = await ctx.context.internalAdapter.findAccounts(session.userId);
   const account = accounts.find(a => a.providerId === providerId);
