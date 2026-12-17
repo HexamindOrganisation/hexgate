@@ -209,6 +209,8 @@ async def verify_domain(
     if txt_value(row.verification_token) not in await dns.txt_records(txt_name(domain)):
         raise TxtNotFound
     await advisory_xact_lock(session, registrable(domain))
+    if await _taken(session, conn.org_id, domain):
+        raise DomainTaken(domain)
     token = row.verification_token
     # The owner's PUT or the connection's delete may have removed the claim
     # during the lookup; FOR UPDATE holds it until this transaction ends.
@@ -224,8 +226,6 @@ async def verify_domain(
         raise DomainNotClaimed
     if row.verified_at is not None:
         return row.verified_at
-    if await _taken(session, conn.org_id, domain):
-        raise DomainTaken(domain)
     verified_at = row.verified_at = utcnow()
     row.verified_by_user_id = actor_id
     session.add(row)
