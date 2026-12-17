@@ -125,3 +125,13 @@ def test_get_jwks_happy_path(monkeypatch) -> None:
         assert jwks_mod.get_jwks() is cache
     finally:
         jwks_mod.get_settings.cache_clear()
+
+
+def test_when_internal_url_ends_in_a_slash_then_one_slash(monkeypatch) -> None:
+    monkeypatch.setattr(jwks_mod, "_cache", None)
+    monkeypatch.setenv("HEXGATE_AUTH_INTERNAL_URL", "http://auth.test:3000/")
+    jwks_mod.get_settings.cache_clear()
+    try:
+        assert jwks_mod.get_jwks()._url == "http://auth.test:3000/api/auth/jwks"
+    finally:
+        jwks_mod.get_settings.cache_clear()

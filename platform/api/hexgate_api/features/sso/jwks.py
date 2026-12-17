@@ -84,5 +84,6 @@ def get_jwks() -> JwksCache:
     """FastAPI dependency: one cache per process; tests override it."""
     global _cache
     if _cache is None:
-        _cache = JwksCache(f"{get_settings().auth_internal_url}/api/auth/jwks")
+        base = get_settings().auth_internal_url.rstrip("/")
+        _cache = JwksCache(f"{base}/api/auth/jwks")
     return _cache
