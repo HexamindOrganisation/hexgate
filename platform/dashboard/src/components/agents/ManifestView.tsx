@@ -11,20 +11,29 @@ import type {
   ToolDefinition,
 } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
+import {
+  ContextAttributesSection,
+  type ObservedAttributes,
+} from "@/components/agents/ContextAttributes";
 import { pluralise } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** An agent's manifest as the hub's Resources tab shows it: tools (with how
- * each role treats them), guards, skills and the system prompt. */
+ * each role treats them), guards, context attributes, skills and the system
+ * prompt. */
 export function ManifestView({
   agent,
   roleModes,
   reaches,
+  observedAttributes,
 }: {
   agent: AgentManifestView;
   roleModes?: (tool: string) => RoleMode[];
   /** The hub's sub-agents section, placed after Skills. */
   reaches?: React.ReactNode;
+  /** The hub's observed `ctx.*` history for this agent; omitted, the section
+   * shows only the contract. */
+  observedAttributes?: ObservedAttributes;
 }) {
   return (
     <div className="space-y-4">
@@ -36,6 +45,11 @@ export function ManifestView({
       <GuardsSection
         guards={agent.manifest?.guards ?? null}
         unregistered={agent.manifest === null}
+      />
+      <ContextAttributesSection
+        declared={agent.manifest?.attributes_schema ?? null}
+        unregistered={agent.manifest === null}
+        observed={observedAttributes}
       />
       <SkillsSection
         skills={agent.manifest?.skills ?? null}

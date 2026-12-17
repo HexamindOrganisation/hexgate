@@ -54,6 +54,30 @@ function renderPane(drafts: Record<string, string> = {}) {
 }
 
 describe("EditorPane", () => {
+  it("takes its unsaved overlay back from the inspector when it goes", () => {
+    // An agent's tab opening in its place: the inspector must not keep
+    // previewing a buffer no longer on screen, or no longer in the project.
+    const onDraftChange = vi.fn();
+    const { unmount } = renderWithProviders(
+      <EditorPane
+        projectId="p1"
+        name="policy.yaml"
+        files={FILES}
+        lints={[]}
+        canManage
+        onDraftChange={onDraftChange}
+        drafts={{ "policy.yaml": "tools: { a: { mode: allow } }\n" }}
+        onPersist={noop}
+      />,
+    );
+    expect(onDraftChange).toHaveBeenLastCalledWith(
+      { name: "policy.yaml", content: "tools: { a: { mode: allow } }\n" },
+      true,
+    );
+    unmount();
+    expect(onDraftChange).toHaveBeenLastCalledWith(null, true);
+  });
+
   it("shows no unsaved indicator and a disabled Save when clean", () => {
     // The file name lives in the tab now, not this pane — so the toolbar is
     // just the save affordance, quiet until there's an edit.
@@ -66,6 +90,19 @@ describe("EditorPane", () => {
     renderPane({ "policy.yaml": "tools: { a: { mode: allow } }\n" });
     expect(screen.getByText(/unsaved changes/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /save/i })).toBeEnabled();
+  });
+
+  it("spins Save's icon while saving, its label unchanged", async () => {
+    // A Save that never answers.
+    vi.spyOn(window, "fetch").mockImplementation(() => new Promise(() => {}));
+    renderPane({ "policy.yaml": "tools: { a: { mode: allow } }\n" });
+
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    const save = await screen.findByRole("button", { name: "Save" });
+    await waitFor(() => expect(save).toHaveAttribute("aria-busy", "true"));
+    expect(save.querySelector(".animate-spin")).not.toBeNull();
+    expect(save).toBeDisabled();
   });
 
   it("surfaces a 422 save error inline in the diagnostics bar", async () => {

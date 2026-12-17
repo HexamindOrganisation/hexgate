@@ -12,6 +12,7 @@ from evals.policy_writing.checks import (
     NAME_CHECKS,
     _per_agent_check,
     answer_checks,
+    boundary_checks,
     decision_checks,
     file_checks,
     name_checks,
@@ -902,3 +903,36 @@ def test_when_many_agents_miss_then_the_detail_is_capped() -> None:
     )
     assert not check.passed
     assert len(check.detail) == DETAIL_MAX_CHARS
+
+
+BOUNDARY = """\
+boundary:
+  tools: {{ view_orders: {{}} }}
+  reach:
+    billing-bot: {{ as: [tool] }}
+{extra}"""
+
+
+@pytest.mark.parametrize(
+    ("extra", "passes"),
+    [("", True), ('    " admin-bot ": { as: [handoff] }\n', False)],
+)
+def test_boundary_reach_omits_fails_once_the_boundary_lists_the_agent(
+    tmp_path, extra, passes
+) -> None:
+    # A listed name counts as the SDK reads it: trimmed.
+    (tmp_path / "policy.yaml").write_text(BOUNDARY.format(extra=extra))
+    [check] = boundary_checks({"boundary_reach_omits": ["admin-bot"]}, tmp_path)
+    assert check.passed is passes
+
+
+def test_when_policy_yaml_is_unreadable_then_boundary_reach_omits_fails(
+    tmp_path,
+) -> None:
+    (tmp_path / "policy.yaml").write_text("boundary: { nope: 1 }\n")
+    [check] = boundary_checks({"boundary_reach_omits": ["admin-bot"]}, tmp_path)
+    assert not check.passed and check.detail
+
+
+def test_without_boundary_reach_omits_there_is_no_boundary_check(tmp_path) -> None:
+    assert boundary_checks({}, tmp_path) == []

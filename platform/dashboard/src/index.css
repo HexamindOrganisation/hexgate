@@ -369,17 +369,30 @@
    #pg-goo SVG filter), a shimmering status label, and a blinking stream caret.
    Ported from the hexkit agent UI, retargeted to this app's theme tokens. */
 .pg-goo {
+  /* A dot's size, the step between two dots, and the room above and
+     below them (they grow by a third as they pulse). */
+  --goo-dot: 14px;
+  --goo-step: 19px;
+  --goo-pad: 5px;
   position: relative;
-  width: 52px;
-  height: 24px;
+  width: calc(2 * var(--goo-step) + var(--goo-dot));
+  height: calc(var(--goo-dot) + 2 * var(--goo-pad));
   overflow: visible;
   filter: url(#pg-goo);
 }
+/* The compact one, under the assistant's text: its blur scaled down with it,
+   or the dots would melt away. */
+.pg-goo-sm {
+  --goo-dot: 8px;
+  --goo-step: 11px;
+  --goo-pad: 2px;
+  filter: url(#pg-goo-sm);
+}
 .pg-goo span {
   position: absolute;
-  top: 5px;
-  width: 14px;
-  height: 14px;
+  top: var(--goo-pad);
+  width: var(--goo-dot);
+  height: var(--goo-dot);
   border-radius: 50%;
   background: hsl(var(--primary));
 }
@@ -388,11 +401,11 @@
   animation: pg-goo-a 1.7s ease-in-out infinite;
 }
 .pg-goo .d2 {
-  left: 19px;
+  left: var(--goo-step);
   animation: pg-goo-b 1.7s ease-in-out infinite;
 }
 .pg-goo .d3 {
-  left: 38px;
+  left: calc(2 * var(--goo-step));
   animation: pg-goo-c 1.7s ease-in-out infinite;
 }
 @keyframes pg-goo-a {
@@ -401,7 +414,7 @@
     transform: translateX(0) scale(0.88);
   }
   50% {
-    transform: translateX(19px) scale(1.12);
+    transform: translateX(var(--goo-step)) scale(1.12);
   }
 }
 @keyframes pg-goo-b {
@@ -419,29 +432,72 @@
     transform: translateX(0) scale(0.88);
   }
   50% {
-    transform: translateX(-19px) scale(1.12);
+    transform: translateX(calc(-1 * var(--goo-step))) scale(1.12);
   }
 }
 
+/* Something that opens and closes in place: its height (a one-row grid going
+   from 0fr to 1fr) and its opacity ease together, so the text above never
+   jumps. `data-open` drives it; the first frame starts closed. */
+.pg-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 280ms ease-out,
+    opacity 280ms ease-out;
+}
+.pg-reveal[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.pg-reveal > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* A band of light sweeping across the text, seamlessly: the gradient is a
+   tile twice the text's width, repeated, and one cycle moves it by exactly
+   one tile (a 200% tile at 100% → -100% sits at -1 → +1 text width), so the
+   loop's end matches its start. Any other pair of numbers makes the band jump
+   on every loop. */
 .pg-shimmer {
   background: linear-gradient(
     90deg,
-    hsl(var(--muted-foreground) / 0.45) 0%,
+    hsl(var(--muted-foreground) / 0.5) 0%,
+    hsl(var(--muted-foreground) / 0.5) 30%,
     hsl(var(--foreground)) 50%,
-    hsl(var(--muted-foreground) / 0.45) 100%
+    hsl(var(--muted-foreground) / 0.5) 70%,
+    hsl(var(--muted-foreground) / 0.5) 100%
   );
-  background-size: 220% 100%;
+  background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: pg-shimmer 1.6s linear infinite;
+  animation: pg-shimmer 2s linear infinite;
 }
 @keyframes pg-shimmer {
   from {
-    background-position: 120% 0;
+    background-position: 100% 0;
   }
   to {
-    background-position: -120% 0;
+    background-position: -100% 0;
+  }
+}
+
+/* A segment running clockwise round a path, like a round spinner's arc: the
+   path has pathLength="100", so the dash is a quarter of it, and one cycle
+   shifts it by the whole length, which loops seamlessly. */
+.pg-hex-spin {
+  stroke-dasharray: 25 75;
+  animation: pg-hex-spin 1.2s linear infinite;
+}
+@keyframes pg-hex-spin {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 100;
   }
 }
 
@@ -481,14 +537,107 @@
   }
 }
 
+/* Every animation of the chat above, stilled in one place, so the next one
+   isn't missed. */
 @media (prefers-reduced-motion: reduce) {
   .pg-goo .d1,
   .pg-goo .d2,
   .pg-goo .d3,
   .pg-caret,
   .pg-shimmer,
+  .pg-hex-spin,
   .pg-enter {
     animation: none;
+  }
+  .pg-reveal {
+    transition: none;
+  }
+}
+
+/* ── Policies inspector reveal ───────────────────────────────────────────
+   A blank project's first file brings the inspector in: its column starts
+   as wide as the big chat it takes over and narrows to its width (a
+   transition in PolicyPanes), its left edge sliding over from the tree's
+   border. Its tab bar, which the big chat had not, unfolds meanwhile so the
+   chat below it slides down rather than jumps. Base styles are the end
+   state: with reduced motion the animation drops and the bar simply shows. */
+.inspector-entering [data-inspector-tabs] {
+  overflow: hidden;
+  animation: inspector-tabs-unfold 0.6s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+@keyframes inspector-tabs-unfold {
+  from {
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    opacity: 0;
+  }
+  to {
+    max-height: 3rem;
+    opacity: 1;
+  }
+}
+/* The way back (a project blank again): once the inspector has widened to
+   where the big chat will be, the bar (which the big chat has not) rises out
+   of sight. Its wrapper's one row closes with the bar held at its foot, so
+   the bar's top leaves first and the chat below rises along; it stays gone
+   until the big chat takes over. */
+[data-inspector-tabs-wrap] {
+  grid-template-rows: 1fr;
+}
+.inspector-leaving [data-inspector-tabs-wrap] {
+  animation: inspector-tabs-rise 0.3s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+@keyframes inspector-tabs-rise {
+  from {
+    grid-template-rows: 1fr;
+  }
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+/* Texts that come and go with the blank project's flow fade rather than
+   pop: the prompt's parts as it shows (`backwards`, so once done the prompt's
+   own fade-out on sending still applies), and the panel's empty-chat line
+   as the inspector enters and as it leaves for the big chat. */
+.pg-fade-in {
+  animation: pg-fade-in 0.35s ease-out backwards;
+}
+.inspector-entering [data-chat-empty] {
+  animation: pg-fade-in 0.6s ease-out backwards;
+}
+.inspector-leaving [data-chat-empty] {
+  animation: pg-fade-out 0.3s ease-in both;
+}
+@keyframes pg-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pg-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-fade-in,
+  .inspector-entering [data-chat-empty],
+  .inspector-leaving [data-chat-empty] {
+    animation: none;
+  }
+}
+/* Its composer's top border, which the big chat's has not, fades with it. */
+.inspector-leaving [data-composer-bar] {
+  border-top-color: transparent;
+  transition: border-top-color 0.3s cubic-bezier(0.65, 0, 0.35, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .inspector-entering [data-inspector-tabs],
+  .inspector-leaving [data-inspector-tabs-wrap] {
+    animation: none;
+  }
+  .inspector-leaving [data-composer-bar] {
+    transition: none;
   }
 }
 
@@ -654,5 +803,62 @@
   /* Superseded frames would otherwise stay on screen. */
   .qs-out {
     display: none;
+  }
+}
+
+/* ── Agents' own policies: the "enforced" dot ────────────────────────────
+   A slow breath, not a beat: a glow around the dot, strongest at its edge
+   and fading out smoothly towards the outside (a radial gradient, no hard
+   rim), swells and settles back, eased both ways, while the dot itself
+   brightens a little at the peak. The glow is 2.75 times the dot, centred
+   on it. */
+.agent-breathe-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 275%;
+  height: 275%;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side,
+    hsl(var(--success) / 0.55),
+    hsl(var(--success) / 0.28) 40%,
+    hsl(var(--success) / 0.08) 75%,
+    hsl(var(--success) / 0)
+  );
+  animation: agent-breathe-halo 3.2s ease-in-out infinite;
+}
+.agent-breathe-dot {
+  animation: agent-breathe-dot 3.2s ease-in-out infinite;
+}
+@keyframes agent-breathe-halo {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.6);
+    opacity: 0.5;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
+@keyframes agent-breathe-dot {
+  0%,
+  100% {
+    opacity: 0.8;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-breathe-halo,
+  .agent-breathe-dot {
+    animation: none;
+  }
+  /* Still, the glow keeps its place around the dot. */
+  .agent-breathe-halo {
+    transform: translate(-50%, -50%) scale(0.8);
   }
 }

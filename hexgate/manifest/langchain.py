@@ -17,6 +17,7 @@ from hexgate.manifest.models import (
     InputSchema,
     SkillDefinition,
     ToolDefinition,
+    json_schema_type,
 )
 from hexgate.manifest.skill_hash import skill_content_hash, skill_md_body
 
@@ -352,7 +353,7 @@ def _to_tool_definition(tool: BaseTool) -> ToolDefinition:
     properties = {
         prop_name: InputProperty(
             title=prop.get("title", prop_name),
-            type=prop.get("type", "string"),
+            type=json_schema_type(prop),
         )
         for prop_name, prop in schema.get("properties", {}).items()
     }

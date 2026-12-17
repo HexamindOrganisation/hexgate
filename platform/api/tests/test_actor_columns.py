@@ -140,6 +140,8 @@ def test_update_actor_lands_only_on_tables_mutated_in_place() -> None:
         "agent",
         "policy_module",
         "policy_file",
+        # A PUT replaces the org's connection in place.
+        "sso_connection",
     }
     actual = {
         name
