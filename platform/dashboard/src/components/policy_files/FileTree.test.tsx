@@ -144,6 +144,29 @@ describe("FileTree", () => {
     expect(spy.mock.calls[0][1]?.method).toBe("DELETE");
   });
 
+  it("offers no delete for a file still imported, and says why", async () => {
+    const spy = vi.spyOn(window, "fetch");
+    renderTree({
+      files: [
+        {
+          ...file("policy.yaml"),
+          content:
+            "agents:\n  bot:\n    roles:\n      a:\n        import: [caps/refunds.yaml]\n",
+        },
+        file("caps/refunds.yaml"),
+      ],
+    });
+    expect(
+      screen.queryByTitle("Delete caps/refunds.yaml"),
+    ).not.toBeInTheDocument();
+    const off = screen.getByTitle(
+      "Imported by policy.yaml: remove the import before deleting caps/refunds.yaml",
+    );
+    await userEvent.click(off);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it("gives the entry file no delete button", () => {
     renderTree();
     expect(screen.queryByTitle("Delete policy.yaml")).not.toBeInTheDocument();

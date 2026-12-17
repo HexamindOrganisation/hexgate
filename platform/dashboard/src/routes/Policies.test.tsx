@@ -274,6 +274,11 @@ describe("PoliciesPage", () => {
 
   it("removes a deleted file's tab so its buffer can't resurrect it", async () => {
     const routes = baseRoutes();
+    // A file nothing imports: caps.yaml is the entry's, so it can't go.
+    routes[`/v1/projects/${PID}/policy-files`] = [
+      ...(routes[`/v1/projects/${PID}/policy-files`] as unknown[]),
+      file("notes.yaml", "tools: {}\n"),
+    ];
     vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
       const path = (typeof input === "string" ? input : input.toString()).split(
         "?",
@@ -290,14 +295,14 @@ describe("PoliciesPage", () => {
     renderWithProviders(<PoliciesPage />);
     await waitFor(() => expect(screen.getByText("active")).toBeInTheDocument());
 
-    // Open caps.yaml, then switch back to policy.yaml so caps.yaml is a
+    // Open notes.yaml, then switch back to policy.yaml so notes.yaml is a
     // background tab (its title is then unambiguous — not also the editor header).
-    await userEvent.click(screen.getByText("caps.yaml"));
+    await userEvent.click(screen.getByText("notes.yaml"));
     await userEvent.click(screen.getByText("policy.yaml"));
     await waitFor(() =>
-      expect(screen.getByTitle("caps.yaml")).toBeInTheDocument(),
+      expect(screen.getByTitle("notes.yaml")).toBeInTheDocument(),
     );
-    await userEvent.click(screen.getByTitle("Delete caps.yaml"));
+    await userEvent.click(screen.getByTitle("Delete notes.yaml"));
     // Confirmed: a delete is for good.
     await userEvent.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
@@ -307,7 +312,7 @@ describe("PoliciesPage", () => {
 
     // The tab (and the file) are gone — no phantom tab whose Save re-creates it.
     await waitFor(() =>
-      expect(screen.queryByTitle("caps.yaml")).not.toBeInTheDocument(),
+      expect(screen.queryByTitle("notes.yaml")).not.toBeInTheDocument(),
     );
   });
 

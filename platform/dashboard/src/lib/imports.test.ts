@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   composeAgentNames,
   importFacts,
+  importersOf,
   referencesImport,
   resolveImportPath,
   rewriteImportPath,
@@ -193,5 +194,25 @@ describe("resolveImportPath", () => {
     expect(resolveImportPath("caps/a.yaml", "../../b.yaml")).toBeNull();
     // Nothing left once folded: the project root itself, no file.
     expect(resolveImportPath("policy.yaml", ".")).toBeNull();
+  });
+});
+
+describe("importersOf", () => {
+  it("maps each imported file to the files importing it, as the SDK resolves them", () => {
+    const by = importersOf([
+      {
+        name: "policy.yaml",
+        content:
+          "agents:\n  bot:\n    roles:\n      a:\n        import: [caps/read.yaml, caps/pay.yaml#refunds]\n",
+      },
+      // Relative to the importing file's folder; itself ignored.
+      { name: "caps/pay.yaml", content: "import: [read.yaml, pay.yaml]\n" },
+      { name: "caps/read.yaml", content: "tools: {}\n" },
+      // Unparseable: imports nothing here.
+      { name: "broken.yaml", content: "import: [caps/read.yaml\n" },
+    ]);
+    expect(by.get("caps/read.yaml")).toEqual(["caps/pay.yaml", "policy.yaml"]);
+    expect(by.get("caps/pay.yaml")).toEqual(["policy.yaml"]);
+    expect(by.has("policy.yaml")).toBe(false);
   });
 });
