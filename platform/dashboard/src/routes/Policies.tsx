@@ -20,16 +20,20 @@ import {
   lastChangeTo,
   shownChange,
   useAssistantChanges,
+  useAssistantConfig,
+  useAssistantStarted,
   useClosedChangeBars,
 } from "@/lib/assistant";
 import { agentOfTab, useProjectAgents } from "@/lib/agent_policies";
 import { useEmptyFolders } from "@/lib/empty_folders";
+import { useOrgs } from "@/lib/orgs";
 import { composeAgentNames, referencesImport } from "@/lib/imports";
 import { baseName, ENTRY_FILE, isModular } from "@/lib/file_tree";
 import { useFocusShortcuts } from "@/lib/focus_mode";
 import { cn } from "@/lib/utils";
 import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { NoProjectEmptyState } from "@/components/NoProjectEmptyState";
+import { Collapse } from "@/components/Collapse";
 import { DocsLink } from "@/components/DocsLink";
 import { DOC_PATHS } from "@/lib/docs";
 import {
@@ -42,11 +46,26 @@ import { EditorPane } from "@/components/policy_files/EditorPane";
 import { InspectorTabs } from "@/components/policy_files/InspectorTabs";
 import { PolicyPanes } from "@/components/policy_files/PolicyPanes";
 import { AssistantChangeBar } from "@/components/assistant/AssistantChangeBar";
+import { AssistantPane } from "@/components/assistant/AssistantPane";
+import { FirstPolicyPrompt } from "@/components/assistant/FirstPolicyPrompt";
+import { Button } from "@/components/ui/button";
+import { handOffComposerOf } from "@/lib/first_prompt_handoff";
 
 const MAX_TABS = 6;
 
 // A stable empty list so the agent-picker reconcile can compare by identity.
 const EMPTY_AGENTS: string[] = [];
+
+/** `record` without `keys`; the same object when it has none of them. */
+function without<T>(
+  record: Record<string, T>,
+  ...keys: string[]
+): Record<string, T> {
+  if (!keys.some((k) => k in record)) return record;
+  const next = { ...record };
+  for (const k of keys) delete next[k];
+  return next;
+}
 
 /**
  * Compose policy editor. Three panes: the file tree (the project's
@@ -74,6 +93,11 @@ export function PoliciesPage() {
   const [selection, setSelection] = useState<string | null>(null);
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // For each draft, the stored file's `text_hash` when it started (null: no
+  // such file then). Save sends it, so the server refuses to overwrite a file
+  // saved since (the assistant's change, another tab), and while the stored
+  // file differs from it the editor says so.
+  const [bases, setBases] = useState<Record<string, string | null>>({});
   // New files the user has not typed into yet (an empty "untitled" buffer).
   const [untouchedNew, setUntouchedNew] = useState<string[]>([]);
   const dirtyKeys = useMemo(() => new Set(Object.keys(drafts)), [drafts]);
@@ -126,17 +150,15 @@ export function PoliciesPage() {
     setUntouchedNew((prev) => prev.filter((n) => n !== name));
     setOpenTabs((prev) => prev.filter((t) => t !== name));
     setSelection((sel) => (sel === name ? null : sel));
-    setDrafts((prev) => {
-      if (!(name in prev)) return prev;
-      const next = { ...prev };
-      delete next[name];
-      return next;
-    });
+    setDrafts((prev) => without(prev, name));
+    setBases((prev) => without(prev, name));
   }, []);
 
   const onNewFile = useCallback(
     (name: string) => {
       setDrafts((prev) => ({ ...prev, [name]: prev[name] ?? "" }));
+      // No such file yet: its first Save must not overwrite one saved since.
+      setBases((prev) => (name in prev ? prev : { ...prev, [name]: null }));
       // Reopening a new file that already has a draft keeps it the user's.
       if (drafts[name] === undefined) {
         setUntouchedNew((prev) => [...prev.filter((n) => n !== name), name]);
@@ -153,11 +175,8 @@ export function PoliciesPage() {
   const storedNew = untouchedNew.filter((n) => files.some((f) => f.name === n));
   if (storedNew.length) {
     setUntouchedNew((prev) => prev.filter((n) => !storedNew.includes(n)));
-    setDrafts((prev) => {
-      const next = { ...prev };
-      for (const n of storedNew) delete next[n];
-      return next;
-    });
+    setDrafts((prev) => without(prev, ...storedNew));
+    setBases((prev) => without(prev, ...storedNew));
   }
 
   // Empty folders live per-device (localStorage); creating a file under a
@@ -194,6 +213,7 @@ export function PoliciesPage() {
               prev.map((t) => (t === oldName ? newName : t)),
             );
             setSelection((sel) => (sel === oldName ? newName : sel));
+            // No base to move: the tree bars renaming a file with a draft.
             setDrafts((prev) => {
               if (!(oldName in prev)) return prev;
               const next = { ...prev };
@@ -216,18 +236,42 @@ export function PoliciesPage() {
     [rename, files, dirtyKeys],
   );
 
-  const onPersist = useCallback((key: string, text: string, dirty: boolean) => {
-    // An edit or a Save: the buffer is the user's from now on.
-    setUntouchedNew((prev) =>
-      prev.includes(key) ? prev.filter((n) => n !== key) : prev,
-    );
-    setDrafts((prev) => {
-      if (dirty) return { ...prev, [key]: text };
-      if (!(key in prev)) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
+  const onPersist = useCallback(
+    (key: string, text: string, dirty: boolean) => {
+      // An edit or a Save: the buffer is the user's from now on.
+      setUntouchedNew((prev) =>
+        prev.includes(key) ? prev.filter((n) => n !== key) : prev,
+      );
+      setDrafts((prev) =>
+        dirty ? { ...prev, [key]: text } : without(prev, key),
+      );
+      // A draft starts on the stored version it was typed over.
+      const stored = files.find((f) => f.name === key)?.text_hash ?? null;
+      setBases((prev) =>
+        !dirty
+          ? without(prev, key)
+          : key in prev
+            ? prev
+            : { ...prev, [key]: stored },
+      );
+    },
+    [files],
+  );
+
+  // Keep mine: the draft now stands over the stored version, so its next
+  // Save replaces it, knowingly.
+  const onKeepEdits = useCallback(
+    (key: string) => {
+      const stored = files.find((f) => f.name === key)?.text_hash ?? null;
+      setBases((prev) => ({ ...prev, [key]: stored }));
+    },
+    [files],
+  );
+
+  // A Save that ended after more was typed: the draft goes on, over the
+  // version that Save wrote.
+  const onRebase = useCallback((key: string, hash: string) => {
+    setBases((prev) => ({ ...prev, [key]: hash }));
   }, []);
 
   // The editor's unsaved overlay (null = clean or unparseable) + whether the
@@ -260,6 +304,7 @@ export function PoliciesPage() {
     setSelection(null);
     setOpenTabs([]);
     setDrafts({});
+    setBases({});
     setUntouchedNew([]);
     // The first project to resolve keeps the hub link's agent.
     setInspectAgent(scopedProject == null ? params.get("agent") || "*" : "*");
@@ -273,11 +318,14 @@ export function PoliciesPage() {
   useRefetchOnChange(projectId, assistantChanges.at(-1)?.change_id ?? null);
   const closedBars = useClosedChangeBars(projectId);
   // The bar over the open file, and the lines its change wrote, show together.
+  // On a file only: an agent's tab (`agent:<name>`) is no file.
+  const lastToActive =
+    activeFile === null ? null : lastChangeTo(assistantChanges, activeFile);
   const changeShown =
     activeFile === null
       ? null
       : shownChange({
-          last: lastChangeTo(assistantChanges, activeFile),
+          last: lastToActive,
           file: activeFile,
           storedHash: files.find((f) => f.name === activeFile)?.text_hash,
           dirty: dirtyKeys.has(activeFile),
@@ -357,11 +405,100 @@ export function PoliciesPage() {
 
   useFocusShortcuts(projectId);
 
+  // A project with no policy file and no file being written talks to the
+  // assistant in the page itself, the inspector hidden: one centred box at
+  // first, then, from the first message, a big chat whose composer has gone
+  // down to the bottom. The first file (the assistant's, or one written by
+  // hand) brings the usual three panes back, the chat moving to the
+  // Assistant tab.
+  const assistantConfig = useAssistantConfig(projectId);
+  const orgs = useOrgs();
+  const chatStarted = useAssistantStarted(projectId);
+  const noFile = files.length === 0 && activeTabs.length === 0;
+  // The assistant can answer only when the platform runs it and the
+  // organization hasn't turned it off: otherwise the usual page, as before.
+  const assistantOn =
+    (assistantConfig.data?.enabled ?? false) &&
+    assistantConfig.data?.mode !== "off";
+  // The files were read at least once. Until then an empty list means nothing:
+  // a failed read must not pass for a blank project, whose prompt (or its
+  // "write policy.yaml by hand") would replace the policy that is there. A
+  // failed refetch keeps the files it had, and the page with them.
+  const filesKnown = filesQuery.data !== undefined;
+  const filesFailed = filesQuery.isError && !filesKnown;
+  const blankAssistant = filesKnown && noFile && canManage && assistantOn;
+  // With no file, which page to show waits on whether the user may edit and,
+  // if so, whether the assistant is on: until then the page keeps loading
+  // rather than flash the usual panes ("No file open.") it would undo. Only
+  // the first answer is waited for: once a query has failed, the usual panes
+  // show (the assistant counts as off). Waiting again on its refetch, which
+  // the inspector's own observer starts when the panes mount, would loop the
+  // page between loading and the panes for as long as the endpoint fails.
+  const firstAnswer = (q: { isPending: boolean; errorUpdateCount: number }) =>
+    q.isPending && q.errorUpdateCount === 0;
+  const decidingBlank =
+    filesKnown &&
+    noFile &&
+    (firstAnswer(orgs) || (canManage && firstAnswer(assistantConfig)));
+  // An agent's tab is never the assistant's open file (its key isn't a path).
+  const editorState = { open_file: activeFile, unsaved: [...dirtyKeys] };
+
+  // What the page shows of the blank project. It follows `blankAssistant` at
+  // once coming in (the first file: the inspector's own entrance), on a load
+  // and on a project switch; but a project becoming blank again in place
+  // (the last tab closed, a generated policy's) first has the inspector
+  // widen over the editor, back to the tree's border, and only then shows
+  // the big chat (or the prompt) where it ends.
+  const [shownBlank, setShownBlank] = useState(blankAssistant);
+  const [shownFor, setShownFor] = useState(projectId);
+  // Loading now, or in the last render: no panes were up to widen, so the
+  // page that loads shows at once.
+  const settling = filesQuery.isLoading || decidingBlank;
+  const [wasSettling, setWasSettling] = useState(settling);
+  if (wasSettling !== settling) setWasSettling(settling);
+  const atOnce =
+    !blankAssistant || shownFor !== projectId || settling || wasSettling;
+  // The project whose prompt, when it next shows, replaces something on
+  // screen and fades in: the panel it comes back from, or the big chat a
+  // New chat empties. A load or a project switch replaces nothing there, so
+  // the prompt just shows; a switch clears it.
+  const [promptFadesFor, setPromptFadesFor] = useState<string | null>(null);
+  const [wasStarted, setWasStarted] = useState(chatStarted);
+  if (wasStarted !== chatStarted) {
+    setWasStarted(chatStarted);
+    // A New chat, on this project (a switch empties the chat too).
+    if (!chatStarted && shownFor === projectId) setPromptFadesFor(projectId);
+  }
+  if (shownFor !== projectId) {
+    setShownFor(projectId);
+    setPromptFadesFor(null);
+  }
+  // "Loading policy…" on screen (a project not cached yet): the prompt
+  // replaces it, so it fades in.
+  if (settling && projectId && promptFadesFor !== projectId) {
+    setPromptFadesFor(projectId);
+  }
+  if (atOnce && shownBlank !== blankAssistant) setShownBlank(blankAssistant);
+  const leavingToBlank = blankAssistant && !shownBlank;
+  const onInspectorExpanded = useCallback(() => {
+    // No chat yet: the centred prompt comes back, its composer flying up
+    // from the panel's (useComposerFlight), as it flew down on the way in.
+    if (!chatStarted && projectId) {
+      handOffComposerOf(
+        document.querySelector<HTMLElement>('[data-composer="panel"]')
+          ?.firstElementChild as HTMLElement | null | undefined,
+        projectId,
+      );
+    }
+    setPromptFadesFor(projectId);
+    setShownBlank(true);
+  }, [chatStarted, projectId]);
+
   if (scope.status === "no-project") {
     return <NoProjectEmptyState resource="policies" />;
   }
 
-  const loading = filesQuery.isLoading;
+  const loading = filesQuery.isLoading || decidingBlank;
 
   return (
     // Recessed page ground with a floating, softly-rounded editor card. Panes
@@ -370,13 +507,18 @@ export function PoliciesPage() {
     <div className={cn(FULL_BLEED_PAGE, "overflow-hidden bg-muted/20 p-3")}>
       <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border/60 bg-card shadow-sm">
         {/* Classic projects need the CTA up top; compose-active ones get a
-            quiet status strip at the bottom instead (see below). */}
-        {agentPoliciesEnforced && (
-          <ClassicProjectBanner
-            trailing={
-              <DocsLink path={DOC_PATHS.policies} label="Policy docs" />
-            }
-          />
+            quiet status strip at the bottom instead (see below). Each folds
+            away or unfolds when a project changes kind (a blank project's
+            first file), so the panes slide rather than jump. The banner opens
+            only once the files are known: a failed load says nothing. */}
+        {!loading && (
+          <Collapse open={agentPoliciesEnforced === true}>
+            <ClassicProjectBanner
+              trailing={
+                <DocsLink path={DOC_PATHS.policies} label="Policy docs" />
+              }
+            />
+          </Collapse>
         )}
 
         {loading || !projectId ? (
@@ -384,6 +526,26 @@ export function PoliciesPage() {
             {scope.status === "loading" || loading
               ? "Loading policy…"
               : "No project selected."}
+          </div>
+        ) : filesFailed ? (
+          // No tree, no editor, no assistant: nothing can be created or
+          // saved over files the page could not read.
+          <div className="flex-1 grid place-items-center px-6 text-center">
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                Couldn&apos;t load this project&apos;s policy files.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="cursor-pointer"
+                // Trying again, the page shows "Loading policy…" (the query
+                // is pending again, having no files).
+                onClick={() => filesQuery.refetch()}
+              >
+                Try again
+              </Button>
+            </div>
           </div>
         ) : (
           <>
@@ -408,7 +570,14 @@ export function PoliciesPage() {
               }
               editor={
                 <>
-                  <div className="scrollbar-hover flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1">
+                  <div
+                    className={cn(
+                      "scrollbar-hover flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1",
+                      // No tab can open in a blank project: the big chat
+                      // starts at the top, level with the panel it hands to.
+                      shownBlank && "hidden",
+                    )}
+                  >
                     {activeTabs.map((tab) => {
                       const isActive = active === tab;
                       const isDirty = dirtyKeys.has(tab);
@@ -467,7 +636,28 @@ export function PoliciesPage() {
                     onDismiss={closedBars.close}
                   />
                   <div className="flex-1 overflow-hidden">
-                    {activeAgent !== null ? (
+                    {shownBlank && chatStarted ? (
+                      <AssistantPane
+                        // A draft belongs to its project: another starts empty.
+                        key={projectId}
+                        projectId={projectId}
+                        editor={editorState}
+                        layout="wide"
+                      />
+                    ) : shownBlank ? (
+                      <FirstPolicyPrompt
+                        // A draft belongs to its project, as in the chats:
+                        // another blank project starts empty, so Enter can't
+                        // send it there.
+                        key={projectId}
+                        projectId={projectId}
+                        editor={editorState}
+                        onWriteByHand={() => onNewFile(ENTRY_FILE)}
+                        // Back from the panel or the big chat, it fades in;
+                        // on a load or another project, it is just there.
+                        fadeIn={promptFadesFor === projectId}
+                      />
+                    ) : activeAgent !== null ? (
                       <AgentPolicyPane
                         name={activeAgent}
                         agent={agents?.find((a) => a.name === activeAgent)}
@@ -477,7 +667,14 @@ export function PoliciesPage() {
                       />
                     ) : active === null ? (
                       <div className="h-full grid place-items-center px-6 text-center">
-                        <p className="text-xs text-muted-foreground">
+                        {/* Not while the inspector widens over it, on its
+                            way to the big chat: it would flash past. */}
+                        <p
+                          className={cn(
+                            "text-xs text-muted-foreground",
+                            leavingToBlank && "invisible",
+                          )}
+                        >
                           No file open. Add a{" "}
                           <span className="font-mono">{ENTRY_FILE}</span> to
                           start the compose policy.
@@ -499,12 +696,21 @@ export function PoliciesPage() {
                         drafts={drafts}
                         onPersist={onPersist}
                         assistantChange={changeShown?.change.change_id ?? null}
+                        base={bases[active]}
+                        onKeepEdits={onKeepEdits}
+                        onRebase={onRebase}
+                        onFileGone={onFileDeleted}
+                        lastAssistantChange={lastToActive}
                         onOpenFile={openFile}
                       />
                     )}
                   </div>
                 </>
               }
+              scope={projectId}
+              hideInspector={shownBlank}
+              expandInspector={leavingToBlank}
+              onInspectorExpanded={onInspectorExpanded}
               inspector={
                 <InspectorTabs
                   projectId={projectId}
@@ -518,11 +724,11 @@ export function PoliciesPage() {
                   agentNames={agentNames}
                   inspectAgent={inspectAgent}
                   onInspectAgentChange={setInspectAgent}
-                  editor={{ open_file: activeFile, unsaved: [...dirtyKeys] }}
+                  editor={editorState}
                 />
               }
             />
-            {modular && (
+            <Collapse open={modular}>
               <ComposeStatusBar
                 trailing={
                   <DocsLink
@@ -532,7 +738,7 @@ export function PoliciesPage() {
                   />
                 }
               />
-            )}
+            </Collapse>
           </>
         )}
       </div>

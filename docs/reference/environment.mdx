@@ -122,3 +122,17 @@ API loads whole; see `platform/DEPLOY.md`.
 |---|---|
 | `HEXGATE_ASSISTANT_PORT` | The host port the policy assistant's container publishes on loopback, for the reverse proxy to route `/v1/assistant/` to. Set per stage in the `/hexgate/<stage>` secret. |
 | `HEXGATE_ASSISTANT_POSTGRES_PASSWORD` | The password of the policy assistant's own Postgres login, which `make platform-up` creates or updates. Never the main `HEXGATE_POSTGRES_PASSWORD`. Set per stage in the `/hexgate/<stage>-assistant` secret, never in `/hexgate/<stage>`. |
+
+## SSO sign-in service (reference deploy)
+
+The reference deploy refuses to start without the first four. The two secrets go in
+a third env file, `platform/.env.<stage>.auth`, never in the one the API loads
+whole; see `platform/DEPLOY.md`.
+
+| Env var | Purpose |
+|---|---|
+| `HEXGATE_AUTH_PORT` | The host port the auth service's container publishes on loopback, for the reverse proxy to route its four `/api/auth/` paths to. The container itself always listens on 3000. Set per stage in the `/hexgate/<stage>` secret. |
+| `HEXGATE_AUTH_INTERNAL_TOKEN` | The bearer the API sends to the auth service's internal provider routes. Set per stage in the `/hexgate/<stage>` secret: the API reads it too. |
+| `HEXGATE_AUTH_POSTGRES_PASSWORD` | The password of the auth service's own Postgres login, which `make platform-up` creates or updates. Never the main `HEXGATE_POSTGRES_PASSWORD`. Set per stage in the `/hexgate/<stage>-auth` secret, never in `/hexgate/<stage>`. |
+| `HEXGATE_AUTH_SECRET` | Better Auth's secret; it encrypts the hand-off signing keys at rest, so a new value makes the stored keys unreadable. Set per stage in the `/hexgate/<stage>-auth` secret, never in `/hexgate/<stage>`. |
+| `HEXGATE_AUTH_DEV_TRUSTED_ORIGINS` | Local development only (`make auth-run`): comma-separated origins, such as a Keycloak on `http://localhost:38080`, that Better Auth may fetch from although they are not public. The service refuses to start with it unless `HEXGATE_AUTH_ISSUER` is on a loopback host. Never set in a deploy. |

@@ -17,6 +17,8 @@
 import { useCallback, useEffect, useReducer } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
+
+import { clearComposerDrafts } from "./composer_drafts";
 import { useShallow } from "zustand/react/shallow";
 
 import type {
@@ -111,6 +113,10 @@ export interface PolicyAssistantTurn extends ChatTurn {
   tools: AssistantToolCall[];
   /** The change this turn saved, when it saved one. */
   change?: AssistantChange;
+  /** When the turn last showed something new (sent, or an event that
+   * changed what it shows: see `shown`), in `Date.now()` ms: a pause is
+   * measured from it. */
+  activeAt: number;
 }
 
 export interface AssistantMessage extends ChatMessageData {
@@ -305,10 +311,29 @@ class TurnRefused extends Error {
   }
 }
 
+/** How long a turn's stream may stay silent before it is given up. The
+ * assistant sends a `: ping` every 15 s while nothing else goes out, so 45 s
+ * of nothing means a dead connection (a laptop that slept mid-answer), not a
+ * slow model. */
+export const STREAM_SILENCE_MS = 45_000;
+
+/** A turn's stream sent nothing, not even a ping, for `STREAM_SILENCE_MS`. */
+class StreamSilent extends Error {
+  constructor() {
+    super("turn stream silent");
+  }
+}
+
 /** The message for an error that ended a turn: the assistant's refusal, read
  * from its HTTP status; a token route refusal, read from its
- * `{detail: {code}}` body; or a network failure. */
+ * `{detail: {code}}` body; a stream gone silent; or a network failure. */
 export function errorMessage(err: unknown): string {
+  if (err instanceof StreamSilent) {
+    // The server turn may run on (up to its 5 min deadline) and still save a
+    // change this tab will not hear of: as the assistant says after a
+    // silence of its own (AFTER_SILENCE), look before sending again.
+    return "The connection to the assistant went quiet, so this answer stopped here. It may still finish and save a change: check the Policies page before you send your message again.";
+  }
   if (err instanceof TurnRefused) {
     return messageFor(
       String(err.status),
@@ -349,6 +374,7 @@ function updateFromTurn(
 export function resetAssistant(): void {
   scope = null;
   clearStore();
+  clearComposerDrafts();
 }
 
 function ensureScope(orgId: string | null, projectId: string): void {
@@ -386,6 +412,25 @@ async function postTurn(
   }
 }
 
+/** The reader's next chunk, or a `StreamSilent` once it has sent nothing for
+ * `STREAM_SILENCE_MS`; the stream is then cancelled, closing the connection. */
+async function readOrGiveUp(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silent = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new StreamSilent()), STREAM_SILENCE_MS);
+  });
+  try {
+    return await Promise.race([reader.read(), silent]);
+  } catch (err) {
+    if (err instanceof StreamSilent) reader.cancel().catch(() => {});
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readStream(
   body: ReadableStream<Uint8Array>,
   turn: AbortController,
@@ -394,14 +439,36 @@ async function readStream(
   const decoder = new TextDecoder();
   const parser = new SseParser();
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readOrGiveUp(reader);
     if (done) return;
     const events = parser.feed(decoder.decode(value, { stream: true }));
-    // One store update per chunk, not per event.
-    updateFromTurn(turn, (s) =>
-      (events as AssistantEvent[]).reduce(applyEvent, s),
-    );
+    // A ping parses to no event: it is no activity, and no update.
+    if (events.length === 0) continue;
+    // One store update per chunk, not per event. The turn moves only when
+    // what it shows changes: RUN_STARTED, a tool's arguments (in its folded
+    // step) and the end markers show nothing new, and moving on them would
+    // restart "Thinking… Ns" in the middle of the same wait.
+    const at = Date.now();
+    updateFromTurn(turn, (s) => {
+      const next = (events as AssistantEvent[]).reduce(applyEvent, s);
+      if (shown(next) === shown(s)) return next;
+      return updateTurn(next, (t) => ({ ...t, activeAt: at }));
+    });
   }
+}
+
+/** What the running turn shows, as a key: its text, each tool step's name
+ * and state (a step's arguments and result stay folded), its change and its
+ * error. */
+function shown(state: AssistantState): string {
+  const last = state.messages[state.messages.length - 1];
+  const turn = last?.turn;
+  return JSON.stringify([
+    last?.content,
+    turn?.tools.map((t) => [t.name, t.state]),
+    turn?.change?.change_id ?? null,
+    turn?.error ?? null,
+  ]);
 }
 
 /** Posts the turn and returns its open stream; throws when the turn is
@@ -462,7 +529,12 @@ async function sendMessage(
         id: randomId(),
         role: "assistant",
         content: "",
-        turn: { streaming: true, reasoning: "", tools: [] },
+        turn: {
+          streaming: true,
+          reasoning: "",
+          tools: [],
+          activeAt: Date.now(),
+        },
       },
     ],
   });
@@ -550,6 +622,17 @@ export function useAssistantChanges(
         ? changesOf(s.messages)
         : [],
     ),
+  );
+}
+
+/** Whether the chat on `projectId` has a message yet. False while the store
+ * holds no chat, or another project's. */
+export function useAssistantStarted(projectId: string | null): boolean {
+  return useStore(
+    (s) =>
+      projectId !== null &&
+      scope?.projectId === projectId &&
+      s.messages.length > 0,
   );
 }
 
