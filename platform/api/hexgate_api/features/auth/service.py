@@ -318,12 +318,8 @@ def get_sso_jwt_strategy() -> JWTStrategy:
 
 def sso_cookie_transport() -> CookieTransport:
     """The session cookie, expiring with the SSO token rather than in 7 days."""
-    return CookieTransport(
-        **{
-            **_SESSION_COOKIE,
-            "cookie_max_age": get_settings().sso_session_ttl_seconds,
-        }
-    )
+    ttl = get_settings().sso_session_ttl_seconds
+    return CookieTransport(**_SESSION_COOKIE | {"cookie_max_age": ttl})
 
 
 auth_backend = AuthenticationBackend(

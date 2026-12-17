@@ -20,6 +20,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
+from jwt.algorithms import OKPAlgorithm
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, select
@@ -33,7 +34,14 @@ from hexgate_api.features.oauth import client_metadata
 from hexgate_api.features.orgs.service import create_org
 from hexgate_api.features.sso.auth_client import AuthClient, get_auth_client
 from hexgate_api.main import app
-from hexgate_api.models import OrganizationMember, SsoDomain, User
+from hexgate_api.features.sso.service import issuer_key
+from hexgate_api.models import (
+    OrganizationMember,
+    SsoConnection,
+    SsoDomain,
+    User,
+    utcnow,
+)
 from hexgate_api.settings import get_settings
 
 ISSUER = "https://idp.acme.example/realms/acme"
@@ -222,3 +230,35 @@ def put_sso(client, url, user_id=OWNER_ID, **body):
 async def domain_rows(factory) -> list[SsoDomain]:
     async with factory() as session:
         return list((await session.exec(select(SsoDomain))).all())
+
+
+async def add_connection(
+    factory, org_id: str, provider_id: str, issuer: str, domains: dict[str, bool]
+) -> None:
+    """A connection with ``domains`` (name -> verified)."""
+    async with factory() as s:
+        conn = SsoConnection(
+            org_id=org_id,
+            provider_id=provider_id,
+            protocol="oidc",
+            issuer=issuer,
+            issuer_key=issuer_key(issuer),
+            client_id="hexgate",
+        )
+        s.add(conn)
+        await s.flush()
+        for domain, verified in domains.items():
+            s.add(
+                SsoDomain(
+                    connection_id=conn.id,
+                    domain=domain,
+                    verification_token="t",
+                    verified_at=utcnow() if verified else None,
+                )
+            )
+        await s.commit()
+
+
+def ed25519_jwk(public_key, kid: str) -> dict:
+    """A public key as auth's JWKS serves it."""
+    return {**json.loads(OKPAlgorithm.to_jwk(public_key)), "kid": kid, "alg": "EdDSA"}

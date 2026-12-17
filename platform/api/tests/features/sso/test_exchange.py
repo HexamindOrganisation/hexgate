@@ -18,11 +18,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
-from jwt.algorithms import OKPAlgorithm
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
-from hexgate_api.features.auth.service import get_sso_jwt_strategy
 from hexgate_api.features.members.service import remove_member
 from hexgate_api.features.orgs.service import create_org
 from hexgate_api.features.sso import exchange as exchange_mod
@@ -32,14 +30,20 @@ from hexgate_api.main import app, create_app
 from hexgate_api.models import (
     OAuthAccount,
     OrganizationMember,
-    SsoConnection,
-    SsoDomain,
     SsoHandoffJti,
     User,
     as_utc,
     utcnow,
 )
-from tests.features.sso.conftest import AUTH_ISSUER, ISSUER, MEMBER_ID, ORIGIN, OWNER_ID
+from tests.features.sso.conftest import (
+    add_connection,
+    ed25519_jwk,
+    AUTH_ISSUER,
+    ISSUER,
+    MEMBER_ID,
+    ORIGIN,
+    OWNER_ID,
+)
 
 KID = "test-key"
 _KEY = Ed25519PrivateKey.generate()
@@ -48,11 +52,6 @@ GLOBEX_ISSUER = "https://idp.globex.example"
 GLOBEX_PROVIDER = "sso_globexglobex"
 EXCHANGE = "/v1/auth/sso/exchange"
 DISCOVER = "/v1/auth/sso/discover"
-
-
-def jwks_document() -> dict:
-    public = json.loads(OKPAlgorithm.to_jwk(_KEY.public_key()))
-    return {"keys": [{**public, "kid": KID, "alg": "EdDSA"}]}
 
 
 def handoff(
@@ -77,34 +76,8 @@ def handoff(
     return jwt.encode(payload, key, algorithm=alg, headers={"kid": kid})
 
 
-async def _add_connection(
-    factory, org_id: str, provider_id: str, issuer: str, domains: dict[str, bool]
-) -> None:
-    """A connection with ``domains`` (name -> verified)."""
-    async with factory() as s:
-        conn = SsoConnection(
-            org_id=org_id,
-            provider_id=provider_id,
-            protocol="oidc",
-            issuer=issuer,
-            issuer_key=issuer_key(issuer),
-            client_id="hexgate",
-        )
-        s.add(conn)
-        await s.flush()
-        for domain, verified in domains.items():
-            s.add(
-                SsoDomain(
-                    connection_id=conn.id,
-                    domain=domain,
-                    verification_token="t",
-                    verified_at=utcnow() if verified else None,
-                )
-            )
-        await s.commit()
-
-
-async def _globex(factory) -> str:
+async def _globex(factory, verified: str = "globex.example") -> str:
+    """A second org, globex, whose connection verified ``verified``."""
     async with factory() as s:
         org = await create_org(
             s,
@@ -113,13 +86,16 @@ async def _globex(factory) -> str:
             owner_user_id=OWNER_ID,
             created_by_user_id=OWNER_ID,
         )
-        return org.id
+    await add_connection(
+        factory, org.id, GLOBEX_PROVIDER, GLOBEX_ISSUER, {verified: True}
+    )
+    return org.id
 
 
 @pytest.fixture
 async def sso(factory, client) -> TestClient:
     """acme's connection, with acme.example verified and pending.example not."""
-    await _add_connection(
+    await add_connection(
         factory,
         factory.org_id,
         PROVIDER,
@@ -128,7 +104,7 @@ async def sso(factory, client) -> TestClient:
     )
 
     async def serve(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=jwks_document())
+        return httpx.Response(200, json={"keys": [ed25519_jwk(_KEY.public_key(), KID)]})
 
     app.dependency_overrides[get_jwks] = lambda: JwksCache(
         "http://auth:3000/api/auth/jwks", transport=httpx.MockTransport(serve)
@@ -163,11 +139,8 @@ async def _memberships(factory, user_id: str) -> dict[str, str]:
     return {row.org_id: row.role for row in rows}
 
 
-async def _nothing_written(factory, email: str) -> None:
+async def _nothing_written(factory) -> None:
     assert await _rows(factory, OAuthAccount) == []
-    user = await _user(factory, email)
-    if user is not None:  # an existing user keeps exactly what they had
-        assert await _rows(factory, OAuthAccount, OAuthAccount.user_id == user.id) == []
 
 
 # --- exchange: the happy path -------------------------------------------------
@@ -201,23 +174,7 @@ async def test_exchange_sets_an_8h_session_cookie(sso, factory) -> None:
     claims = jwt.decode(token, options={"verify_signature": False})
     assert claims["exp"] - int(time.time()) == pytest.approx(28800, abs=5)
     # The cookie is a working session.
-    user = await get_sso_jwt_strategy().read_token(token, _UserLookup(factory))
-    assert user is not None and user.email == "zoe@acme.example"
     assert sso.get("/v1/users/me").json()["email"] == "zoe@acme.example"
-
-
-class _UserLookup:
-    """The slice of UserManager that ``JWTStrategy.read_token`` calls."""
-
-    def __init__(self, factory):
-        self.factory = factory
-
-    def parse_id(self, value):
-        return value
-
-    async def get(self, user_id):
-        async with self.factory() as s:
-            return await s.get(User, user_id)
 
 
 async def test_when_ttl_setting_changed_then_cookie_follows(sso, monkeypatch) -> None:
@@ -247,10 +204,7 @@ async def test_when_email_domain_not_verified_for_connection_then_refused(
 ) -> None:
     # acme's IdP asserts a globex address. globex has verified
     # globex.example itself, and acme has only claimed pending.example.
-    globex = await _globex(factory)
-    await _add_connection(
-        factory, globex, GLOBEX_PROVIDER, GLOBEX_ISSUER, {"globex.example": True}
-    )
+    await _globex(factory)
     for email in (
         "zed@globex.example",
         "zed@pending.example",
@@ -261,7 +215,7 @@ async def test_when_email_domain_not_verified_for_connection_then_refused(
         "zed@com",
     ):
         refused(post(sso, handoff(email=email)), "sso_domain_not_allowed")
-    await _nothing_written(factory, "zed@globex.example")
+    await _nothing_written(factory)
     assert await _user(factory, "zed@globex.example") is None
 
 
@@ -269,10 +223,7 @@ async def test_when_another_orgs_idp_asserts_our_domain_then_refused(
     sso, factory
 ) -> None:
     # globex's IdP, signing in an acme.example address: acme verified it.
-    globex = await _globex(factory)
-    await _add_connection(
-        factory, globex, GLOBEX_PROVIDER, GLOBEX_ISSUER, {"globex.example": True}
-    )
+    await _globex(factory)
     token = handoff(
         provider_id=GLOBEX_PROVIDER, idp_iss=GLOBEX_ISSUER, email="z@acme.example"
     )
@@ -307,7 +258,7 @@ async def test_when_existing_user_and_email_not_verified_then_refused(
     response = post(sso, handoff(email="carol@acme.example", email_verified=False))
 
     refused(response, "sso_link_needs_verified_email")
-    await _nothing_written(factory, "carol@acme.example")
+    await _nothing_written(factory)
     assert await _memberships(factory, "u-carol") == {}
 
 
@@ -391,9 +342,6 @@ async def test_when_returning_user_left_org_without_removal_then_not_readded(
 
 async def test_when_same_sub_from_two_issuers_then_two_users(sso, factory) -> None:
     globex = await _globex(factory)
-    await _add_connection(
-        factory, globex, GLOBEX_PROVIDER, GLOBEX_ISSUER, {"globex.example": True}
-    )
     assert post(sso, handoff(idp_sub="same")).status_code == 204
     token = handoff(
         provider_id=GLOBEX_PROVIDER,
@@ -422,7 +370,7 @@ async def test_when_token_names_a_wrong_connection_then_refused(
     sso, factory, claims
 ) -> None:
     refused(post(sso, handoff(**claims)), "sso_invalid_token")
-    await _nothing_written(factory, "zoe@acme.example")
+    await _nothing_written(factory)
     assert await _user(factory, "zoe@acme.example") is None
 
 
@@ -448,7 +396,7 @@ async def test_when_linking_an_inactive_user_then_refused(sso, factory) -> None:
         await s.commit()
 
     refused(post(sso, handoff(email="carol@acme.example")), "sso_user_inactive")
-    await _nothing_written(factory, "carol@acme.example")
+    await _nothing_written(factory)
     assert await _memberships(factory, "u-carol") == {}
 
 
@@ -494,18 +442,7 @@ BAD_TOKENS = {
     "numeric-email": lambda: handoff(email=7),
     **{
         f"missing-{claim}": (lambda claim=claim: handoff(drop=(claim,)))
-        for claim in (
-            "iss",
-            "aud",
-            "exp",
-            "iat",
-            "jti",
-            "provider_id",
-            "idp_iss",
-            "idp_sub",
-            "email",
-            "email_verified",
-        )
+        for claim in exchange_mod._REQUIRED
     },
 }
 
@@ -513,7 +450,7 @@ BAD_TOKENS = {
 @pytest.mark.parametrize("make", BAD_TOKENS.values(), ids=BAD_TOKENS.keys())
 async def test_when_token_invalid_then_refused(sso, factory, make) -> None:
     refused(post(sso, make()), "sso_invalid_token")
-    await _nothing_written(factory, "zoe@acme.example")
+    await _nothing_written(factory)
 
 
 async def test_when_expired_within_leeway_then_accepted(sso) -> None:
@@ -542,7 +479,6 @@ async def test_when_jti_inserted_then_expired_ones_pruned(sso, factory) -> None:
         s.add(SsoHandoffJti(jti="old", expires_at=utcnow().replace(year=2000)))
         await s.commit()
     assert post(sso, handoff()).status_code == 204
-    assert [row.jti for row in await _rows(factory, SsoHandoffJti)] != ["old"]
     assert await _rows(factory, SsoHandoffJti, SsoHandoffJti.jti == "old") == []
 
 
@@ -615,10 +551,7 @@ async def test_discover_happy_path(sso) -> None:
 async def test_when_discover_exact_and_parent_verified_then_exact_wins(
     sso, factory
 ) -> None:
-    globex = await _globex(factory)
-    await _add_connection(
-        factory, globex, GLOBEX_PROVIDER, GLOBEX_ISSUER, {"eu.acme.example": True}
-    )
+    await _globex(factory, verified="eu.acme.example")
     eu = sso.get(DISCOVER, params={"email": "a@EU.acme.example"})
     assert eu.json() == {"provider_id": GLOBEX_PROVIDER}
     deeper = sso.get(DISCOVER, params={"email": "a@x.eu.acme.example"})

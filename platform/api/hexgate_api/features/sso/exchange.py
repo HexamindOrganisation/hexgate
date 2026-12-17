@@ -33,12 +33,11 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.constants import ROLE_MEMBER
 from hexgate_api.core.mailer import _redact_email
+from hexgate_api.features.members.service import join_unless_removed
 from hexgate_api.features.sso.domains import admits, email_domain
 from hexgate_api.features.sso.jwks import JwksCache, KeyNotFound
 from hexgate_api.models import (
     OAuthAccount,
-    OrganizationMember,
-    OrganizationMemberRemoval,
     SsoConnection,
     SsoHandoffJti,
     User,
@@ -107,9 +106,15 @@ async def verify_token(jwks: JwksCache, token: str) -> Handoff:
         )
     except (jwt.PyJWTError, KeyNotFound):
         raise ExchangeRefused("sso_invalid_token") from None
-    if not all(isinstance(claims[name], str) and claims[name] for name in _STR_CLAIMS):
-        raise ExchangeRefused("sso_invalid_token")
-    if not isinstance(claims["email_verified"], bool):
+    return _handoff(claims)
+
+
+def _handoff(claims: dict) -> Handoff:
+    """The claims the exchange reads, each of the type it reads it as."""
+    well_typed = all(
+        isinstance(claims[name], str) and claims[name] for name in _STR_CLAIMS
+    ) and isinstance(claims["email_verified"], bool)
+    if not well_typed:
         raise ExchangeRefused("sso_invalid_token")
     expires_at = datetime.fromtimestamp(claims["exp"], timezone.utc)
     return Handoff(
@@ -153,12 +158,13 @@ async def _sign_in(
     session: AsyncSession, handoff: Handoff, org_id: str, oauth_name: str
 ) -> User:
     user_db = SQLAlchemyUserDatabase(session, User, OAuthAccount)
-    user = await user_db.get_by_oauth_account(oauth_name, handoff.idp_sub)
-    if user is not None:
-        # A returning identity: membership stays as the org left it.
-        _require_active(user)
+    returning = await user_db.get_by_oauth_account(oauth_name, handoff.idp_sub)
+    user = returning or await _link_target(user_db, handoff)
+    if not user.is_active:
+        raise ExchangeRefused("sso_user_inactive")
+    if returning:
+        # Membership stays as the org left it.
         return user
-    user = await _link_target(user_db, handoff)
     session.add(
         OAuthAccount(
             user_id=user.id,
@@ -169,7 +175,7 @@ async def _sign_in(
             access_token="",
         )
     )
-    await _join(session, org_id, user.id)
+    await join_unless_removed(session, org_id=org_id, user_id=user.id, role=ROLE_MEMBER)
     await session.commit()
     return user
 
@@ -182,7 +188,6 @@ async def _link_target(user_db: SQLAlchemyUserDatabase, handoff: Handoff) -> Use
         # anyone in the company take over a colleague's (or the owner's) account.
         if not handoff.email_verified:
             raise ExchangeRefused("sso_link_needs_verified_email")
-        _require_active(user)
         return user
     if not handoff.email_verified:
         _log.info(
@@ -204,22 +209,3 @@ async def _create_user(user_db: SQLAlchemyUserDatabase, email: str) -> User:
         UserCreate(email=email, password=secrets.token_urlsafe(32), is_verified=True),
         safe=False,
     )
-
-
-def _require_active(user: User) -> None:
-    if not user.is_active:
-        raise ExchangeRefused("sso_user_inactive")
-
-
-async def _join(session: AsyncSession, org_id: str, user_id: str) -> None:
-    """Add a member, unless they are one or were removed from the org."""
-    member = await session.exec(
-        select(OrganizationMember.id).where(
-            OrganizationMember.org_id == org_id, OrganizationMember.user_id == user_id
-        )
-    )
-    if member.first() is not None:
-        return
-    if await session.get(OrganizationMemberRemoval, (org_id, user_id)) is not None:
-        return
-    session.add(OrganizationMember(user_id=user_id, org_id=org_id, role=ROLE_MEMBER))
