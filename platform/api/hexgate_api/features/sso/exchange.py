@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import jwt
+from pydantic import ValidationError
 from fastapi_users.exceptions import UserAlreadyExists
 from fastapi_users.db import SQLAlchemyUserDatabase
 from sqlalchemy import delete
@@ -86,7 +87,13 @@ async def exchange(session: AsyncSession, jwks: JwksCache, token: str) -> User:
         return await _sign_in(session, handoff, org_id, oauth_name)
     except (IntegrityError, UserAlreadyExists):
         await session.rollback()
-    return await _sign_in(session, handoff, org_id, oauth_name)
+    try:
+        return await _sign_in(session, handoff, org_id, oauth_name)
+    except (IntegrityError, UserAlreadyExists):
+        # Not a race any more: an email the user table normalises to another
+        # user's (an IDN domain in punycode) collides on every attempt.
+        await session.rollback()
+        raise ExchangeRefused("sso_invalid_token") from None
 
 
 async def verify_token(jwks: JwksCache, token: str) -> Handoff:
@@ -204,8 +211,12 @@ async def _create_user(user_db: SQLAlchemyUserDatabase, email: str) -> User:
     """
     from hexgate_api.features.auth.service import UserCreate, UserManager
 
-    return await UserManager(user_db).create(
+    try:
         # No one knows this password: the user signs in through the IdP.
-        UserCreate(email=email, password=secrets.token_urlsafe(32), is_verified=True),
-        safe=False,
-    )
+        user_create = UserCreate(
+            email=email, password=secrets.token_urlsafe(32), is_verified=True
+        )
+    except ValidationError:
+        # An address the IdP accepts but the user table does not (a..b@corp.com).
+        raise ExchangeRefused("sso_invalid_token") from None
+    return await UserManager(user_db).create(user_create, safe=False)

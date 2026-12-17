@@ -30,6 +30,8 @@ from hexgate_api.main import app, create_app
 from hexgate_api.models import (
     OAuthAccount,
     OrganizationMember,
+    SsoConnection,
+    SsoDomain,
     SsoHandoffJti,
     User,
     as_utc,
@@ -526,6 +528,36 @@ async def test_when_the_other_tab_created_the_user_then_retry_finds_it(
     assert post(sso, handoff()).status_code == 204
     assert len(await _rows(factory, User, User.email == "zoe@acme.example")) == 1
     assert len(await _rows(factory, OAuthAccount)) == 1
+
+
+async def test_when_user_table_refuses_the_email_then_400(sso, factory) -> None:
+    # The IdP's address is on acme.example but not one the user table accepts.
+    refused(post(sso, handoff(email="a..b@acme.example")), "sso_invalid_token")
+    await _nothing_written(factory)
+    assert await _rows(factory, User, User.email == "a..b@acme.example") == []
+
+
+async def test_when_email_collides_on_every_attempt_then_400(sso, factory) -> None:
+    # Stored in Unicode; the IdP asserts the punycode form, which the user
+    # table normalises back onto the stored user.
+    async with factory() as s:
+        [conn] = await s.exec(select(SsoConnection))
+        s.add(
+            SsoDomain(
+                connection_id=conn.id,
+                domain="xn--mnchen-3ya.example",
+                verification_token="t",
+                verified_at=utcnow(),
+            )
+        )
+        s.add(User(id="u-m", email="a@münchen.example", hashed_password="x"))
+        await s.commit()
+
+    response = post(sso, handoff(email="a@xn--mnchen-3ya.example"))
+
+    refused(response, "sso_invalid_token")
+    await _nothing_written(factory)
+    assert await _memberships(factory, "u-m") == {}
 
 
 # --- the route ------------------------------------------------------------------
