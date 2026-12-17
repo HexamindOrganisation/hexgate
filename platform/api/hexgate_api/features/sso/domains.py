@@ -209,6 +209,21 @@ async def verify_domain(
     if txt_value(row.verification_token) not in await dns.txt_records(txt_name(domain)):
         raise TxtNotFound
     await advisory_xact_lock(session, registrable(domain))
+    token = row.verification_token
+    # The owner's PUT or the connection's delete may have removed the claim
+    # during the lookup; FOR UPDATE holds it until this transaction ends.
+    row = (
+        await session.exec(
+            select(SsoDomain)
+            .where(SsoDomain.connection_id == conn.id, SsoDomain.domain == domain)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).first()
+    if row is None or row.verification_token != token:
+        raise DomainNotClaimed
+    if row.verified_at is not None:
+        return row.verified_at
     if await _taken(session, conn.org_id, domain):
         raise DomainTaken(domain)
     verified_at = row.verified_at = utcnow()

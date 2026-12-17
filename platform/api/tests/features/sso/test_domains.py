@@ -16,6 +16,7 @@ from hexgate_api.features.sso import dns as sso_dns
 from hexgate_api.features.sso import domains
 from hexgate_api.constants import ROLE_OWNER
 from hexgate_api.models import (
+    as_utc,
     OrganizationMember,
     SsoConnection,
     SsoDomain,
@@ -570,6 +571,54 @@ async def test_when_looking_up_txt_then_no_transaction_held(
         await domains.verify_domain(session, conn, "acme.example", OWNER_ID)
 
     assert held == [False]
+
+
+@pytest.mark.parametrize("reclaimed", [False, True])
+async def test_when_claim_removed_during_lookup_then_not_claimed(
+    client, url, factory, monkeypatch, reclaimed
+):
+    """The owner's PUT drops the domain (and maybe re-adds it) mid-lookup."""
+    put_sso(client, url, domains=["acme.example"])
+    [claim] = (await _claims(factory)).values()
+
+    async def txt_records(name: str) -> list[str]:
+        async with factory() as other:
+            await other.delete(await other.get(SsoDomain, claim.id))
+            await other.commit()
+        if reclaimed:
+            await _claim(factory, claim.connection_id, "acme.example")
+        return [f"hexgate-verification={claim.verification_token}"]
+
+    monkeypatch.setattr(sso_dns, "txt_records", txt_records)
+    async with factory() as session:
+        conn = await session.get(SsoConnection, claim.connection_id)
+        with pytest.raises(domains.DomainNotClaimed):
+            await domains.verify_domain(session, conn, "acme.example", OWNER_ID)
+
+    rows = list((await _claims(factory)).values())
+    assert [row.verified_at for row in rows] == ([None] if reclaimed else [])
+
+
+async def test_when_same_org_verified_during_lookup_then_its_time_returned(
+    client, url, factory, monkeypatch
+):
+    """A second click on Verify while the first one's lookup runs."""
+    put_sso(client, url, domains=["acme.example"])
+    [claim] = (await _claims(factory)).values()
+    first = utcnow() - timedelta(seconds=5)
+
+    async def txt_records(name: str) -> list[str]:
+        await _set(factory, "acme.example", verified_at=first)
+        return [f"hexgate-verification={claim.verification_token}"]
+
+    monkeypatch.setattr(sso_dns, "txt_records", txt_records)
+    async with factory() as session:
+        conn = await session.get(SsoConnection, claim.connection_id)
+        result = await domains.verify_domain(session, conn, "acme.example", OWNER_ID)
+
+    assert as_utc(result) == first
+    [row] = (await _claims(factory)).values()
+    assert as_utc(row.verified_at) == first
 
 
 async def test_when_claim_is_old_then_verify_still_succeeds(client, url, factory, txt):
