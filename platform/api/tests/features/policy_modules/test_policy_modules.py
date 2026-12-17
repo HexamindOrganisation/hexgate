@@ -1177,6 +1177,29 @@ def test_delete_still_imported_file_is_409(client):
     assert r.status_code == 409, r.text
 
 
+def test_dry_run_delete_answers_as_a_delete_and_deletes_nothing(client):
+    pid = _project(client)
+    _put_file(
+        client, pid, "caps.yaml", "export:\n  c:\n    tools: { a: { mode: allow } }\n"
+    )
+    _put_file(client, pid, "policy.yaml", "import: [ caps.yaml#c ]\n")
+    _put_file(client, pid, "notes.yaml", "tools: { b: { mode: allow } }\n")
+    url = f"/v1/projects/{pid}/policy-files"
+
+    # Still imported: refused, as a delete is.
+    r = client.delete(f"{url}/caps.yaml", params={"dry_run": "true"})
+    assert r.status_code == 409, r.text
+    assert "still imported" in r.json()["detail"]
+    # Free to go: accepted, and still stored.
+    r = client.delete(f"{url}/notes.yaml", params={"dry_run": "true"})
+    assert r.status_code == 204, r.text
+    # Absent: 404.
+    r = client.delete(f"{url}/gone.yaml", params={"dry_run": "true"})
+    assert r.status_code == 404, r.text
+    names = {f["name"] for f in client.get(url).json()}
+    assert {"caps.yaml", "policy.yaml", "notes.yaml"} <= names
+
+
 def test_check_surfaces_resolution_error(client):
     pid = _project(client)
     # A structurally-valid entry that imports a missing file can be saved only if

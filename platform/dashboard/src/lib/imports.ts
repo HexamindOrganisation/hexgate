@@ -49,36 +49,6 @@ function collectImports(node: unknown, into: Set<string>): void {
   }
 }
 
-/**
- * Each file another one imports, with the files that import it, sorted: every
- * `import:` anywhere in a file (an agent's roles included), resolved as the
- * SDK does (`resolveImportPath`, an `#export` dropped). A file that doesn't
- * parse imports nothing here; the server, which refuses to delete a file
- * still imported, stays the last word.
- */
-export function importersOf(
-  files: readonly { name: string; content: string }[],
-): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const f of files) {
-    const refs = new Set<string>();
-    try {
-      collectImports(load(f.content), refs);
-    } catch {
-      continue;
-    }
-    for (const ref of refs) {
-      const path = resolveImportPath(f.name, splitImportRef(ref).path);
-      if (path === null || path === f.name) continue;
-      const by = out.get(path) ?? [];
-      if (!by.includes(f.name)) by.push(f.name);
-      out.set(path, by);
-    }
-  }
-  for (const by of out.values()) by.sort();
-  return out;
-}
-
 /** The named agents declared in a compose entry file — the keys of its top-level
  * `agents:` map, sorted. Agents can only be declared in the entry (leaf files are
  * grant-only), so this is the authoritative list. Returns `[]` when the file

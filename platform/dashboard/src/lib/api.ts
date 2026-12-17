@@ -1140,9 +1140,11 @@ export const api = {
       },
     ),
 
-  deletePolicyFile: (projectId: string, name: string) =>
+  /** With `dryRun`, the server answers as it would to the delete (404, 409
+   * still imported) and deletes nothing. */
+  deletePolicyFile: (projectId: string, name: string, dryRun = false) =>
     request<void>(
-      `/v1/projects/${projectId}/policy-files/${encodePath(name)}`,
+      `/v1/projects/${projectId}/policy-files/${encodePath(name)}${dryRun ? "?dry_run=true" : ""}`,
       { method: "DELETE" },
     ),
 

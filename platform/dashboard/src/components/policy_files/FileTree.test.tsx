@@ -125,7 +125,9 @@ describe("FileTree", () => {
       within(dialog).getByRole("button", { name: "Cancel" }),
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(spy).not.toHaveBeenCalled();
+    // Only the dry run asked first, nothing deleted.
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(String(spy.mock.calls[0][0])).toContain("dry_run=true");
   });
 
   it("deletes a stored non-entry file once confirmed", async () => {
@@ -135,36 +137,51 @@ describe("FileTree", () => {
     renderTree();
     await userEvent.click(screen.getByTitle("Delete caps/refunds.yaml"));
     await confirmDelete();
-    await waitFor(() => expect(spy).toHaveBeenCalled());
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
-    const url = String(spy.mock.calls[0][0]);
-    expect(url).toContain("/policy-files/caps/refunds.yaml");
-    expect(spy.mock.calls[0][1]?.method).toBe("DELETE");
+    // The dry run, then the delete itself.
+    const url = String(spy.mock.calls[1][0]);
+    expect(url).toMatch(/\/policy-files\/caps\/refunds\.yaml$/);
+    expect(spy.mock.calls[1][1]?.method).toBe("DELETE");
   });
 
-  it("offers no delete for a file still imported, and says why", async () => {
-    const spy = vi.spyOn(window, "fetch");
-    renderTree({
-      files: [
-        {
-          ...file("policy.yaml"),
-          content:
-            "agents:\n  bot:\n    roles:\n      a:\n        import: [caps/refunds.yaml]\n",
-        },
-        file("caps/refunds.yaml"),
-      ],
-    });
-    expect(
-      screen.queryByTitle("Delete caps/refunds.yaml"),
-    ).not.toBeInTheDocument();
-    const off = screen.getByTitle(
-      "Imported by policy.yaml: remove the import before deleting caps/refunds.yaml",
+  it("says at once what the server would refuse, with no confirm", async () => {
+    const errorToast = vi.spyOn(toast, "error").mockReturnValue("t");
+    const spy = vi.spyOn(window, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            detail: "file 'caps/refunds.yaml' is still imported; not deleted",
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        ),
     );
-    await userEvent.click(off);
+    renderTree();
+    await userEvent.click(screen.getByTitle("Delete caps/refunds.yaml"));
+    await waitFor(() =>
+      expect(errorToast).toHaveBeenCalledWith(
+        "file 'caps/refunds.yaml' is still imported; not deleted",
+      ),
+    );
+    // Asked as a dry run, once: nothing deleted, no confirm.
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(String(spy.mock.calls[0][0])).toContain("dry_run=true");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("opens no confirm when the server can't be asked", async () => {
+    const errorToast = vi.spyOn(toast, "error").mockReturnValue("t");
+    vi.spyOn(window, "fetch").mockRejectedValue(new TypeError("offline"));
+    renderTree();
+    await userEvent.click(screen.getByTitle("Delete caps/refunds.yaml"));
+    await waitFor(() =>
+      expect(errorToast).toHaveBeenCalledWith(
+        "Could not delete caps/refunds.yaml",
+      ),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("gives the entry file no delete button", () => {
@@ -187,14 +204,16 @@ describe("FileTree", () => {
     expect(screen.getByText(/No files yet/i)).toBeInTheDocument();
   });
 
-  it("surfaces a delete error via a toast", async () => {
+  it("surfaces a delete refused after its confirm via a toast", async () => {
     const errorToast = vi.spyOn(toast, "error").mockReturnValue("t");
-    vi.spyOn(window, "fetch").mockImplementation(
-      async () =>
-        new Response(JSON.stringify({ detail: "still imported" }), {
-          status: 409,
-          headers: { "Content-Type": "application/json" },
-        }),
+    // The dry run says it would go; by the delete, it has been imported since.
+    vi.spyOn(window, "fetch").mockImplementation(async (input) =>
+      String(input).includes("dry_run=true")
+        ? new Response(null, { status: 204 })
+        : new Response(JSON.stringify({ detail: "still imported" }), {
+            status: 409,
+            headers: { "Content-Type": "application/json" },
+          }),
     );
     renderTree();
     await userEvent.click(screen.getByTitle("Delete caps/refunds.yaml"));

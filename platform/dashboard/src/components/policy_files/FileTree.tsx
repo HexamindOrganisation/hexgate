@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Bot,
@@ -13,8 +13,7 @@ import {
 } from "lucide-react";
 
 import { agentPolicyTab } from "@/lib/agent_policies";
-import { ApiError, type PolicyFileRead } from "@/lib/api";
-import { importersOf } from "@/lib/imports";
+import { api, ApiError, type PolicyFileRead } from "@/lib/api";
 import { useDeleteFile } from "@/lib/policy_files";
 import { useUi } from "@/lib/ui";
 import {
@@ -90,10 +89,21 @@ export function FileTree({
   const [folderDraft, setFolderDraft] = useState("");
 
   const known = new Set(files.map((f) => f.name));
-  // A file still imported can't be deleted (the server refuses): its trash
-  // button is off and says by whom, rather than ask to confirm a delete that
-  // would fail.
-  const importers = useMemo(() => importersOf(files), [files]);
+
+  // The trash button asks the server first (a dry-run delete): a delete it
+  // would refuse (a file still imported) says why at once, with no confirm
+  // for a delete that would fail; one it would take asks the user to confirm.
+  async function askDelete(name: string) {
+    try {
+      await api.deletePolicyFile(projectId, name, true);
+    } catch (e) {
+      toast.error(
+        e instanceof ApiError ? e.message : `Could not delete ${name}`,
+      );
+      return;
+    }
+    setDeleting(name);
+  }
 
   function startAdd(prefix = "") {
     setAddFolderPrefix(null);
@@ -165,8 +175,7 @@ export function FileTree({
   const actions: TreeActions = {
     selected,
     onSelect,
-    onDelete: canManage ? setDeleting : undefined,
-    importedBy: (name) => importers.get(name) ?? [],
+    onDelete: canManage ? askDelete : undefined,
     onNewInFolder: canManage ? startAdd : undefined,
     onNewFolderInFolder: canManage ? startAddFolder : undefined,
     onRemoveFolder: canManage ? onRemoveFolder : undefined,
@@ -448,8 +457,6 @@ interface TreeActions {
   selected: string | null;
   onSelect: (name: string) => void;
   onDelete?: (name: string) => void;
-  /** The files that import this one: while any does, it can't be deleted. */
-  importedBy: (name: string) => string[];
   onNewInFolder?: (prefix: string) => void;
   onNewFolderInFolder?: (prefix: string) => void;
   onRemoveFolder?: (prefix: string) => void;
@@ -605,7 +612,6 @@ function FileRow({
   const isActive = actions.selected === node.full;
   const isDirty = actions.dirtyKeys.has(node.full);
   const isEntry = node.full === ENTRY_FILE;
-  const importers = actions.importedBy(node.full);
   // The resolver starts from the entry file, and a rename can't safely rewrite
   // content that isn't saved yet — so both are barred from rename/move.
   const canRename = !!actions.onRename && !isEntry && !isDirty;
@@ -695,30 +701,18 @@ function FileRow({
             <Pencil className="size-3" />
           </button>
         )}
-        {actions.onDelete &&
-          !isEntry &&
-          (importers.length > 0 ? (
-            // Still imported: the server would refuse, so no confirm to
-            // ask; the hover says what to do first.
-            <span
-              aria-disabled="true"
-              title={`Imported by ${importers.join(", ")}: remove the import before deleting ${node.full}`}
-              className="cursor-not-allowed rounded p-0.5 text-muted-foreground/50 opacity-0 group-hover:opacity-100"
-            >
-              <Trash2 className="size-3" />
-            </span>
-          ) : (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                actions.onDelete?.(node.full);
-              }}
-              title={`Delete ${node.full}`}
-              className="rounded p-0.5 opacity-0 hover:bg-accent group-hover:opacity-100"
-            >
-              <Trash2 className="size-3" />
-            </button>
-          ))}
+        {actions.onDelete && !isEntry && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              void actions.onDelete?.(node.full);
+            }}
+            title={`Delete ${node.full}`}
+            className="rounded p-0.5 opacity-0 hover:bg-accent group-hover:opacity-100"
+          >
+            <Trash2 className="size-3" />
+          </button>
+        )}
       </div>
     </div>
   );

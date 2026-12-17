@@ -407,11 +407,14 @@ async def api_put_policy_file(
 async def api_delete_policy_file(
     project_id: str,
     name: str,
+    dry_run: bool = False,
     _membership: tuple[User, OrganizationMember] = Depends(require_project_admin),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Delete one file. 404 if absent; 409 if removing it leaves the entry
-    unresolvable (a still-imported fragment)."""
+    unresolvable (a still-imported fragment). With ``dry_run``, the same checks
+    and answers, and nothing deleted: a client asks whether a delete would go
+    before it asks its user to confirm one."""
     async with project_lock(project_id):
         existing = await service.get_file(session, project_id, name)
         if existing is None:
@@ -432,6 +435,8 @@ async def api_delete_policy_file(
                     status_code=409,
                     detail=f"file {name!r} is still imported; not deleted ({exc})",
                 ) from exc
+        if dry_run:
+            return Response(status_code=204)
         await service.delete_file(session, project_id=project_id, name=name)
         await service.rebuild_bundles(session, project_id)
     return Response(status_code=204)
