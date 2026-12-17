@@ -23,6 +23,7 @@ import {
   folderHasFiles,
   type TreeNode,
 } from "@/lib/file_tree";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { AgentPolicyStatus } from "./AgentPolicyStatus";
 import { cn } from "@/lib/utils";
@@ -76,6 +77,9 @@ export function FileTree({
 }) {
   const tree = buildFileTree(files, emptyFolders);
   const del = useDeleteFile(projectId);
+  // The file a delete waits on the user's confirm for: a delete is for good
+  // (no undo, no history), and its button sits beside Rename, shown on hover.
+  const [deleting, setDeleting] = useState<string | null>(null);
   const collapseTree = useUi((s) => s.setTreeCollapsed);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
@@ -140,6 +144,8 @@ export function FileTree({
         onDeleted?.(name);
         toast.success(`Deleted ${name}`);
       },
+      // The confirm stays open, "Working…", until the server answers.
+      onSettled: () => setDeleting(null),
     });
   }
 
@@ -154,7 +160,7 @@ export function FileTree({
   const actions: TreeActions = {
     selected,
     onSelect,
-    onDelete: canManage ? remove : undefined,
+    onDelete: canManage ? setDeleting : undefined,
     onNewInFolder: canManage ? startAdd : undefined,
     onNewFolderInFolder: canManage ? startAddFolder : undefined,
     onRemoveFolder: canManage ? onRemoveFolder : undefined,
@@ -275,6 +281,19 @@ export function FileTree({
           />
         )}
       </div>
+      {deleting !== null && (
+        <ConfirmDialog
+          open
+          // Only ever called to close (Cancel, Escape, outside): a delete
+          // already sent ends on its own, and onSettled clears it then too.
+          onOpenChange={() => setDeleting(null)}
+          title={`Delete ${deleting}?`}
+          description="The file is removed from the project for good: there is no undo or history to bring it back."
+          confirmLabel="Delete"
+          pending={del.isPending}
+          onConfirm={() => remove(deleting)}
+        />
+      )}
     </div>
   );
 }

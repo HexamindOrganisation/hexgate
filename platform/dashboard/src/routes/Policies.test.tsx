@@ -298,6 +298,12 @@ describe("PoliciesPage", () => {
       expect(screen.getByTitle("caps.yaml")).toBeInTheDocument(),
     );
     await userEvent.click(screen.getByTitle("Delete caps.yaml"));
+    // Confirmed: a delete is for good.
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Delete",
+      }),
+    );
 
     // The tab (and the file) are gone — no phantom tab whose Save re-creates it.
     await waitFor(() =>

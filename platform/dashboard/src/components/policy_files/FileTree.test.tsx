@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 
@@ -27,6 +27,12 @@ function file(name: string): PolicyFileRead {
 }
 
 const FILES = [file("policy.yaml"), file("caps/refunds.yaml")];
+
+/** Confirms the delete the tree's trash button asked for. */
+async function confirmDelete() {
+  const dialog = await screen.findByRole("dialog");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+}
 
 function renderTree(props: Partial<Parameters<typeof FileTree>[0]> = {}) {
   const onSelect = vi.fn();
@@ -106,13 +112,33 @@ describe("FileTree", () => {
     expect(onSelect).toHaveBeenCalledWith("policy.yaml");
   });
 
-  it("deletes a stored non-entry file", async () => {
+  it("asks before deleting, and deletes nothing on Cancel", async () => {
     const spy = vi
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
     renderTree();
     await userEvent.click(screen.getByTitle("Delete caps/refunds.yaml"));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Delete caps/refunds.yaml?");
+    expect(dialog).toHaveTextContent("no undo");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("deletes a stored non-entry file once confirmed", async () => {
+    const spy = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    renderTree();
+    await userEvent.click(screen.getByTitle("Delete caps/refunds.yaml"));
+    await confirmDelete();
     await waitFor(() => expect(spy).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
     const url = String(spy.mock.calls[0][0]);
     expect(url).toContain("/policy-files/caps/refunds.yaml");
     expect(spy.mock.calls[0][1]?.method).toBe("DELETE");
@@ -149,6 +175,7 @@ describe("FileTree", () => {
     );
     renderTree();
     await userEvent.click(screen.getByTitle("Delete caps/refunds.yaml"));
+    await confirmDelete();
     await waitFor(() =>
       expect(errorToast).toHaveBeenCalledWith("still imported"),
     );
