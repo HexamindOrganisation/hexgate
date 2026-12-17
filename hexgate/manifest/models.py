@@ -197,7 +197,7 @@ class SubagentRef(BaseModel):
 
     ``tool_name`` links a ``tool`` edge to the entry in the manifest's ``tools`` that
     carries it (an OpenAI ``as_tool``, a Google ``AgentTool``, a native delegation
-    tool), so coverage and lints can tell that tool from an ordinary one. Kept
+    tool), so policy coverage can tell that tool from an ordinary one. Kept
     ``None`` on a handoff, and when the framework exposes no tool name.
     """
 

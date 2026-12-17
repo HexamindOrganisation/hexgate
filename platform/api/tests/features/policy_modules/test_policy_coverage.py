@@ -162,6 +162,25 @@ async def test_when_a_tool_edge_has_no_tool_name_then_its_tool_is_still_listed(
     assert [t["tool"] for t in agents["bot"]["uncovered_tools"]] == ["consult_billing"]
 
 
+async def test_when_a_handoff_ref_carries_a_tool_name_then_that_tool_is_still_listed(
+    client, register
+):
+    pid = _project(client)
+    entry = ENTRY.replace("{ as: handoff }", "{ as: tool }")
+    assert _put_file(client, pid, "policy.yaml", entry).status_code == 200
+    # Only a `tool` edge's call is decided by its reach key.
+    await register(
+        pid,
+        "bot",
+        ["read_ticket", "consult_billing"],
+        subagents=[("billing_bot", "handoff", "consult_billing")],
+    )
+
+    agents = _coverage(client, pid)
+
+    assert [t["tool"] for t in agents["bot"]["uncovered_tools"]] == ["consult_billing"]
+
+
 async def test_when_policy_declares_no_reach_then_reach_is_not_gated(client, register):
     pid = _project(client)
     entry = "agents:\n  bot:\n    roles:\n      support: { tools: { a: { mode: allow } } }\n"

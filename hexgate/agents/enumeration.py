@@ -48,7 +48,8 @@ class SubagentLink:
     ``child`` is excluded from equality/hash (``compare=False``): a framework agent
     (OpenAI ``Agent``, Google ``LlmAgent``) is unhashable, and a link's identity is
     its ``(target, via)`` — so ``set(enumerate_subagents(...))`` dedups by edge.
-    ``tool_name`` is excluded too, for the same reason.
+    ``tool_name`` is excluded too, since it is not part of that identity: a
+    ``set()`` of links keeps one tool name when two tools reach the same sub-agent.
     """
 
     target: str

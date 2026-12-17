@@ -37,7 +37,10 @@ def manifest(text: str) -> dict:
                 },
             }
         ],
-        "subagents": [{"name": "billing-bot", "via": "handoff"}],
+        "subagents": [
+            {"name": "billing-bot", "via": "handoff"},
+            {"name": "search-bot", "via": "tool", "tool_name": "search_bot"},
+        ],
         "skills": [
             SKILL
             | {f"{text}source": INJECTED, f"{text}resources": {}}

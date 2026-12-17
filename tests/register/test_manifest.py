@@ -924,8 +924,10 @@ def test_create_manifest_populates_subagents_native():
     ]
     # The ref names the manifest tool that carries the edge.
     assert manifest.subagents[0].tool_name in {t.name for t in manifest.tools}
-    # And it now participates in the canonical dump (hash covers it).
-    assert "subagents" in manifest.model_dump(mode="json", exclude_none=True)
+    # And it participates in the canonical dump (hash covers it), tool_name included.
+    assert manifest.model_dump(mode="json", exclude_none=True)["subagents"] == [
+        {"name": "billing_bot", "via": "tool", "tool_name": "delegate_to_billing_bot"}
+    ]
 
 
 def test_create_manifest_populates_subagents_openai_handoff():

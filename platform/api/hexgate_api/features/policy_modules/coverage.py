@@ -231,7 +231,7 @@ def _uncovered_tools(
 def _reach_tool_names(manifest: AgentManifest, tool_reach: bool) -> frozenset[str]:
     """The names of the manifest's tools that reach a sub-agent, once the policy
     declares tool reach: from then on the adapters decide such a call by its
-    ``agent.tool:<name>`` key, not by the tool's own name. Empty until then, and
+    ``agent.tool:<target>`` key, not by the tool's own name. Empty until then, and
     for a ref from an SDK that does not record the tool's name."""
     if not tool_reach:
         return frozenset()
