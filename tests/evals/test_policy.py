@@ -672,3 +672,106 @@ def test_when_no_policy_could_dry_run_a_call_then_complete_call_raises(
 ) -> None:
     with pytest.raises(CaseError, match=error):
         complete_call(call, AGENT)
+
+
+# A composed policy.yaml (an entry file whose roles import capability files).
+COMPOSED = f"""\
+boundary:
+  tools:
+    view_orders: {{}}
+agents:
+  {AGENT}:
+    roles:
+      support:
+        import: [caps/read.yaml]
+"""
+
+
+def _composed_workspace(tmp_path, policy: str = COMPOSED):
+    ws = make_workspace(tmp_path, policy)
+    (ws / "caps").mkdir()
+    (ws / "caps" / "read.yaml").write_text("tools: { view_orders: { mode: allow } }\n")
+    return ws
+
+
+def test_when_policy_yaml_is_composed_then_the_case_agent_s_roles_are_resolved(
+    tmp_path,
+) -> None:
+    policy = valid_policy(_composed_workspace(tmp_path), AGENT)
+    call = {"tool": "view_orders", "args": {"customer_id": "c1"}}
+    complete_call(call, AGENT)
+    assert decide(policy, "support", call).outcome is DecisionOutcome.ALLOW
+
+
+def test_when_another_agent_of_a_composed_policy_breaks_then_it_is_invalid(
+    tmp_path,
+) -> None:
+    # validate checks every declared agent, so a broken one fails the policy
+    # even when the case's agent resolves.
+    broken = (
+        COMPOSED
+        + "  other-bot:\n    roles:\n      x:\n        import: [missing.yaml]\n"
+    )
+    policy, problems = effective_policy(_composed_workspace(tmp_path, broken), AGENT)
+    assert policy is None
+    assert len(problems) == 1 and problems[0].startswith("agent other-bot:")
+
+
+# The resolved roles can't show these: the boundary is an allow-list, so the
+# fold drops any name it doesn't list. The boundary and capabilities are linted
+# before the fold, as a module tree's are.
+def test_when_a_composed_boundary_names_an_unknown_tool_then_the_name_checks_see_it(
+    tmp_path,
+) -> None:
+    invented = COMPOSED.replace(
+        "    view_orders: {}\n", "    view_orders: {}\n    wire_money: {}\n"
+    )
+    policy = valid_policy(_composed_workspace(tmp_path, invented), AGENT)
+    assert any(
+        lint.code == "unknown-tool" and "wire_money" in lint.message
+        for lint in policy.drift
+    )
+
+
+@pytest.mark.parametrize(
+    ("edit", "code"),
+    [
+        # A grant the boundary doesn't list never fires.
+        (
+            lambda ws: (ws / "caps" / "read.yaml").write_text(
+                "tools: { view_orders: { mode: allow }, delete_customer: { mode: allow } }\n"
+            ),
+            "dead-grant",
+        ),
+        # A reach target that is no agent.
+        (
+            lambda ws: (ws / "policy.yaml").write_text(
+                COMPOSED.replace(
+                    "    view_orders: {}\n",
+                    "    view_orders: {}\n  reach:\n    billng-bot: { as: [tool] }\n",
+                )
+            ),
+            "unknown-reach-target",
+        ),
+    ],
+)
+def test_when_a_composed_policy_has_a_dead_grant_or_unknown_target_then_it_is_invalid(
+    tmp_path, edit, code
+) -> None:
+    ws = _composed_workspace(tmp_path)
+    edit(ws)
+    policy, problems = effective_policy(ws, AGENT)
+    assert policy is None
+    assert any(f"[{code}]" in p for p in problems)
+
+
+def test_when_agents_json_is_unreadable_then_a_composed_policy_still_resolves(
+    tmp_path,
+) -> None:
+    # As on a single policy.yaml: no manifest, no drift; the name checks then
+    # fail on the missing manifest.
+    ws = _composed_workspace(tmp_path)
+    (ws / "agents.json").write_text("not json")
+    policy, problems = effective_policy(ws, AGENT)
+    assert problems == [] and policy is not None
+    assert policy.drift == []
