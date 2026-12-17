@@ -221,6 +221,42 @@ describe("AppShell", () => {
     ).toHaveTextContent("2");
   });
 
+  it("keeps the ban count on the folded rail as a dot, in the link's name", async () => {
+    vi.restoreAllMocks();
+    stubFetch({
+      "/v1/users/me": USER,
+      "/v1/orgs": [ORG_A, ORG_B],
+      "/v1/orgs/org-a/projects": [PROJ_A1, PROJ_A2],
+      [`/v1/projects/${PROJ_A1.id}/bans`]: [{ id: "b1" }, { id: "b2" }],
+    });
+    useUi.setState({ sidebarCollapsed: true });
+    renderWithProviders(<AppShell />);
+    const link = await screen.findByRole("link", {
+      name: "Bans, 2 active bans",
+    });
+    // The tooltip carries the count; the number fades, the dot shows.
+    expect(link).toHaveAttribute("title", "Bans, 2 active bans");
+    expect(screen.getByText("2")).toHaveClass("opacity-0");
+    expect(link.querySelector(".bg-deny.rounded-full")).not.toHaveClass(
+      "opacity-0",
+    );
+  });
+
+  it("says a project has no agents yet in the agent list", async () => {
+    stubFetch({
+      "/v1/users/me": USER,
+      "/v1/orgs": [ORG_A, ORG_B],
+      "/v1/orgs/org-a/projects": [PROJ_A1, PROJ_A2],
+      "/v1/orgs/org-b/projects": [],
+      [`/v1/projects/${PROJ_A1.id}/agents/manifest`]: [],
+    });
+    renderWithProviders(<AppShell />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /show agent list/i }),
+    );
+    expect(await screen.findByText("No agents yet")).toBeInTheDocument();
+  });
+
   it("names a single active ban in the singular", async () => {
     vi.restoreAllMocks();
     stubFetch({
