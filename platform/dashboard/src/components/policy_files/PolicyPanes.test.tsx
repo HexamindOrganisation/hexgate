@@ -333,6 +333,63 @@ describe("PolicyPanes", () => {
     expect(useUi.getState().inspectorWidth).toBe(floorMax);
   });
 
+  describe("toggling Focus", () => {
+    const grid = () =>
+      screen
+        .getByText("tree")
+        .closest<HTMLElement>("[style*='grid-template-columns']")!;
+    const EASE = "transition-[grid-template-columns]";
+
+    afterEach(() => vi.useRealTimers());
+
+    it("eases the columns to their new widths, on and off, as the sidebar does", () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      renderPanes();
+      expect(grid()).not.toHaveClass(EASE);
+
+      // On: eased from the render that changes the columns.
+      act(() => useUi.setState({ focus: true }));
+      expect(inspectorColumn()).toBe("40px minmax(0,1fr) 780px");
+      expect(grid()).toHaveClass(EASE, "duration-200");
+      act(() => vi.advanceTimersByTime(260));
+      expect(grid()).not.toHaveClass(EASE);
+
+      // Off, the same way back.
+      act(() => useUi.setState({ focus: false }));
+      expect(inspectorColumn()).toBe(
+        `${TREE_WIDTH.default}px minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
+      );
+      expect(grid()).toHaveClass(EASE);
+      act(() => vi.advanceTimersByTime(260));
+      expect(grid()).not.toHaveClass(EASE);
+    });
+
+    it("keeps easing through a second toggle made before the first ends", () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      renderPanes();
+      act(() => useUi.setState({ focus: true }));
+      act(() => vi.advanceTimersByTime(150));
+      act(() => useUi.setState({ focus: false }));
+      // The first toggle's end would fall here; the second's has not.
+      act(() => vi.advanceTimersByTime(150));
+      expect(grid()).toHaveClass(EASE);
+      act(() => vi.advanceTimersByTime(110));
+      expect(grid()).not.toHaveClass(EASE);
+    });
+
+    it("follows a drag at once", () => {
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      const handle = renderPanes();
+      drag(handle, 1000, 900);
+      expect(grid()).not.toHaveClass(EASE);
+    });
+  });
+
   describe("in Focus", () => {
     beforeEach(() => useUi.setState({ focus: true }));
 

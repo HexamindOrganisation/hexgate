@@ -211,6 +211,29 @@ export function PolicyPanes({
     }
   }, [leave, canWiden]);
 
+  // Focus on or off: the columns ease to their new widths (the tree to its
+  // rail, the inspector to its snap) with the sidebar, which AppShell eases
+  // over the same 200 ms. Only the toggle: a drag or a window resize follows
+  // at once. Easing from the render that changes the columns (the transition
+  // must be on before they move); each toggle restarts the wait, so one
+  // quick after another still eases.
+  const [wasFocus, setWasFocus] = useState(focus);
+  const [focusTurn, setFocusTurn] = useState(0);
+  const [settledTurn, setSettledTurn] = useState(0);
+  if (wasFocus !== focus) {
+    setWasFocus(focus);
+    setFocusTurn((n) => n + 1);
+  }
+  const focusing = focusTurn !== settledTurn;
+  useEffect(() => {
+    if (!focusing) return;
+    const done = window.setTimeout(
+      () => setSettledTurn(focusTurn),
+      FOCUS_MS + 50,
+    );
+    return () => window.clearTimeout(done);
+  }, [focusing, focusTurn]);
+
   // One observer for the page's life: a tree drag changes `tree` on every
   // move, and the maxes below follow it without re-observing.
   useEffect(() => {
@@ -256,8 +279,11 @@ export function PolicyPanes({
       ref={grid}
       className={cn(
         "flex-1 grid overflow-hidden",
-        (reveal === "moving" || leave === "moving") &&
-          "transition-[grid-template-columns] duration-[600ms] ease-[cubic-bezier(0.65,0,0.35,1)] motion-reduce:transition-none",
+        reveal === "moving" || leave === "moving"
+          ? "transition-[grid-template-columns] duration-[600ms] ease-[cubic-bezier(0.65,0,0.35,1)] motion-reduce:transition-none"
+          : // As the sidebar eases (AppShell), on the same curve.
+            focusing &&
+              "transition-[grid-template-columns] duration-200 motion-reduce:transition-none",
       )}
       style={{ gridTemplateColumns: columns() }}
     >
@@ -358,6 +384,10 @@ export function PolicyPanes({
 /** How long the inspector's reveal takes; matches `duration-[600ms]` above
  * and `.inspector-entering` in index.css. */
 const REVEAL_MS = 600;
+
+/** How long Focus eases the columns; matches `duration-200` above and the
+ * sidebar's width transition in AppShell. */
+const FOCUS_MS = 200;
 
 /** How long the tab bar takes to slide up once the inspector has widened
  * back; matches `.inspector-leaving` in index.css. */
