@@ -17,8 +17,10 @@ from hexgate_api.features.agents.service import backfill_bundles
 from hexgate_api.features.ai_act.render.router import router as ai_act_pdf_router
 from hexgate_api.features.ai_act.router import router as ai_act_router
 from hexgate_api.features.assistant.router import router as assistant_router
-from hexgate_api.features.sso.router import router as sso_router
-from hexgate_api.features.sso.router import sign_in_router as sso_sign_in_router
+from hexgate_api.features.sso.router import (
+    router as sso_router,
+    sign_in_router as sso_sign_in_router,
+)
 from hexgate_api.features.audit.router import router as audit_router
 from hexgate_api.features.audit.service import verify_schema as verify_audit_schema
 from hexgate_api.features.auth.router import include_auth_routers, mount_oauth_routers

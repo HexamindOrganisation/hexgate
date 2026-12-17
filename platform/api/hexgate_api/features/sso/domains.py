@@ -269,12 +269,5 @@ async def route(session: AsyncSession, domain: str) -> str | None:
 
 
 async def admits(session: AsyncSession, conn: SsoConnection, domain: str) -> bool:
-    """``conn`` has verified ``domain`` or one of its parents."""
-    row = await session.exec(
-        select(SsoDomain.id).where(
-            SsoDomain.connection_id == conn.id,
-            col(SsoDomain.domain).in_(_self_and_parents(domain)),
-            col(SsoDomain.verified_at).is_not(None),
-        )
-    )
-    return row.first() is not None
+    """``domain`` routes to ``conn``: admission and discover share one rule."""
+    return await route(session, domain) == conn.provider_id

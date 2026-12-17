@@ -12,11 +12,11 @@ from hexgate_api.features.members.service import (
     _ROLE_RANK,
     _can_invite_role,
     find_member,
+    forget_removal,
 )
 from hexgate_api.models import (
     Invitation,
     OrganizationMember,
-    OrganizationMemberRemoval,
     User,
     as_utc,
     utcnow,
@@ -210,12 +210,7 @@ async def accept_invitation(
         member.updated_at = utcnow()
         member.updated_by_user_id = invitation.invited_by_user_id
         session.add(member)
-    # Re-invited after a removal: SSO sign-ins may add them again.
-    removal = await session.get(
-        OrganizationMemberRemoval, (invitation.org_id, accepting_user.id)
-    )
-    if removal is not None:
-        await session.delete(removal)
+    await forget_removal(session, org_id=invitation.org_id, user_id=accepting_user.id)
     invitation.accepted_at = utcnow()
     session.add(invitation)
     await session.commit()

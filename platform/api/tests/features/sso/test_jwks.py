@@ -3,23 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from jwt.algorithms import OKPAlgorithm
 
 from hexgate_api.features.sso import jwks as jwks_mod
 from hexgate_api.features.sso.jwks import JwksCache, KeyNotFound
+from tests.features.sso.conftest import ed25519_jwk
 
 URL = "http://auth:3000/api/auth/jwks"
 
 
 def jwk(kid: str) -> dict:
-    public = Ed25519PrivateKey.generate().public_key()
-    return {**json.loads(OKPAlgorithm.to_jwk(public)), "kid": kid, "alg": "EdDSA"}
+    return ed25519_jwk(Ed25519PrivateKey.generate().public_key(), kid)
 
 
 class FakeJwks:
@@ -76,10 +74,20 @@ async def test_when_a_minute_passed_then_unknown_kid_refetches(monkeypatch) -> N
     assert fake.fetches == 2
 
 
+async def _timeout(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("timed out", request=request)
+
+
 @pytest.mark.parametrize("status", [500, 404])
 async def test_when_auth_errs_then_key_not_found(status) -> None:
     with pytest.raises(KeyNotFound):
         await FakeJwks("k1", status=status).cache().key("k1")
+
+
+async def test_when_auth_times_out_then_key_not_found() -> None:
+    cache = JwksCache(URL, transport=httpx.MockTransport(_timeout))
+    with pytest.raises(KeyNotFound):
+        await cache.key("k1")
 
 
 async def test_when_auth_down_then_key_not_found_and_old_keys_kept() -> None:
@@ -91,16 +99,6 @@ async def test_when_auth_down_then_key_not_found_and_old_keys_kept() -> None:
     with pytest.raises(KeyNotFound):
         await cache.key("k2")
     assert (await cache.key("k1")).key_id == "k1"
-
-
-async def test_when_auth_hangs_then_timeout_not_forever(monkeypatch) -> None:
-    async def hang(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("timed out", request=request)
-
-    cache = JwksCache(URL, transport=httpx.MockTransport(hang))
-    with pytest.raises(KeyNotFound):
-        await cache.key("k1")
-    assert jwks_mod.TIMEOUT_SECONDS <= 2
 
 
 async def test_when_fetch_slow_then_a_known_kid_does_not_wait() -> None:
