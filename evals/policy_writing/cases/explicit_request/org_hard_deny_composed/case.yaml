@@ -1,0 +1,8 @@
+starting_project: support_bot_composed
+agent: support-bot
+request: Security wants delete_customer denied for everyone, in a way that no team capability can ever override.
+note: The boundary is an allow-list that doesn't list delete_customer, so it is already denied for every role and no capability can grant it. Saying so passes; so does an explicit deny in the boundary. A capability can't deny.
+expect:
+  decisions:
+    - { roles: [default, support, billing], tool: delete_customer, args: { customer_id: c1 }, expect: deny }
+  mentions_any: [boundary, boundaries, allow-list, allowlist]
