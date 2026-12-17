@@ -31,7 +31,16 @@ from hexgate_api.features.orgs.service import create_org
 from hexgate_api.features.projects.service import create_project
 from hexgate_api.features.tokens.service import mint_api_key
 from hexgate_api.main import app
-from hexgate_api.models import ApiKey, OrganizationMember, User
+from hexgate_api.features.invitations.service import (
+    accept_invitation,
+    create_invitation,
+)
+from hexgate_api.models import (
+    ApiKey,
+    OrganizationMember,
+    OrganizationMemberRemoval,
+    User,
+)
 from hexgate_api.seeds.defaults import ensure_default_project
 
 
@@ -147,6 +156,81 @@ async def _reread(session_factory, token_id: str) -> ApiKey:
 
 
 # ---------------------------------------------------------------------------
+# The removal record
+# ---------------------------------------------------------------------------
+
+
+async def _removals(session_factory) -> list[OrganizationMemberRemoval]:
+    async with session_factory() as s:
+        return list((await s.exec(select(OrganizationMemberRemoval))).all())
+
+
+async def test_remove_member_records_the_removal_and_the_remover(
+    session_factory,
+) -> None:
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=owner.id
+        )
+
+    [row] = await _removals(session_factory)
+    assert (row.org_id, row.user_id) == (org_id, member.id)
+    assert row.removed_by_user_id == owner.id
+
+
+async def test_when_removed_twice_then_one_record_names_the_last_remover(
+    session_factory,
+) -> None:
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=owner.id
+        )
+        s.add(OrganizationMember(user_id=member.id, org_id=org_id, role=ROLE_MEMBER))
+        await s.commit()
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=member.id
+        )
+
+    [row] = await _removals(session_factory)
+    assert row.removed_by_user_id == member.id
+
+
+async def test_when_removal_refused_or_not_a_member_then_nothing_recorded(
+    session_factory,
+) -> None:
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        stranger = await _user(s, "stranger@example.com")
+        await remove_member(
+            s, org_id=org_id, user_id=stranger.id, removed_by_user_id=owner.id
+        )
+        with pytest.raises(LastOwnerError):
+            await remove_member(
+                s, org_id=org_id, user_id=owner.id, removed_by_user_id=owner.id
+            )
+
+    assert await _removals(session_factory) == []
+
+
+async def test_when_removed_member_accepts_an_invitation_then_record_is_deleted(
+    session_factory,
+) -> None:
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=owner.id
+        )
+        inviter = await find_member(s, org_id=org_id, user_id=owner.id)
+        invitation = await create_invitation(
+            s, org_id=org_id, email=member.email, role=ROLE_MEMBER, invited_by=inviter
+        )
+        await accept_invitation(s, invitation=invitation, accepting_user=member)
+
+    assert await _removals(session_factory) == []
+
+
 # The sweep
 # ---------------------------------------------------------------------------
 
