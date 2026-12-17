@@ -1,17 +1,17 @@
 # Claude Code's sandbox for the policy-writing eval (`agent=claude` in task.py), built
 # by compose.yaml from the REPO ROOT: the agent's `hexgate` is the scorer's. No token here.
 
-# OPA 1.21.4, the platform API's pin, so `hexgate policy test --engine wasm` runs.
+# OPA 1.23.3, the platform API's pin, so `hexgate policy test --engine wasm` runs.
 # One stage per architecture (Apple-silicon Docker builds arm64), each pinned by
 # the SHA256 OPA publishes beside the binary, e.g.
-# https://openpolicyagent.org/downloads/v1.21.4/opa_linux_arm64_static.sha256
+# https://openpolicyagent.org/downloads/v1.23.3/opa_linux_arm64_static.sha256
 ARG TARGETARCH
 FROM scratch AS opa-amd64
-ADD --checksum=sha256:2ab571f367f293bb19523b76f92f1945bbf245003392c7f392903f95c2b9b630 \
-    https://openpolicyagent.org/downloads/v1.21.4/opa_linux_amd64_static /opa
+ADD --checksum=sha256:eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c \
+    https://openpolicyagent.org/downloads/v1.23.3/opa_linux_amd64_static /opa
 FROM scratch AS opa-arm64
-ADD --checksum=sha256:810aa96e44f1f852d044888cf830324e44eafd0f510345339011347ab4deaab1 \
-    https://openpolicyagent.org/downloads/v1.21.4/opa_linux_arm64_static /opa
+ADD --checksum=sha256:74ebcc877967025eefbf609436ae620470ddb6a504547d577b717c5610fc85c5 \
+    https://openpolicyagent.org/downloads/v1.23.3/opa_linux_arm64_static /opa
 FROM opa-${TARGETARCH} AS opa
 
 # Base images pinned by digest (tag kept for readability), as the platform's are.

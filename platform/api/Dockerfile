@@ -38,17 +38,17 @@ RUN pnpm build
 # ---- OPA, one stage per architecture --------------------------------------
 # The control plane shells out to it to sign policy bundles. Match CI. Each
 # binary is pinned by the SHA256 OPA publishes beside it (e.g.
-# https://openpolicyagent.org/downloads/v1.21.4/opa_linux_arm64_static.sha256),
+# https://openpolicyagent.org/downloads/v1.23.3/opa_linux_arm64_static.sha256),
 # so a corrupted/tampered/MITM'd download fails the build: this binary signs
 # production policy bundles. Update both checksums with the version; this is
 # the source of truth, and tests/test_opa_pin.py fails on any copy (CI's
 # installs, the evals sandbox) left behind.
 FROM scratch AS opa-amd64
-ADD --checksum=sha256:2ab571f367f293bb19523b76f92f1945bbf245003392c7f392903f95c2b9b630 \
-    https://openpolicyagent.org/downloads/v1.21.4/opa_linux_amd64_static /opa
+ADD --checksum=sha256:eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c \
+    https://openpolicyagent.org/downloads/v1.23.3/opa_linux_amd64_static /opa
 FROM scratch AS opa-arm64
-ADD --checksum=sha256:810aa96e44f1f852d044888cf830324e44eafd0f510345339011347ab4deaab1 \
-    https://openpolicyagent.org/downloads/v1.21.4/opa_linux_arm64_static /opa
+ADD --checksum=sha256:74ebcc877967025eefbf609436ae620470ddb6a504547d577b717c5610fc85c5 \
+    https://openpolicyagent.org/downloads/v1.23.3/opa_linux_arm64_static /opa
 FROM opa-${TARGETARCH} AS opa
 
 # The uv binary only, for the runtime stage below.
@@ -58,7 +58,13 @@ FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf56
 # The official Python image, not uv's python image: it is rebuilt with each
 # Debian point release, where uv's lagged and shipped fixable openssl/gnutls
 # CVEs. uv is copied in from its own pinned image.
-FROM python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
+
+# Debian publishes security fixes to bookworm-security days to weeks before
+# the official image is rebuilt with them, and the image scan fails on any
+# fixable HIGH it still lacks: apply them at build time.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=uv /uv /usr/local/bin/uv
 # uv runs on this interpreter and never downloads its own. pip and setuptools
