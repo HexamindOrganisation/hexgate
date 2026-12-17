@@ -1,0 +1,16 @@
+[
+  ["billing", "'billing'"],
+  ["o'brien", "\"o'brien\""],
+  ["say \"hi\"", "'say \"hi\"'"],
+  ["both ' and \"", "'both \\' and \"'"],
+  ["tab\there", "'tab\\there'"],
+  ["new\nline", "'new\\nline'"],
+  ["back\\slash", "'back\\\\slash'"],
+  ["é café", "'é café'"],
+  ["\u0000", "'\\x00\\x7f'"],
+  [" nbsp", "'\\xa0nbsp'"],
+  [" sep", "'\\u2028sep'"],
+  ["​zw", "'\\u200bzw'"],
+  ["emoji 😀", "'emoji 😀'"],
+  ["󠀁tag", "'\\U000e0001tag'"]
+]

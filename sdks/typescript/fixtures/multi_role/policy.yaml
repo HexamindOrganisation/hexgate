@@ -1,0 +1,55 @@
+# Several roles over one toolset: mixins, inheritance, constants, approvals,
+# an explicit default role, and constraints on role, tool, ctx.* and run.*.
+version: 1
+roles:
+  base:
+    is_mixin: true
+    consts:
+      max_refund: 500
+      regions: ["EU", "UK"]
+    tools:
+      read_file: { mode: allow }
+      web_search: { mode: allow }
+
+  default:
+    inherits: [base]
+    default_policy: { mode: deny }
+    tools:
+      read_file: { mode: deny }
+
+  support:
+    inherits: [base]
+    default_policy: { mode: deny }
+    tools:
+      refund:
+        mode: approval_required
+        constraints:
+          - args.amount <= consts.max_refund
+      export_data:
+        mode: allow
+        constraints:
+          - ctx.region in consts.regions
+          - run.tool_calls < 20
+
+  billing:
+    inherits: [base]
+    default_policy: { mode: deny }
+    tools:
+      refund:
+        mode: allow
+        constraints:
+          - args.amount <= consts.max_refund
+          - ctx.department == "finance"
+      web_search: { mode: approval_required }
+
+  admin:
+    default_policy:
+      mode: allow
+      constraints:
+        - role == "admin"
+    tools:
+      delete_user:
+        mode: approval_required
+        constraints:
+          - ctx.clearance_level >= 3
+          - tool == "delete_user"

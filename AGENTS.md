@@ -18,6 +18,7 @@ platform/mcp/         # MCP server (FastMCP, own uv project; never imports hexga
 platform/assistant/   # Policy assistant service (Starlette, own uv project)
 platform/auth/        # SSO sign-in service (Node, Better Auth, own npm project)
 platform/dashboard/   # React/Vite frontend
+sdks/typescript/      # TypeScript SDK: decision core at parity with hexgate/ (own pnpm project)
 tests/                # hexgate package tests (agents, cli, security, tracing, streaming…)
 
 ## AI Constraints (CRITICAL)

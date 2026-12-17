@@ -1,0 +1,1928 @@
+{
+  "generated_by": {
+    "hexgate": "0.3.4",
+    "python": "3.13.0"
+  },
+  "results": [
+    {
+      "name": "cross-field comparison",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "cross-field equal",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "cross-field fails",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.max >= args.min"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"range\": args.max >= args.min",
+            "violations": [
+              "args.max >= args.min"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.max >= args.min"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"range\": args.max >= args.min",
+        "violations": [
+          "args.max >= args.min"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.max >= args.min"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "cross-field right side missing",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.max >= args.min"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"range\": args.max >= args.min",
+            "violations": [
+              "args.max >= args.min"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.max >= args.min"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"range\": args.max >= args.min",
+        "violations": [
+          "args.max >= args.min"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.max >= args.min"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "count within bound",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "count over bound",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "count(args.items) <= 3"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"batch\": count(args.items) <= 3",
+            "violations": [
+              "count(args.items) <= 3"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "count(args.items) <= 3"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"batch\": count(args.items) <= 3",
+        "violations": [
+          "count(args.items) <= 3"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "count(args.items) <= 3"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "count of empty list",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "count of missing list",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "count(args.items) <= 3"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"batch\": count(args.items) <= 3",
+            "violations": [
+              "count(args.items) <= 3"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "count(args.items) <= 3"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"batch\": count(args.items) <= 3",
+        "violations": [
+          "count(args.items) <= 3"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "count(args.items) <= 3"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "literal on the left",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "startswith",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "startswith on a number",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "startswith(args.id, \"inv_\")"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"sw\": startswith(args.id, \"inv_\")",
+            "violations": [
+              "startswith(args.id, \"inv_\")"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "startswith(args.id, \"inv_\")"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"sw\": startswith(args.id, \"inv_\")",
+        "violations": [
+          "startswith(args.id, \"inv_\")"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "startswith(args.id, \"inv_\")"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "endswith fails",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "endswith(args.f, \".md\")"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"ew\": endswith(args.f, \".md\")",
+            "violations": [
+              "endswith(args.f, \".md\")"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "endswith(args.f, \".md\")"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"ew\": endswith(args.f, \".md\")",
+        "violations": [
+          "endswith(args.f, \".md\")"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "endswith(args.f, \".md\")"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "contains",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "matches is unanchored",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "matches without a digit",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "matches(args.v, \"[0-9]+\")"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"rx\": matches(args.v, \"[0-9]+\")",
+            "violations": [
+              "matches(args.v, \"[0-9]+\")"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "matches(args.v, \"[0-9]+\")"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"rx\": matches(args.v, \"[0-9]+\")",
+        "violations": [
+          "matches(args.v, \"[0-9]+\")"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "matches(args.v, \"[0-9]+\")"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "anchored matches",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "anchored matches rejects a prefix",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "matches(args.v, \"^PF-[0-9]+$\")"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"rxa\": matches(args.v, \"^PF-[0-9]+$\")",
+            "violations": [
+              "matches(args.v, \"^PF-[0-9]+$\")"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "matches(args.v, \"^PF-[0-9]+$\")"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"rxa\": matches(args.v, \"^PF-[0-9]+$\")",
+        "violations": [
+          "matches(args.v, \"^PF-[0-9]+$\")"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "matches(args.v, \"^PF-[0-9]+$\")"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "#424 trailing newline",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "matches(args.v, \"^PF-[0-9]+$\")"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"rxa\": matches(args.v, \"^PF-[0-9]+$\")",
+            "violations": [
+              "matches(args.v, \"^PF-[0-9]+$\")"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "matches(args.v, \"^PF-[0-9]+$\")"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"rxa\": matches(args.v, \"^PF-[0-9]+$\")",
+        "violations": [
+          "matches(args.v, \"^PF-[0-9]+$\")"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "matches(args.v, \"^PF-[0-9]+$\")"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "\\d is ASCII only",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "matches(args.id, \"^\\\\d+$\")"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"redigit\": matches(args.id, \"^\\\\d+$\")",
+            "violations": [
+              "matches(args.id, \"^\\\\d+$\")"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "matches(args.id, \"^\\\\d+$\")"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"redigit\": matches(args.id, \"^\\\\d+$\")",
+        "violations": [
+          "matches(args.id, \"^\\\\d+$\")"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "matches(args.id, \"^\\\\d+$\")"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "\\d matches ASCII digits",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "every over a list",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "every with one bad element",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "every(args.files, startswith(., \"/tmp/\"))"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"ev\": every(args.files, startswith(., \"/tmp/\"))",
+            "violations": [
+              "every(args.files, startswith(., \"/tmp/\"))"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "every(args.files, startswith(., \"/tmp/\"))"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"ev\": every(args.files, startswith(., \"/tmp/\"))",
+        "violations": [
+          "every(args.files, startswith(., \"/tmp/\"))"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "every(args.files, startswith(., \"/tmp/\"))"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "every over an empty list",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "every over a string",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "every(args.files, startswith(., \"/tmp/\"))"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"ev\": every(args.files, startswith(., \"/tmp/\"))",
+            "violations": [
+              "every(args.files, startswith(., \"/tmp/\"))"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "every(args.files, startswith(., \"/tmp/\"))"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"ev\": every(args.files, startswith(., \"/tmp/\"))",
+        "violations": [
+          "every(args.files, startswith(., \"/tmp/\"))"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "every(args.files, startswith(., \"/tmp/\"))"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "#423 every over an object",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": false
+      }
+    },
+    {
+      "name": "any over a list",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "any over an empty list",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "any(args.roles, . == \"admin\")"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"an\": any(args.roles, . == \"admin\")",
+            "violations": [
+              "any(args.roles, . == \"admin\")"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "any(args.roles, . == \"admin\")"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"an\": any(args.roles, . == \"admin\")",
+        "violations": [
+          "any(args.roles, . == \"admin\")"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "any(args.roles, . == \"admin\")"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "#423 any over an object",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": false
+      }
+    },
+    {
+      "name": "every over sub-fields",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "every with a missing sub-field",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "every(args.items, .price <= 100)"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"sf\": every(args.items, .price <= 100)",
+            "violations": [
+              "every(args.items, .price <= 100)"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "every(args.items, .price <= 100)"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"sf\": every(args.items, .price <= 100)",
+        "violations": [
+          "every(args.items, .price <= 100)"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "every(args.items, .price <= 100)"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "nested quantifiers",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "nested quantifiers fail",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "every(args.groups, any(.members, . == \"admin\"))"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"ne\": every(args.groups, any(.members, . == \"admin\"))",
+            "violations": [
+              "every(args.groups, any(.members, . == \"admin\"))"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "every(args.groups, any(.members, . == \"admin\"))"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"ne\": every(args.groups, any(.members, . == \"admin\"))",
+        "violations": [
+          "every(args.groups, any(.members, . == \"admin\"))"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "every(args.groups, any(.members, . == \"admin\"))"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "or",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "grouping",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "(args.a == 1 or args.b == 2) and args.c == 3"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"grp\": (args.a == 1 or args.b == 2) and args.c == 3",
+            "violations": [
+              "(args.a == 1 or args.b == 2) and args.c == 3"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "(args.a == 1 or args.b == 2) and args.c == 3"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"grp\": (args.a == 1 or args.b == 2) and args.c == 3",
+        "violations": [
+          "(args.a == 1 or args.b == 2) and args.c == 3"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "(args.a == 1 or args.b == 2) and args.c == 3"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "not of or",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "not in",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "not args.x in [1, 2]"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"ni\": not args.x in [1, 2]",
+            "violations": [
+              "not args.x in [1, 2]"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "not args.x in [1, 2]"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"ni\": not args.x in [1, 2]",
+        "violations": [
+          "not args.x in [1, 2]"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "not args.x in [1, 2]"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "not of a missing comparison",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "type error inside every",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "every(args.items, .price < \"x\")"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"qtype\": every(args.items, .price < \"x\")",
+            "violations": [
+              "every(args.items, .price < \"x\")"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "every(args.items, .price < \"x\")"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"qtype\": every(args.items, .price < \"x\")",
+        "violations": [
+          "every(args.items, .price < \"x\")"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "every(args.items, .price < \"x\")"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "string against a numeric gate",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.f > 10"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"ordtype\": args.f > 10",
+            "violations": [
+              "args.f > 10"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.f > 10"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"ordtype\": args.f > 10",
+        "violations": [
+          "args.f > 10"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.f > 10"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "true is not 1",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.f == 1"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"booleq\": args.f == 1",
+            "violations": [
+              "args.f == 1"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.f == 1"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"booleq\": args.f == 1",
+        "violations": [
+          "args.f == 1"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.f == 1"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "1.0 equals 1",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "true is not in a numeric list",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.f in consts.cl"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"boolin\": args.f in consts.cl",
+            "violations": [
+              "args.f in consts.cl"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.f in consts.cl"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"boolin\": args.f in consts.cl",
+        "violations": [
+          "args.f in consts.cl"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.f in consts.cl"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "nested object path",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "nested path through a list",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.order.customer.tier == \"gold\""
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"nested\": args.order.customer.tier == \"gold\"",
+            "violations": [
+              "args.order.customer.tier == \"gold\""
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.order.customer.tier == \"gold\""
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"nested\": args.order.customer.tier == \"gold\"",
+        "violations": [
+          "args.order.customer.tier == \"gold\""
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.order.customer.tier == \"gold\""
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "non-ASCII string",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "decomposed non-ASCII string is a different string",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.city == \"Zürich\""
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"unicode\": args.city == \"Zürich\"",
+            "violations": [
+              "args.city == \"Zürich\""
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.city == \"Zürich\""
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"unicode\": args.city == \"Zürich\"",
+        "violations": [
+          "args.city == \"Zürich\""
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.city == \"Zürich\""
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "integers beyond 2^53",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.max >= args.min"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"range\": args.max >= args.min",
+            "violations": [
+              "args.max >= args.min"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.max >= args.min"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"range\": args.max >= args.min",
+        "violations": [
+          "args.max >= args.min"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.max >= args.min"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "unlisted tool hits default_policy deny",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"unlisted\" (no allow rule matched for role='default')",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"unlisted\" (no allow rule matched for role='default')",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    }
+  ]
+}

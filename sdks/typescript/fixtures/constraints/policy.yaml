@@ -1,0 +1,33 @@
+# The constraint DSL, one tool per feature, plus the cases where the two Python
+# engines are known to disagree (hexgate issues #423 and #424).
+version: 1
+roles:
+  default:
+    default_policy: { mode: deny }
+    consts:
+      cl: [1, 2, 3]
+    tools:
+      range:   { mode: allow, constraints: ["args.max >= args.min"] }
+      batch:   { mode: allow, constraints: ["count(args.items) <= 3"] }
+      litleft: { mode: allow, constraints: ['"USD" == args.currency'] }
+      sw:      { mode: allow, constraints: ['startswith(args.id, "inv_")'] }
+      ew:      { mode: allow, constraints: ['endswith(args.f, ".md")'] }
+      ct:      { mode: allow, constraints: ['contains(args.s, "ab")'] }
+      rx:      { mode: allow, constraints: ['matches(args.v, "[0-9]+")'] }
+      rxa:     { mode: allow, constraints: ['matches(args.v, "^PF-[0-9]+$")'] }
+      redigit: { mode: allow, constraints: ['matches(args.id, "^\\d+$")'] }
+      ev:      { mode: allow, constraints: ['every(args.files, startswith(., "/tmp/"))'] }
+      an:      { mode: allow, constraints: ['any(args.roles, . == "admin")'] }
+      sf:      { mode: allow, constraints: ["every(args.items, .price <= 100)"] }
+      ne:      { mode: allow, constraints: ['every(args.groups, any(.members, . == "admin"))'] }
+      oo:      { mode: allow, constraints: ["args.a == 1 or args.b == 2"] }
+      grp:     { mode: allow, constraints: ["(args.a == 1 or args.b == 2) and args.c == 3"] }
+      nn:      { mode: allow, constraints: ["not (args.a == 1 or args.b == 2)"] }
+      ni:      { mode: allow, constraints: ["not args.x in [1, 2]"] }
+      notmiss: { mode: allow, constraints: ["not (args.f < 1)"] }
+      qtype:   { mode: allow, constraints: ['every(args.items, .price < "x")'] }
+      ordtype: { mode: allow, constraints: ["args.f > 10"] }
+      booleq:  { mode: allow, constraints: ["args.f == 1"] }
+      boolin:  { mode: allow, constraints: ["args.f in consts.cl"] }
+      nested:  { mode: allow, constraints: ['args.order.customer.tier == "gold"'] }
+      unicode: { mode: allow, constraints: ['args.city == "Zürich"'] }
