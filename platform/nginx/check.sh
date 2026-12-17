@@ -14,7 +14,8 @@
 #      a zone name the two stages share, or a file the server wildcard would
 #      pull in at the wrong level, fails here too.
 #   4. Every location proxies to the port its route table names (api x000,
-#      collector x001, MCP server x002, assistant x003), and /v1/traces has a
+#      collector x001, MCP server x002, assistant x003, auth x004), or is
+#      one of the deny locations, and /v1/traces has a
 #      body cap equal to the collector's own max_request_body_size: if the
 #      proxy allows less, large exports get a 413 from nginx; if more, nginx
 #      buffers bodies the collector then refuses.
@@ -24,6 +25,14 @@
 #      block, and a location that sets any `proxy_set_header` inherits none of
 #      the server's (Host, X-Forwarded-Proto, the WebSocket pair), which then
 #      vanish with no error.
+#   7. /api/auth/ is deny-by-default (a location that only returns 404), and
+#      every SSO route carries its zone: Better Auth's limiter is off and the
+#      api has none.
+#   8. Live: prod's include behind a running nginx with stub upstreams. The
+#      four allowlisted /api/auth/ paths reach auth; every other /api/auth/
+#      path, `..` and `%2e%2e` included, is a 404 for GET, HEAD and POST;
+#      /internal/ never reaches auth. Needs curl and the free ports 17900,
+#      17904 and 17980.
 # Needs `nginx` on PATH; without it the check is skipped with a notice, unless
 # NGINX_CHECK_REQUIRED is set (the CI job sets it, so a broken install step
 # fails instead of passing). Writes nothing outside a temp directory.
@@ -176,9 +185,14 @@ location_block() {
 # goes.
 routes=("= /v1/traces 7001" "^~ /mcp 7002" "= /.well-known/oauth-protected-resource/mcp 7002"
         "= /.well-known/oauth-authorization-server 7000" "= /.well-known/jwks.json 7000" "^~ /v1/oauth/ 7000"
-        "^~ /v1/assistant/ 7003")
+        "^~ /v1/assistant/ 7003"
+        "= /api/auth/sign-in/sso 7004" "^~ /api/auth/sso/callback/ 7004" "= /api/auth/hexgate/handoff-token 7004"
+        "= /api/auth/sign-out 7004" "^~ /v1/auth/sso/ 7000" "~ ^/v1/orgs/[^/]+/sso(/|$) 7000")
+# The one location that answers 404 itself: the deny-by-default under /api/auth/.
+deny="^~ /api/auth/"
 while IFS= read -r header; do
     known=""
+    [[ "location $deny {" == "$header" ]] && known=1
     for route in "${routes[@]}"; do
         [[ "location ${route% *} {" == "$header" ]] && known=1
     done
@@ -225,6 +239,25 @@ if ! grep -qE '^limit_req zone=hexgate_assistant_prod( |;)' <<<"$assistant_block
 fi
 echo "/v1/assistant/ goes to the assistant, rate-limited, unbuffered, with a 330s read timeout"
 
+if [[ "$(location_block "$deny")" != "return 404;" ]]; then
+    echo "location $deny must hold only 'return 404;' on prod" >&2
+    exit 1
+fi
+
+# Every SSO route is rate-limited: Better Auth's limiter is off and the api
+# has none, so a route without its zone has no limit at all.
+sso_zones=("= /api/auth/sign-in/sso hexgate_auth_prod" "^~ /api/auth/sso/callback/ hexgate_auth_prod"
+           "= /api/auth/hexgate/handoff-token hexgate_auth_prod" "= /api/auth/sign-out hexgate_auth_prod"
+           "^~ /v1/auth/sso/ hexgate_sso_prod" "~ ^/v1/orgs/[^/]+/sso(/|$) hexgate_sso_prod")
+for entry in "${sso_zones[@]}"; do
+    match="${entry% *}" zone="${entry##* }"
+    if ! location_block "$match" | grep -qE "^limit_req zone=$zone( |;)"; then
+        echo "location $match is not limited by zone $zone on prod" >&2
+        exit 1
+    fi
+done
+echo "the SSO routes are rate-limited, and /api/auth/ is deny-by-default"
+
 for stage in prod staging; do
     if directives "$here/hexgate-$stage.conf" | grep -E '^proxy_set_header( |$)'; then
         echo "hexgate-$stage.conf sets a header; set headers in the box's server block only (DEPLOY.md section 3)" >&2
@@ -232,3 +265,53 @@ for stage in prod staging; do
     fi
 done
 echo "the includes set no header"
+
+# Live: prod's include behind a running nginx, its upstream ports moved to
+# 179xx (7000 is taken on macOS) and answered by stub servers that name
+# themselves, so a request shows which service it reached. The table above
+# says which locations exist, not which one nginx picks for a given path.
+command -v curl >/dev/null || { echo "curl not found" >&2; exit 1; }
+sed -E 's/127\.0\.0\.1:70([0-9]{2})/127.0.0.1:179\1/g' "$here/hexgate-prod.conf" >"$tmp/live-routes.conf"
+cat >"$tmp/live.conf" <<EOF
+$(stub_head live)
+    include "$here/hexgate-zones-prod.conf";
+    server { listen 127.0.0.1:17900; return 200 "api"; }
+    server { listen 127.0.0.1:17904; return 200 "auth"; }
+    server {
+        listen 127.0.0.1:17980;
+        include "$tmp/live-routes.conf";
+        location / { proxy_pass http://127.0.0.1:17900; }
+    }
+}
+EOF
+nginx -p "$tmp" -e "$tmp/live-error.log" -c "$tmp/live.conf"
+trap 'kill "$(cat "$tmp/live.pid" 2>/dev/null)" 2>/dev/null; rm -rf "$tmp"' EXIT
+for _ in $(seq 50); do [[ -s "$tmp/live.pid" ]] && break; sleep 0.1; done
+
+# Fails unless method $1 on path $2 answers "<status> <body>" starting with $3.
+# --path-as-is: curl would otherwise resolve the `..` itself. HEAD needs -I:
+# with -X HEAD curl waits for a body that never comes.
+expect() {
+    local code method=(-X "$1")
+    [[ "$1" == HEAD ]] && method=(-I)
+    rm -f "$tmp/reply"
+    code="$(curl -s --max-time 5 --path-as-is -o "$tmp/reply" -w '%{http_code}' "${method[@]}" "http://127.0.0.1:17980$2")" || true
+    if [[ "$code $(cat "$tmp/reply" 2>/dev/null)" != "$3"* ]]; then
+        echo "$1 $2 answered '$code $(cat "$tmp/reply" 2>/dev/null)' (want: $3)" >&2
+        exit 1
+    fi
+}
+expect POST /api/auth/sign-in/sso "200 auth"
+expect GET /api/auth/sso/callback/sso_abc "200 auth"
+expect GET /api/auth/hexgate/handoff-token "200 auth"
+expect POST /api/auth/sign-out "200 auth"
+for path in /api/auth/sso/register /api/auth/sso/update-provider /api/auth/jwks /api/auth/error \
+        /api/auth/sso/callback/../register /api/auth/sso/callback/%2e%2e/%2e%2e/jwks /api/auth/internal/providers/x; do
+    for method in GET HEAD POST; do expect "$method" "$path" 404; done
+done
+# /internal/ is never routed to auth: it falls to the api's catch-all.
+expect GET /internal/providers/sso_abc "200 api"
+expect GET /v1/auth/sso/discover "200 api"
+expect PUT /v1/orgs/org-1/sso "200 api"
+expect POST /v1/orgs/org-1/sso/domains/a.example/verify "200 api"
+echo "live: the four /api/auth/ paths reach auth, the rest of /api/auth/ is 404 for GET, HEAD and POST"

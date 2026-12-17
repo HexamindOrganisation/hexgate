@@ -6,6 +6,7 @@ compose() {
   docker compose -p "hexgate-$STAGE" \
     --env-file "platform/.env.$STAGE" \
     --env-file "platform/.env.$STAGE.assistant" \
+    --env-file "platform/.env.$STAGE.auth" \
     -f platform/docker-compose.deploy.yml "$@"
 }
 
