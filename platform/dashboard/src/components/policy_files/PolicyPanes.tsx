@@ -289,7 +289,7 @@ export function PolicyPanes({
     >
       <div
         className={cn(
-          "overflow-hidden bg-editor",
+          "relative overflow-hidden bg-editor",
           tree > 0 && "border-r border-border",
         )}
       >
@@ -303,13 +303,31 @@ export function PolicyPanes({
             }}
             title={focus ? "Show the files (leaves Focus)" : "Show the files"}
             aria-label="Show the files"
-            className="mx-auto mt-2 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            className={cn(
+              "mx-auto mt-2 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+              // Fading in as the tree fades out over it, in Focus's ease.
+              focusing && "pg-fade-in",
+            )}
           >
             <FolderTree className="size-4" />
           </button>
         )}
-        {/* Hidden, not unmounted, so the tree's open folders survive. */}
-        <div ref={treeRef} hidden={!treeOpen} className="h-full">
+        {/* Hidden, not unmounted, so the tree's open folders survive.
+            Through Focus's ease it stays, laid at its own width over the
+            rail: the column narrows over it as it fades out, or widens to
+            uncover it as it fades in; hidden once the column is a rail. */}
+        <div
+          ref={treeRef}
+          hidden={!treeOpen && !focusing}
+          inert={!treeOpen}
+          style={focusing ? { width: treeShown } : undefined}
+          className={cn(
+            "h-full",
+            focusing &&
+              "absolute inset-y-0 left-0 transition-opacity duration-200 motion-reduce:transition-none",
+            focusing && (treeOpen ? "pg-fade-in" : "opacity-0"),
+          )}
+        >
           {treePane}
         </div>
       </div>

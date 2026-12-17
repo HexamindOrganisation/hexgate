@@ -366,6 +366,32 @@ describe("PolicyPanes", () => {
       expect(grid()).not.toHaveClass(EASE);
     });
 
+    it("keeps the tree through the ease, fading over the rail, then hides it", () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      renderPanes();
+      const tree = screen.getByText("tree").parentElement!;
+
+      act(() => useUi.setState({ focus: true }));
+      // Still there, at its own width, fading; out of the tab order already.
+      expect(screen.getByText("tree")).toBeVisible();
+      expect(tree).toHaveClass("opacity-0");
+      expect(tree).toHaveStyle({ width: `${TREE_WIDTH.default}px` });
+      expect(tree).toHaveAttribute("inert");
+      act(() => vi.advanceTimersByTime(260));
+      expect(screen.getByText("tree")).not.toBeVisible();
+
+      // Back: shown at once, fading in as the column uncovers it.
+      act(() => useUi.setState({ focus: false }));
+      expect(screen.getByText("tree")).toBeVisible();
+      expect(tree).toHaveClass("pg-fade-in");
+      expect(tree).not.toHaveAttribute("inert");
+      act(() => vi.advanceTimersByTime(260));
+      expect(tree).not.toHaveClass("absolute");
+      expect(screen.getByText("tree")).toBeVisible();
+    });
+
     it("keeps easing through a second toggle made before the first ends", () => {
       vi.useFakeTimers();
       vi.stubGlobal("innerWidth", 1600);
