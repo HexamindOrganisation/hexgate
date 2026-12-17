@@ -20,6 +20,7 @@ import { ApiError, UnauthenticatedError } from "./api";
 import { stashConsentReturn } from "./oauth_consent";
 import { resetAssistant } from "./assistant";
 import { resetPlayground } from "./playground";
+import { clearPendingDeletes } from "./pending_deletes";
 
 /** Public shape of a User. Mirrors UserRead on the backend
  * (fastapi_users.schemas.BaseUser[str] — id, email, is_active,
@@ -135,6 +136,7 @@ export function useLogout() {
       // globals survive.
       resetPlayground();
       resetAssistant();
+      clearPendingDeletes();
       qc.invalidateQueries({ queryKey: USER_QUERY_KEY });
     },
   });

@@ -278,6 +278,21 @@ export function useDeleteFile(projectId: string) {
   });
 }
 
+/** Puts back a file just deleted, with its stored content, in the project
+ * it was deleted from (named here, not bound to the page's: the user may have
+ * switched since). Only if no file of that name was created meanwhile
+ * (`if_absent`): a 409 stale says one was, and nothing is overwritten. */
+export function useRestoreFile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { projectId: string; name: string; content: string }) =>
+      api.upsertPolicyFile(input.projectId, input.name, input.content, null),
+    onSuccess: (_row, { projectId }) => {
+      invalidateFiles(qc, projectId);
+    },
+  });
+}
+
 /**
  * Rename (or move — a move is a rename with a new path prefix) one compose
  * file, rewriting the `import:` refs of any file that pointed at the old path
