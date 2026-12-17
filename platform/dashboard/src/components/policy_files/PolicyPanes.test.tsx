@@ -333,7 +333,7 @@ describe("PolicyPanes", () => {
     expect(useUi.getState().inspectorWidth).toBe(floorMax);
   });
 
-  describe("toggling Focus", () => {
+  describe("toggling Focus or the tree", () => {
     const grid = () =>
       screen
         .getByText("tree")
@@ -390,6 +390,35 @@ describe("PolicyPanes", () => {
       act(() => vi.advanceTimersByTime(260));
       expect(tree).not.toHaveClass("absolute");
       expect(screen.getByText("tree")).toBeVisible();
+    });
+
+    it("eases the tree's own fold to its rail and back, as Focus does", () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      renderPanes();
+      const tree = screen.getByText("tree").parentElement!;
+
+      // Folded from the tree's own button: to the rail, the tree fading.
+      act(() => useUi.getState().setTreeCollapsed(true));
+      expect(inspectorColumn()).toBe(
+        `40px minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
+      );
+      expect(grid()).toHaveClass(EASE);
+      expect(tree).toHaveClass("opacity-0");
+      act(() => vi.advanceTimersByTime(260));
+      expect(grid()).not.toHaveClass(EASE);
+      expect(screen.getByText("tree")).not.toBeVisible();
+
+      // Unfolded from the rail: back to its width, the tree fading in.
+      fireEvent.click(screen.getByRole("button", { name: "Show the files" }));
+      expect(inspectorColumn()).toBe(
+        `${TREE_WIDTH.default}px minmax(0,1fr) ${INSPECTOR_WIDTH.default}px`,
+      );
+      expect(grid()).toHaveClass(EASE);
+      expect(tree).toHaveClass("pg-fade-in");
+      act(() => vi.advanceTimersByTime(260));
+      expect(grid()).not.toHaveClass(EASE);
     });
 
     it("keeps easing through a second toggle made before the first ends", () => {

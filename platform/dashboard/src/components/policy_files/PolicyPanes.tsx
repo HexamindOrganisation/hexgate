@@ -211,28 +211,29 @@ export function PolicyPanes({
     }
   }, [leave, canWiden]);
 
-  // Focus on or off: the columns ease to their new widths (the tree to its
-  // rail, the inspector to its snap) with the sidebar, which AppShell eases
-  // over the same 200 ms. Only the toggle: a drag or a window resize follows
-  // at once. Easing from the render that changes the columns (the transition
-  // must be on before they move); each toggle restarts the wait, so one
-  // quick after another still eases.
-  const [wasFocus, setWasFocus] = useState(focus);
-  const [focusTurn, setFocusTurn] = useState(0);
+  // Focus on or off, or the tree folded or unfolded: the columns ease to
+  // their new widths (the tree to or from its rail, the inspector to or from
+  // its snap), with the sidebar, which AppShell eases over the same 200 ms
+  // in Focus. Only these toggles: a drag or a window resize follows at once.
+  // Easing from the render that changes the columns (the transition must be
+  // on before they move); each toggle restarts the wait, so one quick after
+  // another still eases.
+  const [was, setWas] = useState({ focus, collapsed });
+  const [easeTurn, setEaseTurn] = useState(0);
   const [settledTurn, setSettledTurn] = useState(0);
-  if (wasFocus !== focus) {
-    setWasFocus(focus);
-    setFocusTurn((n) => n + 1);
+  if (was.focus !== focus || was.collapsed !== collapsed) {
+    setWas({ focus, collapsed });
+    setEaseTurn((n) => n + 1);
   }
-  const focusing = focusTurn !== settledTurn;
+  const easing = easeTurn !== settledTurn;
   useEffect(() => {
-    if (!focusing) return;
+    if (!easing) return;
     const done = window.setTimeout(
-      () => setSettledTurn(focusTurn),
-      FOCUS_MS + 50,
+      () => setSettledTurn(easeTurn),
+      EASE_MS + 50,
     );
     return () => window.clearTimeout(done);
-  }, [focusing, focusTurn]);
+  }, [easing, easeTurn]);
 
   // One observer for the page's life: a tree drag changes `tree` on every
   // move, and the maxes below follow it without re-observing.
@@ -282,7 +283,7 @@ export function PolicyPanes({
         reveal === "moving" || leave === "moving"
           ? "transition-[grid-template-columns] duration-[600ms] ease-[cubic-bezier(0.65,0,0.35,1)] motion-reduce:transition-none"
           : // As the sidebar eases (AppShell), on the same curve.
-            focusing &&
+            easing &&
               "transition-[grid-template-columns] duration-200 motion-reduce:transition-none",
       )}
       style={{ gridTemplateColumns: columns() }}
@@ -305,27 +306,27 @@ export function PolicyPanes({
             aria-label="Show the files"
             className={cn(
               "mx-auto mt-2 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
-              // Fading in as the tree fades out over it, in Focus's ease.
-              focusing && "pg-fade-in",
+              // Fading in as the tree fades out over it, in the ease.
+              easing && "pg-fade-in",
             )}
           >
             <FolderTree className="size-4" />
           </button>
         )}
         {/* Hidden, not unmounted, so the tree's open folders survive.
-            Through Focus's ease it stays, laid at its own width over the
+            Through the ease it stays, laid at its own width over the
             rail: the column narrows over it as it fades out, or widens to
             uncover it as it fades in; hidden once the column is a rail. */}
         <div
           ref={treeRef}
-          hidden={!treeOpen && !focusing}
+          hidden={!treeOpen && !easing}
           inert={!treeOpen}
-          style={focusing ? { width: treeShown } : undefined}
+          style={easing ? { width: treeShown } : undefined}
           className={cn(
             "h-full",
-            focusing &&
+            easing &&
               "absolute inset-y-0 left-0 transition-opacity duration-200 motion-reduce:transition-none",
-            focusing && (treeOpen ? "pg-fade-in" : "opacity-0"),
+            easing && (treeOpen ? "pg-fade-in" : "opacity-0"),
           )}
         >
           {treePane}
@@ -403,9 +404,9 @@ export function PolicyPanes({
  * and `.inspector-entering` in index.css. */
 const REVEAL_MS = 600;
 
-/** How long Focus eases the columns; matches `duration-200` above and the
- * sidebar's width transition in AppShell. */
-const FOCUS_MS = 200;
+/** How long a Focus or tree toggle eases the columns; matches `duration-200`
+ * above and the sidebar's width transition in AppShell. */
+const EASE_MS = 200;
 
 /** How long the tab bar takes to slide up once the inspector has widened
  * back; matches `.inspector-leaving` in index.css. */
