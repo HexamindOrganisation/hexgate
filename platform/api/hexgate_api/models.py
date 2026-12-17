@@ -314,6 +314,48 @@ class SsoDomain(SQLModel, table=True):
     )
 
 
+class SsoHandoffJti(SQLModel, table=True):
+    """A hand-off token the SSO exchange accepted: each is accepted once.
+
+    In the database rather than in memory, so a replay is refused across
+    restarts, deploys and a second API process. A row outlives its token
+    only until the next insert deletes it.
+    """
+
+    __tablename__ = "sso_handoff_jti"
+
+    jti: str = Field(primary_key=True)
+    # The token's exp plus the verifier's leeway: until then it could replay.
+    expires_at: datetime = Field(sa_type=DateTime(timezone=True), index=True)
+
+
+class OrganizationMemberRemoval(SQLModel, table=True):
+    """A user removed from an org, so an SSO sign-in never adds them back.
+
+    Written when a member is removed; deleted when they accept a new
+    invitation to the org.
+    """
+
+    __tablename__ = "organization_member_removal"
+
+    org_id: str = Field(
+        sa_column=Column(
+            String,
+            ForeignKey("organization.id", ondelete="CASCADE"),
+            primary_key=True,
+        )
+    )
+    user_id: str = Field(
+        sa_column=Column(
+            String, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    removed_at: datetime = Field(
+        default_factory=utcnow, sa_type=DateTime(timezone=True)
+    )
+    removed_by_user_id: Optional[str] = Field(default=None, sa_column=actor_fk_column())
+
+
 class Invitation(SQLModel, table=True):
     """Pending invite to join an Organization. M3 Phase 4.
 

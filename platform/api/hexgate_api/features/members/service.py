@@ -5,6 +5,7 @@ live here so every caller (PATCH member role, accept invite) respects them.
 
 Removing a member also revokes the API keys they own (:func:`remove_member`):
 keys never expire, so otherwise a leaver's credentials outlive their access.
+It also records the removal, so a later SSO sign-in never adds them back.
 """
 
 from dataclasses import dataclass
@@ -14,7 +15,12 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.constants import ALL_ROLES, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER
 from hexgate_api.features.tokens.service import revoke_owned_keys
-from hexgate_api.models import OrganizationMember, User, utcnow
+from hexgate_api.models import (
+    OrganizationMember,
+    OrganizationMemberRemoval,
+    User,
+    utcnow,
+)
 
 
 async def emails_for_user_ids(
@@ -110,6 +116,12 @@ async def remove_member(
         revoked_by_user_id=removed_by_user_id,
     )
     await session.delete(member)
+    # merge: a user removed, re-invited and removed again keeps one row.
+    await session.merge(
+        OrganizationMemberRemoval(
+            org_id=org_id, user_id=user_id, removed_by_user_id=removed_by_user_id
+        )
+    )
     await session.commit()
     return MemberRemoval(removed=True, revoked_key_count=revoked)
 
