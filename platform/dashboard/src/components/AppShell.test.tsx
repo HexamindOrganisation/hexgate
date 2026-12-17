@@ -71,6 +71,14 @@ function stubWorkspace(): void {
   });
 }
 
+/** Whether `text` shows in the sidebar: in the page and not folded away. A
+ * folded sidebar keeps its labels, hidden from screen readers and inert, so
+ * they ease out with its width instead of vanishing at once. */
+const shows = (text: string) =>
+  screen
+    .queryAllByText(text)
+    .some((el) => !el.closest('[aria-hidden="true"], [inert]'));
+
 describe("AppShell", () => {
   beforeEach(() => {
     useUi.setState({ sidebarCollapsed: false, focus: false });
@@ -251,7 +259,9 @@ describe("AppShell", () => {
     await waitFor(() =>
       expect(screen.getByTitle("Agents")).toBeInTheDocument(),
     );
-    expect(screen.queryByText("Build")).not.toBeInTheDocument();
+    expect(shows("Build")).toBe(false);
+    // Out of the tab order too.
+    expect(screen.getByText("Build").closest("[inert]")).not.toBeNull();
   });
 
   it("keeps org/account admin out of the product sidebar", async () => {
@@ -274,7 +284,7 @@ describe("AppShell", () => {
       "Account",
       "Back to workspace",
     ]) {
-      expect(screen.getByText(label)).toBeInTheDocument();
+      expect(shows(label)).toBe(true);
     }
     // Product features do not appear in the settings sidebar.
     expect(screen.queryByText("Policies")).not.toBeInTheDocument();
@@ -324,11 +334,34 @@ describe("AppShell", () => {
 
   it("reads a trailing slash like the bare settings path", async () => {
     renderWithProviders(<AppShell />, { initialRoute: "/connected-apps/" });
-    await waitFor(() =>
-      expect(screen.getByText("Back to workspace")).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(shows("Back to workspace")).toBe(true));
     expect(screen.queryByText("Members")).not.toBeInTheDocument();
     expect(screen.queryByText("Policies")).not.toBeInTheDocument();
+  });
+
+  it("folds the agent list and its toggle with the sidebar, keeping the icon", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AppShell />);
+    await user.click(
+      await screen.findByRole("button", { name: "Show agent list" }),
+    );
+    const toggle = screen.getByRole("button", { name: "Hide agent list" });
+    const list = await screen.findByText(/No agents yet|Couldn't load agents/);
+    expect(list.closest("[inert]")).toBeNull();
+
+    act(() => useUi.setState({ sidebarCollapsed: true }));
+    // The list and the chevron leave the tab order; the row keeps its icon,
+    // named by its title.
+    expect(list.closest("[inert]")).not.toBeNull();
+    expect(toggle).toHaveAttribute("inert");
+    expect(screen.getByRole("link", { name: "Agents" })).toHaveAttribute(
+      "title",
+      "Agents",
+    );
+
+    act(() => useUi.setState({ sidebarCollapsed: false }));
+    expect(list.closest("[inert]")).toBeNull();
+    expect(toggle).not.toHaveAttribute("inert");
   });
 
   it("collapsing the sidebar hides the nav labels", async () => {
@@ -340,8 +373,13 @@ describe("AppShell", () => {
       .click(screen.getByRole("button", { name: "Collapse sidebar" }));
 
     expect(useUi.getState().sidebarCollapsed).toBe(true);
-    // Labels drop out in icon-only mode; the toggle flips to "Expand".
-    expect(screen.queryByText("Agents")).not.toBeInTheDocument();
+    // Labels fade out in icon-only mode, the rows named by their titles; the
+    // toggle flips to "Expand".
+    expect(shows("Agents")).toBe(false);
+    expect(screen.getByRole("link", { name: "Agents" })).toHaveAttribute(
+      "title",
+      "Agents",
+    );
     expect(
       screen.getByRole("button", { name: "Expand sidebar" }),
     ).toBeInTheDocument();
@@ -397,7 +435,7 @@ describe("AppShell", () => {
     await waitFor(() => expect(screen.getByText("Agents")).toBeInTheDocument());
 
     act(() => useUi.getState().setFocus(true));
-    expect(screen.queryByText("Agents")).not.toBeInTheDocument();
+    expect(shows("Agents")).toBe(false);
     expect(useUi.getState().sidebarCollapsed).toBe(false);
 
     // ⌘B ends Focus rather than flip the hidden flag.
@@ -406,7 +444,7 @@ describe("AppShell", () => {
     });
     expect(useUi.getState().focus).toBe(false);
     expect(useUi.getState().sidebarCollapsed).toBe(false);
-    expect(screen.getByText("Agents")).toBeInTheDocument();
+    expect(shows("Agents")).toBe(true);
   });
 
   it("shows the signed-in user and signs out", async () => {

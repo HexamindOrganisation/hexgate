@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import {
   useLocation,
   useMatch,
@@ -230,6 +230,64 @@ function settingsLinks(activeOrgId: string | null): NavLinkDef[] {
   ];
 }
 
+/** How the sidebar's content follows its width (`duration-200` on the aside). */
+const SIDEBAR_EASE = "duration-200 motion-reduce:transition-none";
+
+/** Text beside a sidebar icon. Kept while the sidebar folds, cut by its edge
+ * as it narrows and fading out, so nothing jumps; once folded it is hidden
+ * from screen readers (the row's title names it). */
+function SideLabel({
+  collapsed,
+  className,
+  children,
+}: {
+  collapsed: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      aria-hidden={collapsed || undefined}
+      className={cn(
+        "whitespace-nowrap transition-opacity",
+        SIDEBAR_EASE,
+        collapsed && "opacity-0",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** A block of the open sidebar that folds to no height as it collapses, so
+ * the rows below move up with the width rather than at once. Folded, it is
+ * inert: out of the tab order and of the accessibility tree. */
+function SideFold({
+  open,
+  className,
+  children,
+}: {
+  open: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      inert={!open}
+      aria-hidden={!open || undefined}
+      className={cn(
+        "grid transition-[grid-template-rows,opacity]",
+        SIDEBAR_EASE,
+        open ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0",
+        className,
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
 function NavItem({
   to,
   label,
@@ -252,8 +310,9 @@ function NavItem({
       aria-label={counted}
       className={({ isActive }) =>
         cn(
-          "flex h-9 items-center rounded-lg text-sm transition-colors",
-          collapsed ? "justify-center px-0" : "justify-between px-2.5",
+          // px-3 in both states: the icon sits at the rail's centre, and
+          // stays put as the sidebar folds.
+          "flex h-9 items-center justify-between overflow-hidden rounded-lg px-3 text-sm transition-colors",
           isActive
             ? "bg-accent font-semibold text-foreground"
             : "font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -266,18 +325,28 @@ function NavItem({
             <Icon
               className={cn("size-4 shrink-0", isActive && "text-primary")}
             />
-            {!collapsed && label}
+            <SideLabel collapsed={!!collapsed}>{label}</SideLabel>
             {/* Collapsed: a dot on the icon keeps the signal visible. */}
-            {collapsed && badge && (
-              <span className="absolute -top-0.5 left-3 size-2 rounded-full bg-deny ring-2 ring-card" />
+            {badge && (
+              <span
+                className={cn(
+                  "absolute -top-0.5 left-3 size-2 rounded-full bg-deny ring-2 ring-card transition-opacity",
+                  SIDEBAR_EASE,
+                  !collapsed && "opacity-0",
+                )}
+              />
             )}
           </span>
           {/* The link's aria-label already reads the count. */}
-          {badge && !collapsed && (
+          {badge && (
             <Badge
               variant="deny"
               aria-hidden
-              className="h-[18px] min-w-[18px] justify-center rounded-full px-1.5 py-0 text-[11px] font-semibold"
+              className={cn(
+                "h-[18px] min-w-[18px] shrink-0 justify-center rounded-full px-1.5 py-0 text-[11px] font-semibold transition-opacity",
+                SIDEBAR_EASE,
+                collapsed && "opacity-0",
+              )}
             >
               {badge.value}
             </Badge>
@@ -298,11 +367,6 @@ function AgentsNavItem({ collapsed }: { collapsed: boolean }) {
   const hubMatch = useMatch("/agents/:name/*");
   const agents = useAgentManifests(projectId, { enabled: open && !collapsed });
 
-  // Collapsed rail: no room for an inline list — just the icon link.
-  if (collapsed) {
-    return <NavItem to="/agents" label="Agents" icon={Bot} collapsed />;
-  }
-
   const toggle = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -321,9 +385,10 @@ function AgentsNavItem({ collapsed }: { collapsed: boolean }) {
       {/* No `end`: the row stays active on every hub page, as on the rail. */}
       <NavLink
         to="/agents"
+        title={collapsed ? "Agents" : undefined}
         className={({ isActive }) =>
           cn(
-            "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
+            "flex h-9 items-center gap-2.5 overflow-hidden rounded-lg px-3 text-sm transition-colors",
             isActive
               ? "bg-accent font-semibold text-foreground"
               : "font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -336,10 +401,12 @@ function AgentsNavItem({ collapsed }: { collapsed: boolean }) {
               className={cn(
                 "size-4 shrink-0 transition-opacity",
                 isActive && "text-primary",
-                open ? "opacity-0" : "group-hover/agents:opacity-0",
+                // Folded, the icon stays: no chevron there.
+                !collapsed &&
+                  (open ? "opacity-0" : "group-hover/agents:opacity-0"),
               )}
             />
-            Agents
+            <SideLabel collapsed={collapsed}>Agents</SideLabel>
           </>
         )}
       </NavLink>
@@ -347,11 +414,16 @@ function AgentsNavItem({ collapsed }: { collapsed: boolean }) {
       <button
         type="button"
         onClick={toggle}
+        inert={collapsed}
         aria-label={open ? "Hide agent list" : "Show agent list"}
         aria-expanded={open}
         className={cn(
-          "absolute left-2.5 top-2.5 grid size-4 place-items-center rounded text-muted-foreground transition-opacity hover:text-foreground",
-          open ? "opacity-100" : "opacity-0 group-hover/agents:opacity-100",
+          "absolute left-3 top-2.5 grid size-4 place-items-center rounded text-muted-foreground transition-opacity hover:text-foreground",
+          collapsed
+            ? "opacity-0"
+            : open
+              ? "opacity-100"
+              : "opacity-0 group-hover/agents:opacity-100",
         )}
       >
         <ChevronRight
@@ -359,51 +431,53 @@ function AgentsNavItem({ collapsed }: { collapsed: boolean }) {
         />
       </button>
       {open && (
-        <div className="ml-[22px] flex flex-col gap-0.5 border-l border-border pl-1.5">
-          {status === "no-project" ? (
-            <span className="px-2 py-1 text-[11px] text-muted-foreground">
-              No project yet
-            </span>
-          ) : agents.isError && !agents.data ? (
-            <span className="px-2 py-1 text-[11px] text-muted-foreground">
-              Couldn't load agents
-            </span>
-          ) : agents.isPending ? (
-            <span className="px-2 py-1 text-[11px] text-muted-foreground">
-              Loading…
-            </span>
-          ) : rows.length ? (
-            shown.map((a) => (
+        <SideFold open={!collapsed}>
+          <div className="ml-[22px] flex flex-col gap-0.5 border-l border-border pl-1.5">
+            {status === "no-project" ? (
+              <span className="px-2 py-1 text-[11px] text-muted-foreground">
+                No project yet
+              </span>
+            ) : agents.isError && !agents.data ? (
+              <span className="px-2 py-1 text-[11px] text-muted-foreground">
+                Couldn't load agents
+              </span>
+            ) : agents.isPending ? (
+              <span className="px-2 py-1 text-[11px] text-muted-foreground">
+                Loading…
+              </span>
+            ) : rows.length ? (
+              shown.map((a) => (
+                <NavLink
+                  key={a.name}
+                  to={`/agents/${encodeURIComponent(a.name)}`}
+                  className={({ isActive }) =>
+                    cn(
+                      "truncate rounded-md px-2 py-1 font-mono text-[12px] transition-colors",
+                      isActive
+                        ? "bg-accent/70 text-foreground"
+                        : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                    )
+                  }
+                >
+                  {a.name}
+                </NavLink>
+              ))
+            ) : (
+              <span className="px-2 py-1 text-[11px] text-muted-foreground">
+                No agents yet
+              </span>
+            )}
+            {rows.length > AGENT_LIST_CAP && (
               <NavLink
-                key={a.name}
-                to={`/agents/${encodeURIComponent(a.name)}`}
-                className={({ isActive }) =>
-                  cn(
-                    "truncate rounded-md px-2 py-1 font-mono text-[12px] transition-colors",
-                    isActive
-                      ? "bg-accent/70 text-foreground"
-                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                  )
-                }
+                to="/agents"
+                end
+                className="rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
               >
-                {a.name}
+                View all {rows.length} →
               </NavLink>
-            ))
-          ) : (
-            <span className="px-2 py-1 text-[11px] text-muted-foreground">
-              No agents yet
-            </span>
-          )}
-          {rows.length > AGENT_LIST_CAP && (
-            <NavLink
-              to="/agents"
-              end
-              className="rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-            >
-              View all {rows.length} →
-            </NavLink>
-          )}
-        </div>
+            )}
+          </div>
+        </SideFold>
       )}
     </div>
   );
@@ -491,20 +565,23 @@ export function AppShell() {
           // set off by a hairline, so the sidebar reads as its own panel. The
           // whole shell lives here (switcher on top, account on the bottom),
           // so the content column reclaims the old header's height.
-          "flex flex-col border-r border-border bg-card transition-[width] duration-200",
+          "flex flex-col overflow-hidden border-r border-border bg-card transition-[width] duration-200",
           sidebarCollapsed ? "w-14" : "w-[240px]",
         )}
       >
         {/* Top: project/org switcher (two lines) + the collapse toggle,
             top-aligned so it sits level with the project line. */}
+        {/* Folding, the switcher narrows to nothing and folds up, and the
+            toggle rides the right edge to the rail's centre (pr-3 there). */}
         <div
           className={cn(
-            "flex items-start gap-1 overflow-hidden py-2",
-            sidebarCollapsed ? "justify-center px-0" : "px-2",
+            "flex items-start gap-1 overflow-hidden py-2 pl-2 transition-[padding]",
+            SIDEBAR_EASE,
+            sidebarCollapsed ? "pr-3" : "pr-2",
           )}
         >
-          {!sidebarCollapsed && (
-            <div className="min-w-0 flex-1">
+          <SideFold open={!sidebarCollapsed} className="min-w-0 flex-1">
+            <div className="min-w-0">
               {inSettings ? (
                 <button
                   type="button"
@@ -521,7 +598,7 @@ export function AppShell() {
                 />
               )}
             </div>
-          )}
+          </SideFold>
           <Button
             variant="ghost"
             size="icon"
@@ -536,40 +613,49 @@ export function AppShell() {
           </Button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2 py-2 scrollbar-thin">
+        <nav className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-2 scrollbar-thin">
           {/* Collapsed settings space has no switcher line, so surface the exit
               as a nav row too. */}
-          {inSettings && sidebarCollapsed && (
-            <div className="mb-0.5 flex flex-col gap-0.5">
-              <NavItem
-                to="/"
-                end
-                label="Back to workspace"
-                icon={ArrowLeft}
-                collapsed
-              />
-            </div>
+          {inSettings && (
+            <SideFold open={sidebarCollapsed}>
+              <div className="mb-0.5 flex flex-col gap-0.5">
+                <NavItem
+                  to="/"
+                  end
+                  label="Back to workspace"
+                  icon={ArrowLeft}
+                  collapsed
+                />
+              </div>
+            </SideFold>
           )}
           <div className="flex flex-col gap-4">
             {groups.map((g, i) => (
-              <div key={g.label ?? i} className="flex flex-col gap-0.5">
-                {g.label && !sidebarCollapsed && (
-                  <div className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    {g.label}
-                  </div>
+              <div key={g.label ?? i} className="flex flex-col">
+                {/* The heading's space under it folds with it (pb-1.5 = the
+                    links' gap and its own pb-1), so the folded rail keeps
+                    no gap where it was. */}
+                {g.label && (
+                  <SideFold open={!sidebarCollapsed}>
+                    <div className="whitespace-nowrap px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {g.label}
+                    </div>
+                  </SideFold>
                 )}
-                {g.links.map((l) =>
-                  l.to === "/agents" ? (
-                    <AgentsNavItem key={l.to} collapsed={sidebarCollapsed} />
-                  ) : (
-                    <NavItem
-                      key={l.to}
-                      {...l}
-                      badge={l.to === "/bans" ? bansBadge : undefined}
-                      collapsed={sidebarCollapsed}
-                    />
-                  ),
-                )}
+                <div className="flex flex-col gap-0.5">
+                  {g.links.map((l) =>
+                    l.to === "/agents" ? (
+                      <AgentsNavItem key={l.to} collapsed={sidebarCollapsed} />
+                    ) : (
+                      <NavItem
+                        key={l.to}
+                        {...l}
+                        badge={l.to === "/bans" ? bansBadge : undefined}
+                        collapsed={sidebarCollapsed}
+                      />
+                    ),
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -613,13 +699,12 @@ function QuickstartButton({ collapsed }: { collapsed: boolean }) {
         title={collapsed ? "Quickstart" : undefined}
         aria-label={collapsed ? "Quickstart" : undefined}
         className={cn(
-          "flex h-9 w-full items-center gap-2.5 rounded-lg text-sm font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
+          "flex h-9 w-full items-center gap-2.5 overflow-hidden rounded-lg px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          collapsed ? "justify-center px-0" : "px-2.5",
         )}
       >
         <Rocket className="size-4 shrink-0" />
-        {!collapsed && "Quickstart"}
+        <SideLabel collapsed={collapsed}>Quickstart</SideLabel>
       </button>
     </div>
   );
@@ -648,22 +733,20 @@ function AccountChip({ collapsed }: { collapsed: boolean }) {
             type="button"
             title={collapsed ? user.email : undefined}
             className={cn(
-              "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent/60",
+              // px-1.5 in both states: the avatar sits at the rail's centre.
+              "flex w-full items-center gap-2 overflow-hidden rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-accent/60",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              collapsed && "justify-center",
             )}
           >
             <EmailAvatar email={user.email} />
-            {!collapsed && (
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">
-                  {username}
-                </span>
-                <span className="block truncate text-xs text-muted-foreground">
-                  {user.email}
-                </span>
+            <SideLabel collapsed={collapsed} className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">
+                {username}
               </span>
-            )}
+              <span className="block truncate text-xs text-muted-foreground">
+                {user.email}
+              </span>
+            </SideLabel>
           </button>
         </DropdownMenuTrigger>
 
