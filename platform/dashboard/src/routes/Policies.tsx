@@ -56,6 +56,17 @@ const MAX_TABS = 6;
 // A stable empty list so the agent-picker reconcile can compare by identity.
 const EMPTY_AGENTS: string[] = [];
 
+/** `record` without `keys`; the same object when it has none of them. */
+function without<T>(
+  record: Record<string, T>,
+  ...keys: string[]
+): Record<string, T> {
+  if (!keys.some((k) => k in record)) return record;
+  const next = { ...record };
+  for (const k of keys) delete next[k];
+  return next;
+}
+
 /**
  * Compose policy editor. Three panes: the file tree (the project's
  * `policy_file` rows as a filesystem), a CodeMirror editor for the open file,
@@ -82,6 +93,11 @@ export function PoliciesPage() {
   const [selection, setSelection] = useState<string | null>(null);
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // For each draft, the stored file's `text_hash` when it started (null: no
+  // such file then). Save sends it, so the server refuses to overwrite a file
+  // saved since (the assistant's change, another tab), and while the stored
+  // file differs from it the editor says so.
+  const [bases, setBases] = useState<Record<string, string | null>>({});
   // New files the user has not typed into yet (an empty "untitled" buffer).
   const [untouchedNew, setUntouchedNew] = useState<string[]>([]);
   const dirtyKeys = useMemo(() => new Set(Object.keys(drafts)), [drafts]);
@@ -134,17 +150,15 @@ export function PoliciesPage() {
     setUntouchedNew((prev) => prev.filter((n) => n !== name));
     setOpenTabs((prev) => prev.filter((t) => t !== name));
     setSelection((sel) => (sel === name ? null : sel));
-    setDrafts((prev) => {
-      if (!(name in prev)) return prev;
-      const next = { ...prev };
-      delete next[name];
-      return next;
-    });
+    setDrafts((prev) => without(prev, name));
+    setBases((prev) => without(prev, name));
   }, []);
 
   const onNewFile = useCallback(
     (name: string) => {
       setDrafts((prev) => ({ ...prev, [name]: prev[name] ?? "" }));
+      // No such file yet: its first Save must not overwrite one saved since.
+      setBases((prev) => (name in prev ? prev : { ...prev, [name]: null }));
       // Reopening a new file that already has a draft keeps it the user's.
       if (drafts[name] === undefined) {
         setUntouchedNew((prev) => [...prev.filter((n) => n !== name), name]);
@@ -161,11 +175,8 @@ export function PoliciesPage() {
   const storedNew = untouchedNew.filter((n) => files.some((f) => f.name === n));
   if (storedNew.length) {
     setUntouchedNew((prev) => prev.filter((n) => !storedNew.includes(n)));
-    setDrafts((prev) => {
-      const next = { ...prev };
-      for (const n of storedNew) delete next[n];
-      return next;
-    });
+    setDrafts((prev) => without(prev, ...storedNew));
+    setBases((prev) => without(prev, ...storedNew));
   }
 
   // Empty folders live per-device (localStorage); creating a file under a
@@ -202,6 +213,7 @@ export function PoliciesPage() {
               prev.map((t) => (t === oldName ? newName : t)),
             );
             setSelection((sel) => (sel === oldName ? newName : sel));
+            // No base to move: the tree bars renaming a file with a draft.
             setDrafts((prev) => {
               if (!(oldName in prev)) return prev;
               const next = { ...prev };
@@ -224,18 +236,42 @@ export function PoliciesPage() {
     [rename, files, dirtyKeys],
   );
 
-  const onPersist = useCallback((key: string, text: string, dirty: boolean) => {
-    // An edit or a Save: the buffer is the user's from now on.
-    setUntouchedNew((prev) =>
-      prev.includes(key) ? prev.filter((n) => n !== key) : prev,
-    );
-    setDrafts((prev) => {
-      if (dirty) return { ...prev, [key]: text };
-      if (!(key in prev)) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
+  const onPersist = useCallback(
+    (key: string, text: string, dirty: boolean) => {
+      // An edit or a Save: the buffer is the user's from now on.
+      setUntouchedNew((prev) =>
+        prev.includes(key) ? prev.filter((n) => n !== key) : prev,
+      );
+      setDrafts((prev) =>
+        dirty ? { ...prev, [key]: text } : without(prev, key),
+      );
+      // A draft starts on the stored version it was typed over.
+      const stored = files.find((f) => f.name === key)?.text_hash ?? null;
+      setBases((prev) =>
+        !dirty
+          ? without(prev, key)
+          : key in prev
+            ? prev
+            : { ...prev, [key]: stored },
+      );
+    },
+    [files],
+  );
+
+  // Keep mine: the draft now stands over the stored version, so its next
+  // Save replaces it, knowingly.
+  const onKeepEdits = useCallback(
+    (key: string) => {
+      const stored = files.find((f) => f.name === key)?.text_hash ?? null;
+      setBases((prev) => ({ ...prev, [key]: stored }));
+    },
+    [files],
+  );
+
+  // A Save that ended after more was typed: the draft goes on, over the
+  // version that Save wrote.
+  const onRebase = useCallback((key: string, hash: string) => {
+    setBases((prev) => ({ ...prev, [key]: hash }));
   }, []);
 
   // The editor's unsaved overlay (null = clean or unparseable) + whether the
@@ -268,6 +304,7 @@ export function PoliciesPage() {
     setSelection(null);
     setOpenTabs([]);
     setDrafts({});
+    setBases({});
     setUntouchedNew([]);
     // The first project to resolve keeps the hub link's agent.
     setInspectAgent(scopedProject == null ? params.get("agent") || "*" : "*");
@@ -281,11 +318,14 @@ export function PoliciesPage() {
   useRefetchOnChange(projectId, assistantChanges.at(-1)?.change_id ?? null);
   const closedBars = useClosedChangeBars(projectId);
   // The bar over the open file, and the lines its change wrote, show together.
+  // On a file only: an agent's tab (`agent:<name>`) is no file.
+  const lastToActive =
+    activeFile === null ? null : lastChangeTo(assistantChanges, activeFile);
   const changeShown =
     activeFile === null
       ? null
       : shownChange({
-          last: lastChangeTo(assistantChanges, activeFile),
+          last: lastToActive,
           file: activeFile,
           storedHash: files.find((f) => f.name === activeFile)?.text_hash,
           dirty: dirtyKeys.has(activeFile),
@@ -656,6 +696,11 @@ export function PoliciesPage() {
                         drafts={drafts}
                         onPersist={onPersist}
                         assistantChange={changeShown?.change.change_id ?? null}
+                        base={bases[active]}
+                        onKeepEdits={onKeepEdits}
+                        onRebase={onRebase}
+                        onFileGone={onFileDeleted}
+                        lastAssistantChange={lastToActive}
                         onOpenFile={openFile}
                       />
                     )}
