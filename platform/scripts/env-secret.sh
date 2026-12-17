@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 #
 # Pull a stage's env files from Scaleway secrets (opaque, admin-maintained —
-# read only): platform/.env.<stage> from /hexgate/<stage>, and
+# read only): platform/.env.<stage> from /hexgate/<stage>,
 # platform/.env.<stage>.assistant from /hexgate/<stage>-assistant (the policy
-# assistant's secrets; why apart: DEPLOY.md section 3).
-#   env-secret.sh <stage>             # both
+# assistant's secrets) and platform/.env.<stage>.auth from /hexgate/<stage>-auth
+# (the auth service's secrets); why apart: DEPLOY.md section 3.
+#   env-secret.sh <stage>             # all three
 #   env-secret.sh <stage> main        # only .env.<stage>
 #   env-secret.sh <stage> assistant   # only .env.<stage>.assistant
+#   env-secret.sh <stage> auth        # only .env.<stage>.auth
 # Needs scw (authenticated) + jq.
 # Override region via SCW_DEFAULT_REGION, secret folder via HEXGATE_SECRET_PATH.
 set -euo pipefail
@@ -20,8 +22,8 @@ SECRET_PATH="${HEXGATE_SECRET_PATH:-/hexgate}"
 WHICH="${2:-all}"
 
 case "$STAGE/$WHICH" in
-  prod/all | prod/main | prod/assistant | staging/all | staging/main | staging/assistant) ;;
-  *) die "usage: env-secret.sh {prod|staging} [main|assistant] (got '$*')" ;;
+  prod/all | prod/main | prod/assistant | prod/auth | staging/all | staging/main | staging/assistant | staging/auth) ;;
+  *) die "usage: env-secret.sh {prod|staging} [main|assistant|auth] (got '$*')" ;;
 esac
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -48,5 +50,7 @@ pull() {
   echo "env-secret: wrote $env_file from $SECRET_PATH/$secret_name (region $REGION)"
 }
 
-[[ "$WHICH" == "assistant" ]] || pull "$STAGE" "${REPO_ROOT}/platform/.env.${STAGE}"
-[[ "$WHICH" == "main" ]] || pull "${STAGE}-assistant" "${REPO_ROOT}/platform/.env.${STAGE}.assistant"
+[[ "$WHICH" == all || "$WHICH" == main ]] && pull "$STAGE" "${REPO_ROOT}/platform/.env.${STAGE}"
+[[ "$WHICH" == all || "$WHICH" == assistant ]] && pull "${STAGE}-assistant" "${REPO_ROOT}/platform/.env.${STAGE}.assistant"
+[[ "$WHICH" == all || "$WHICH" == auth ]] && pull "${STAGE}-auth" "${REPO_ROOT}/platform/.env.${STAGE}.auth"
+exit 0

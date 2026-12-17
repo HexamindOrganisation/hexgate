@@ -184,67 +184,81 @@ export function InspectorTabs({
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex items-center gap-1 px-2 py-2 border-b border-border">
-        {/* The tabs scroll in a narrow pane; Graph and Focus always show. */}
-        <div className="scrollbar-hover flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          {assistantEnabled && (
-            <TabButton
-              active={tab === "assistant"}
-              onClick={() => setPicked("assistant")}
-              Icon={Sparkles}
-              label="Assistant"
-            />
-          )}
-          <TabButton
-            active={tab === "resolved"}
-            onClick={() => setPicked("resolved")}
-            Icon={ListChecks}
-            label="Resolved"
-          />
-          <TabButton
-            active={tab === "lints"}
-            onClick={() => setPicked("lints")}
-            Icon={AlertTriangle}
-            label="Lints"
-            count={lints.length}
-            danger={errorCount > 0}
-          />
-          <TabButton
-            active={tab === "test"}
-            onClick={() => setPicked("test")}
-            Icon={FlaskConical}
-            label="Test"
-          />
-          {previewing && (
-            <span className="text-[10px] text-muted-foreground animate-pulse">
-              previewing…
-            </span>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {modular && (
-            <button
-              onClick={() => setGraphOpen(true)}
-              title="Open an agent's graph"
-              className={HEADER_BUTTON}
-            >
-              <Network size={13} />
-              Graph
-            </button>
-          )}
-          <button
-            onClick={toggleFocus}
-            aria-pressed={focus}
-            aria-label="Focus"
-            title={focus ? "Leave Focus (Esc)" : `Focus (${MOD_KEY_LABEL}.)`}
-            className={cn(
-              HEADER_BUTTON,
-              // An icon only, so the tabs keep their room at the default width.
-              "px-1.5 aria-pressed:bg-accent aria-pressed:text-foreground",
-            )}
+      {/* data-inspector-tabs: unfolds as the inspector enters. Its wrapper's
+          one row closes as the inspector leaves for the big chat, the bar
+          held at its foot, so the bar rises out of sight (index.css). */}
+      <div data-inspector-tabs-wrap className="grid overflow-hidden">
+        {/* The row's item, free of padding and border: an item never
+            shrinks below its own, so the row could not close to 0. */}
+        <div className="min-h-0 self-end">
+          <div
+            data-inspector-tabs
+            className="flex items-center gap-1 px-2 py-2 border-b border-border"
           >
-            {focus ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-          </button>
+            {/* The tabs scroll in a narrow pane; Graph and Focus always show. */}
+            <div className="scrollbar-hover flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+              {assistantEnabled && (
+                <TabButton
+                  active={tab === "assistant"}
+                  onClick={() => setPicked("assistant")}
+                  Icon={Sparkles}
+                  label="Assistant"
+                />
+              )}
+              <TabButton
+                active={tab === "resolved"}
+                onClick={() => setPicked("resolved")}
+                Icon={ListChecks}
+                label="Resolved"
+              />
+              <TabButton
+                active={tab === "lints"}
+                onClick={() => setPicked("lints")}
+                Icon={AlertTriangle}
+                label="Lints"
+                count={lints.length}
+                danger={errorCount > 0}
+              />
+              <TabButton
+                active={tab === "test"}
+                onClick={() => setPicked("test")}
+                Icon={FlaskConical}
+                label="Test"
+              />
+              {previewing && (
+                <span className="text-[10px] text-muted-foreground animate-pulse">
+                  previewing…
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {modular && (
+                <button
+                  onClick={() => setGraphOpen(true)}
+                  title="Open an agent's graph"
+                  className={HEADER_BUTTON}
+                >
+                  <Network size={13} />
+                  Graph
+                </button>
+              )}
+              <button
+                onClick={toggleFocus}
+                aria-pressed={focus}
+                aria-label="Focus"
+                title={
+                  focus ? "Leave Focus (Esc)" : `Focus (${MOD_KEY_LABEL}.)`
+                }
+                className={cn(
+                  HEADER_BUTTON,
+                  // An icon only, so the tabs keep their room at the default width.
+                  "px-1.5 aria-pressed:bg-accent aria-pressed:text-foreground",
+                )}
+              >
+                {focus ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
       {graphOpen && (
