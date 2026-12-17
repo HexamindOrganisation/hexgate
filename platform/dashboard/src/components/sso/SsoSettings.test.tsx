@@ -209,4 +209,30 @@ describe("SsoSettings", () => {
       await screen.findByRole("button", { name: "Create connection" }),
     ).toBeInTheDocument();
   });
+
+  it("test_when_put_in_flight_then_save_disabled_and_one_request", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const calls = stub({
+      [GET]: { status: 404, body: { detail: { code: "sso_not_configured" } } },
+      "PUT /v1/orgs/o1/sso": { status: 200, body: CONN },
+    });
+    const base = vi.mocked(window.fetch).getMockImplementation()!;
+    vi.mocked(window.fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "PUT") await gate;
+      return base(input, init);
+    });
+    render();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Issuer"), CONN.issuer);
+    await user.type(screen.getByLabelText("Client ID"), "cid");
+    await user.type(screen.getByLabelText("Client secret"), "shh");
+    await user.type(screen.getByLabelText("Domains"), "acme.com");
+    await user.click(screen.getByRole("button", { name: "Create connection" }));
+    const saving = await screen.findByRole("button", { name: "Saving…" });
+    expect(saving).toBeDisabled();
+    release();
+    await screen.findByText(CONN.redirect_uri);
+    expect(calls.filter((c) => c.key.startsWith("PUT")).length).toBe(1);
+  });
 });
