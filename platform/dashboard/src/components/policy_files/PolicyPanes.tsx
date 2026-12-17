@@ -221,11 +221,16 @@ export function PolicyPanes({
   const [was, setWas] = useState({ focus, collapsed });
   const [easeTurn, setEaseTurn] = useState(0);
   const [settledTurn, setSettledTurn] = useState(0);
+  // Whether the tree was open before this toggle: it fades only when it
+  // opens or closes, not when it stays a rail (folded, then into Focus).
+  const [treeWasOpen, setTreeWasOpen] = useState(treeOpen);
   if (was.focus !== focus || was.collapsed !== collapsed) {
     setWas({ focus, collapsed });
+    setTreeWasOpen(!was.focus && !was.collapsed);
     setEaseTurn((n) => n + 1);
   }
   const easing = easeTurn !== settledTurn;
+  const treeFading = easing && treeWasOpen !== treeOpen;
   useEffect(() => {
     if (!easing) return;
     const done = window.setTimeout(
@@ -307,7 +312,7 @@ export function PolicyPanes({
             className={cn(
               "mx-auto mt-2 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
               // Fading in as the tree fades out over it, in the ease.
-              easing && "pg-fade-in",
+              treeFading && "pg-fade-in",
             )}
           >
             <FolderTree className="size-4" />
@@ -319,14 +324,14 @@ export function PolicyPanes({
             uncover it as it fades in; hidden once the column is a rail. */}
         <div
           ref={treeRef}
-          hidden={!treeOpen && !easing}
+          hidden={!treeOpen && !treeFading}
           inert={!treeOpen}
-          style={easing ? { width: treeShown } : undefined}
+          style={treeFading ? { width: treeShown } : undefined}
           className={cn(
             "h-full",
-            easing &&
+            treeFading &&
               "absolute inset-y-0 left-0 transition-opacity duration-200 motion-reduce:transition-none",
-            easing && (treeOpen ? "pg-fade-in" : "opacity-0"),
+            treeFading && (treeOpen ? "pg-fade-in" : "opacity-0"),
           )}
         >
           {treePane}

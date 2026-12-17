@@ -421,6 +421,22 @@ describe("PolicyPanes", () => {
       expect(grid()).not.toHaveClass(EASE);
     });
 
+    it("leaves the rail and the folded tree alone when the tree stays a rail", () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("innerWidth", 1600);
+      layoutAt(1500);
+      useUi.setState({ treeCollapsed: true });
+      renderPanes();
+
+      // Folded, then into Focus: still a rail, so nothing fades.
+      act(() => useUi.setState({ focus: true }));
+      expect(grid()).toHaveClass(EASE);
+      expect(
+        screen.getByRole("button", { name: "Show the files" }),
+      ).not.toHaveClass("pg-fade-in");
+      expect(screen.getByText("tree")).not.toBeVisible();
+    });
+
     it("keeps easing through a second toggle made before the first ends", () => {
       vi.useFakeTimers();
       vi.stubGlobal("innerWidth", 1600);

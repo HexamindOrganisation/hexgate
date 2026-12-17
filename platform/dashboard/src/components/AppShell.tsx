@@ -283,7 +283,9 @@ function SideFold({
         className,
       )}
     >
-      <div className="min-h-0 overflow-hidden">{children}</div>
+      {/* The clip reaches 4 px past the content (-m-1 p-1, no net change to
+          the layout), so a focus ring drawn round a row inside stays whole. */}
+      <div className="-m-1 min-h-0 overflow-hidden p-1">{children}</div>
     </div>
   );
 }
