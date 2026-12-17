@@ -391,6 +391,10 @@ _QUANT_POLICY = {
                     "mode": "allow",
                     "constraints": ['every(args.groups, any(.members, . == "admin"))'],
                 },
+                "nev": {
+                    "mode": "allow",
+                    "constraints": ['not every(args.files, startswith(., "/tmp/"))'],
+                },
             }
         }
     },
@@ -417,6 +421,19 @@ _QUANT_POLICY = {
             "allow",
         ),
         ("ne", {"groups": [{"members": ["a"]}, {"members": ["admin"]}]}, "deny"),
+        # An object is not a list: it fails closed, though its values would
+        # pass. Rego's every/some iterate an object's values, so the WASM
+        # engine allowed these (#423).
+        ("ev", {"files": {"a": "/tmp/a", "b": "/tmp/b"}}, "deny"),
+        ("ev", {"files": {}}, "deny"),  # vacuous on a list, closed on an object
+        ("an", {"roles": {"r": "admin"}}, "deny"),
+        ("sf", {"items": {"a": {"price": 50}}}, "deny"),
+        ("ne", {"groups": {"g": {"members": ["admin"]}}}, "deny"),  # outer object
+        ("ne", {"groups": [{"members": {"m": "admin"}}]}, "deny"),  # inner object
+        # Negated, the quantifier's False flips, on both engines alike.
+        ("nev", {"files": ["/tmp/a"]}, "deny"),
+        ("nev", {"files": ["/etc/a"]}, "allow"),
+        ("nev", {"files": {"a": "/tmp/a"}}, "allow"),
     ],
 )
 def test_quantifier_parity(tool: str, args: dict, expect: str) -> None:
