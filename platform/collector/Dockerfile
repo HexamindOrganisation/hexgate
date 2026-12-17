@@ -8,7 +8,7 @@
 # (tag kept for readability); Dependabot proposes the bumps.
 # Runs on the BUILD platform and cross-compiles for the target (Go needs no
 # emulation for that), so a multi-arch build compiles natively.
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
 ARG TARGETOS TARGETARCH
 
 WORKDIR /src
@@ -30,7 +30,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # Slim-not-distroless on purpose: the compose healthcheck is a bash /dev/tcp
 # probe (the ocb manifest builds no health extension into the collector, so
 # there is no HTTP endpoint to hit).
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+
+# Debian publishes security fixes to bookworm-security days to weeks before
+# the official image is rebuilt with them, and the image scan fails on any
+# fixable HIGH it still lacks: apply them at build time.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out/hexgate-collector /usr/local/bin/hexgate-collector
 # The image ships the same config.yaml dev runs; every deploy-varying value in
