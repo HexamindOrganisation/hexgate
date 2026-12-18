@@ -441,6 +441,99 @@ def test_quantifier_parity(tool: str, args: dict, expect: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Differential: every construct x odd-typed values, the two engines agreeing
+# ---------------------------------------------------------------------------
+
+# One constraint per construct of the grammar, each reading `args.v`.
+_DIFF_CONSTRAINTS = {
+    "sw": 'startswith(args.v, "a")',
+    "ew": 'endswith(args.v, "a")',
+    "ct": 'contains(args.v, "a")',
+    "mt": 'matches(args.v, "^a")',
+    "eq": 'args.v == "a"',
+    "eqn": "args.v == 1",
+    "eqb": "args.v == true",
+    "eql": 'args.v == ["a"]',
+    "ne": 'args.v != "a"',
+    "inl": 'args.v in ["a", 1, true]',
+    "nin": 'args.v not in ["a", 1, true]',
+    "le": "args.v <= 5",
+    "ges": 'args.v >= "m"',
+    "cnt": "count(args.v) <= 2",
+    "cmpx": "args.v <= args.w",
+    "nsw": 'not startswith(args.v, "a")',
+    "nle": "not (args.v <= 5)",
+    "neq": 'not (args.v == "a")',
+    "ev": 'every(args.v, . == "a")',
+    "an": 'any(args.v, . == "a")',
+    "evs": "every(args.v, .p <= 5)",
+}
+_DIFF_POLICY = {
+    "version": 1,
+    "roles": {
+        "default": {
+            "tools": {
+                name: {"mode": "allow", "constraints": [c]}
+                for name, c in _DIFF_CONSTRAINTS.items()
+            }
+        }
+    },
+}
+_MISSING = object()
+# Every JSON type, empties, and the near-misses a caller can send instead of
+# what a constraint was written for (an object for a list, a number for a
+# string, true for 1...).
+_DIFF_VALUES = [
+    "a", "abc", "xyz", "", "A", 1, 0, 5, 6, 1.0, 5.5, -1, True, False, None,
+    [], ["a"], ["a", "b"], [1, 2, 3], {}, {"k": "a"}, {"p": 1}, [{"p": 1}],
+    [{"p": 9}], [{"q": 1}], [[]], _MISSING,
+]  # fmt: skip
+
+
+@functools.lru_cache(maxsize=None)
+def _diff_engines():
+    """Both engines for the differential policy, built once: ~600 decisions
+    would otherwise recompile and re-instantiate it each time."""
+    py = load_policy_set_from_dict(_DIFF_POLICY)
+    wasm = WasmPolicy.from_bytes(_wasm_bytes(compile_to_rego(_DIFF_POLICY)))
+    return py, wasm
+
+
+def _diff_outcomes(tool: str, args: dict) -> tuple[str, str]:
+    py, wasm = _diff_engines()
+    py_out = py.evaluate(
+        role="default", tool=tool, args=args, attributes=None, run=None, usage=NO_USAGE
+    ).outcome.value
+    d = wasm.decide(
+        role="default", tool=tool, args=args, ctx=None, run=None, usage=NO_USAGE
+    )
+    wasm_out = (
+        "allow" if d.allow else "needs_approval" if d.requires_approval else "deny"
+    )
+    return py_out, wasm_out
+
+
+@pytest.mark.parametrize("tool", list(_DIFF_CONSTRAINTS))
+def test_engines_agree_on_odd_typed_values(tool: str) -> None:
+    """Not which answer is right (the cases above pin that), only that both
+    engines give the same one, for values nobody wrote a case for. It found
+    #423: every/any let an object through on wasm only."""
+    others = [3, "m", None, [1]] if tool == "cmpx" else [_MISSING]
+    diverging = []
+    for v in _DIFF_VALUES:
+        for w in others:
+            args = {} if v is _MISSING else {"v": v}
+            if w is not _MISSING:
+                args["w"] = w
+            py, wasm = _diff_outcomes(tool, args)
+            if py != wasm:
+                diverging.append(f"{args}: py={py} wasm={wasm}")
+    assert not diverging, f"{_DIFF_CONSTRAINTS[tool]} diverges on: " + "; ".join(
+        diverging
+    )
+
+
+# ---------------------------------------------------------------------------
 # role / tool facts in constraints (2g) — parity with Rego input.role/input.tool
 # ---------------------------------------------------------------------------
 
