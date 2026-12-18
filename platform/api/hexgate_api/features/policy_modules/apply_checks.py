@@ -221,9 +221,12 @@ def _strip_roles(message: str) -> str:
     """``message`` without the roles that carry its defect. Mirrors the SDK
     analyzer (hexgate/security/analyzer.py): the ``where`` clause,
     ``" in " + ", ".join(f"role {r!r}")``, left out once every role carries
-    the defect (lines 1372, 1424, 1520), and the ``owner``, ``f"role {role!r}"``,
-    that a resolved role's drift lint opens with (line 1282, used at 924, 942
-    and 998). Its tests run the real analyzer, so a reworded clause fails them."""
+    the defect (``_role_carriers``, the drift lints, and ``_carried`` for
+    ``unknown-root`` and ``negated-usage-cap``, where it follows the tool's
+    ``" on tool {tool!r}"``, which stays: the tool is part of the defect), and
+    the ``owner``, ``f"role {role!r}"``, that a resolved role's drift lint
+    opens with. Named, not numbered: the analyzer's lines move. Its tests run
+    the real analyzer, so a reworded clause fails them."""
     message = _ROLE_OWNER.sub("", message, count=1)
     return _ROLE_CLAUSE.sub("", message, count=1)
 
