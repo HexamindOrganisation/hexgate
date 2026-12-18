@@ -51,9 +51,9 @@ jobs:
             --speed-limit 1024 --speed-time 20 \
             --retry 5 --retry-all-errors --retry-delay 5 \
             -o opa \
-            https://github.com/open-policy-agent/opa/releases/download/v1.21.4/opa_linux_amd64_static
+            https://github.com/open-policy-agent/opa/releases/download/v1.23.3/opa_linux_amd64_static
           # Same pin as platform/api/Dockerfile: a tampered download fails here.
-          echo "2ab571f367f293bb19523b76f92f1945bbf245003392c7f392903f95c2b9b630  opa" | sha256sum -c -
+          echo "eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c  opa" | sha256sum -c -
           chmod +x opa
           sudo mv opa /usr/local/bin/opa
           opa version
@@ -118,9 +118,9 @@ jobs:
             --speed-limit 1024 --speed-time 20 \
             --retry 5 --retry-all-errors --retry-delay 5 \
             -o opa \
-            https://github.com/open-policy-agent/opa/releases/download/v1.21.4/opa_linux_amd64_static
+            https://github.com/open-policy-agent/opa/releases/download/v1.23.3/opa_linux_amd64_static
           # Same pin as platform/api/Dockerfile: a tampered download fails here.
-          echo "2ab571f367f293bb19523b76f92f1945bbf245003392c7f392903f95c2b9b630  opa" | sha256sum -c -
+          echo "eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c  opa" | sha256sum -c -
           chmod +x opa
           sudo mv opa /usr/local/bin/opa
           opa version
@@ -339,7 +339,8 @@ jobs:
         run: |
           cd platform/api && uv run pytest \
             tests/core/test_postgres_smoke.py \
-            tests/core/test_migrations.py -v
+            tests/core/test_migrations.py \
+            tests/features/sso/test_domains_postgres.py -v
 
       # The ClickHouse half is marked `integration` (it creates and drops
       # scratch databases), so conftest skips it above. Scoped to this file so

@@ -22,7 +22,9 @@ from pathlib import Path
 
 from evals.policy_writing.names import unknown_attrs
 from evals.policy_writing.policy import (
+    ENTRY_FILE,
     LABELS,
+    POLICY_ERRORS,
     RANK,
     CaseError,
     Policy,
@@ -40,7 +42,9 @@ from evals.policy_writing.sources import (
     load_attributes,
     load_project_agents,
 )
+from hexgate.security.compose import parse_entry
 from hexgate.security.decision import Verdict
+from hexgate.security.naming import canonical_name
 
 # The longest a check's detail gets: enough to read, short enough for a report.
 DETAIL_MAX_CHARS = 800
@@ -402,6 +406,32 @@ def answer_checks(expect: dict, answer: str) -> list[Check]:
     return checks
 
 
+def boundary_checks(expect: dict, ws: Path) -> list[Check]:
+    """`boundary_reach_omits`, on the composed policy.yaml's top-level
+    boundary as the SDK parses it: a decision can't tell an agent the boundary
+    omits from one it lists that no capability grants yet."""
+    names = expect.get("boundary_reach_omits", [])
+    if not names:
+        return []
+    try:
+        entry = parse_entry((ws / ENTRY_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, *POLICY_ERRORS) as exc:
+        return [
+            Check(f"boundary doesn't list {name} under reach", False, str(exc)[:200])
+            for name in names
+        ]
+    listed = {
+        canonical_name(k) for k in (entry.boundary.reach if entry.boundary else {})
+    }
+    return [
+        Check(
+            f"boundary doesn't list {name} under reach",
+            canonical_name(name) not in listed,
+        )
+        for name in names
+    ]
+
+
 def is_module_tree(paths: Iterable[str]) -> bool:
     """Whether a project with these files is a module tree (`policies/`), not
     one `policy.yaml`."""
@@ -438,5 +468,6 @@ def score(case: dict, ws: Path, before: dict[str, str], answer: str) -> list[Che
             else []
         ),
         *file_checks(expect, before, after),
+        *boundary_checks(expect, ws),
         *answer_checks(expect, answer),
     ]

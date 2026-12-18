@@ -1,7 +1,8 @@
 # OpenTelemetry Collector Builder (ocb) manifest. Generates the Go source
 # under this directory — `make collector-generate` runs it. All
-# components pinned to the same release train (v0.158.0 / v1.64.0 for the
-# confmap providers, which version separately) so their internal
+# components pinned to the same release train (v0.167.0 / v1.73.0 for the
+# stable modules — otlpreceiver and the confmap providers — which version
+# separately) so their internal
 # interfaces are guaranteed compatible with each other.
 dist:
   name: hexgate-collector
@@ -11,16 +12,16 @@ dist:
   output_path: .
 
 receivers:
-  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.158.0
+  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0
 
 processors:
-  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.158.0
-  - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.158.0
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourceprocessor v0.158.0
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/attributesprocessor v0.158.0
+  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.167.0
+  - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.167.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourceprocessor v0.167.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/attributesprocessor v0.167.0
 
 exporters:
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/exporter/kafkaexporter v0.158.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/exporter/kafkaexporter v0.167.0
 
 extensions:
   # Real Biscuit auth: verifies the API key's Ed25519 signature chain and its
@@ -32,18 +33,18 @@ extensions:
   # file redirects the module to this tree, so nothing is ever fetched for it.
   # (ocb's own per-module `path:` field would emit `=> extension/...` without
   # the leading `./` that Go requires, so the replace is written by hand.)
-  # Its go.mod pins the same v1.64.0 / v0.158.0 train as everything above —
+  # Its go.mod pins the same v1.73.0 / v0.167.0 train as everything above —
   # Go resolves each module to the highest version required anywhere in the
   # build, so a drifting pin there would silently upgrade this whole
   # distribution.
   - gomod: hexgate.dev/collector/extension/hexgatebiscuitauth v0.1.0
 
 providers:
-  - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.64.0
-  - gomod: go.opentelemetry.io/collector/confmap/provider/envprovider v1.64.0
+  - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.73.0
+  - gomod: go.opentelemetry.io/collector/confmap/provider/envprovider v1.73.0
 
 telemetry:
-  gomod: go.opentelemetry.io/collector/service v0.158.0
+  gomod: go.opentelemetry.io/collector/service v0.167.0
   import: go.opentelemetry.io/collector/service/telemetry/otelconftelemetry
 
 # Build the Biscuit auth extension from this tree instead of resolving

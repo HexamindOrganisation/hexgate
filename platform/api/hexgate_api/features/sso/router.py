@@ -26,6 +26,14 @@ from hexgate_api.features.sso.auth_client import (
     AuthUnavailable,
     get_auth_client,
 )
+from hexgate_api.features.sso.domains import (
+    DomainNotAllowed,
+    DomainNotClaimed,
+    DomainTaken,
+    TooManyDomains,
+    TxtNotFound,
+    verify_domain,
+)
 from hexgate_api.features.sso.service import (
     SecretRequired,
     delete_connection,
@@ -34,7 +42,7 @@ from hexgate_api.features.sso.service import (
     read_connection,
 )
 from hexgate_api.models import OrganizationMember, User
-from hexgate_api.schemas import SsoConnectionPut, SsoConnectionRead
+from hexgate_api.schemas import SsoConnectionPut, SsoConnectionRead, SsoDomainVerified
 from hexgate_api.settings import get_settings
 
 
@@ -64,6 +72,12 @@ _AUTH_UNAVAILABLE = HTTPException(
 )
 
 
+def _domain_taken(exc: DomainTaken) -> HTTPException:
+    return HTTPException(
+        status_code=409, detail={"code": "sso_domain_taken", "domain": exc.domain}
+    )
+
+
 @router.get("")
 async def api_get_sso(
     org_id: str,
@@ -79,7 +93,7 @@ async def api_get_sso(
     except AuthUnavailable:
         # Never needs_secret on a guess: that would ask for a secret auth has.
         raise _AUTH_UNAVAILABLE from None
-    return read_connection(conn, needs_secret=not exists)
+    return await read_connection(session, conn, needs_secret=not exists)
 
 
 @router.put(
@@ -97,6 +111,10 @@ async def api_put_sso(
     user, _ = membership
     try:
         conn = await put_connection(session, org_id, body, user.id, auth)
+    except TooManyDomains:
+        raise HTTPException(
+            status_code=422, detail={"code": "sso_too_many_domains"}
+        ) from None
     except SecretRequired:
         raise HTTPException(
             status_code=422, detail={"code": "sso_secret_required"}
@@ -111,10 +129,17 @@ async def api_put_sso(
             status_code=422,
             detail={"code": "sso_discovery_failed", "message": str(exc)},
         ) from None
+    except DomainNotAllowed as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "sso_domain_not_allowed", "domain": exc.domain},
+        ) from None
+    except DomainTaken as exc:
+        raise _domain_taken(exc) from None
     except AuthUnavailable:
         raise _AUTH_UNAVAILABLE from None
     # auth has just accepted the provider.
-    return read_connection(conn, needs_secret=False)
+    return await read_connection(session, conn, needs_secret=False)
 
 
 @router.delete(
@@ -136,3 +161,32 @@ async def api_delete_sso(
     except AuthUnavailable:
         raise _AUTH_UNAVAILABLE from None
     return Response(status_code=204)
+
+
+@router.post(
+    "/domains/{domain}/verify",
+    dependencies=[Depends(require_org_owner), Depends(require_dashboard_origin)],
+)
+async def api_verify_sso_domain(
+    org_id: str,
+    domain: str,
+    membership: tuple[User, OrganizationMember] = Depends(require_org_owner),
+    session: AsyncSession = Depends(get_session),
+) -> SsoDomainVerified:
+    user, _ = membership
+    conn = await find_connection(session, org_id)
+    if conn is None:
+        raise _NO_CONNECTION
+    try:
+        verified_at = await verify_domain(session, conn, domain, user.id)
+    except DomainNotClaimed:
+        raise HTTPException(
+            status_code=404, detail={"code": "sso_domain_not_claimed"}
+        ) from None
+    except TxtNotFound:
+        raise HTTPException(
+            status_code=409, detail={"code": "sso_txt_not_found"}
+        ) from None
+    except DomainTaken as exc:
+        raise _domain_taken(exc) from None
+    return SsoDomainVerified(verified_at=verified_at)

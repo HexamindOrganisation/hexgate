@@ -410,7 +410,7 @@ redpanda-reset: ## Wipe ONLY the Redpanda data volume, restart, and recreate top
 # invisible to `./...` from platform/collector, so both get their own steps
 # below.
 
-COLLECTOR_BUILDER_VERSION := v0.158.0
+COLLECTOR_BUILDER_VERSION := v0.167.0
 COLLECTOR_EXT_BISCUITAUTH := platform/collector/extension/hexgatebiscuitauth
 COLLECTOR_EXT_INTEGRATION := platform/collector/integration
 

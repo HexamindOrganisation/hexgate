@@ -14,10 +14,15 @@ receivers:
         # — deliberately NOT raised alongside the HTTP receiver below. The SDK
         # is HTTP-only (_senders.py imports the proto.http exporter), and 4317
         # is unpublished; anything that starts using it needs this raised too.
-        # Required for message_key_from_metadata_key (see the kafka
-        # exporter below) to see project_id at all — client metadata
-        # isn't propagated to downstream consumers by default.
-        include_metadata: true
+        # Must stay false, unlike HTTP below. Since configgrpc v1.73 the OTLP
+        # gRPC services authenticate before the interceptor chain, and the
+        # client-info interceptor that runs afterwards would, with this on,
+        # rebuild client.Info.Metadata from the raw request headers: the
+        # project_id hexgatebiscuitauth resolved would be lost, authorization
+        # would come back, and a client-sent project_id would win. Off, it only
+        # sets the peer address, so the extension's metadata is what reaches
+        # the batch processor's metadata_keys and the kafka exporter.
+        include_metadata: false
       http:
         endpoint: ${env:HEXGATE_COLLECTOR_HTTP_ENDPOINT:-127.0.0.1:4318}
         auth:

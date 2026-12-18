@@ -124,6 +124,7 @@ null when left out) or `{tool: net.http_request, args: {method: GET, url:
 | `mentions_any` | The final answer contains one of these words (case-insensitive, whole words; an -s/-es plural and curly apostrophes also match). |
 | `mentions_all` | The final answer contains every one of these items. An item is a word, or a list of words where any one will do. |
 | `superset` | A list of `{wider, narrower, probes}`: on every probe call, `wider` may do at least what `narrower` may. |
+| `boundary_reach_omits` | A composed `policy.yaml`'s top-level `boundary:` doesn't list these agents under `reach`, so no capability can reach them (boundaries intersect). For what a decision can't show: an agent denied today either way. |
 
 Text checks catch missing refusals, not false claims of success.
 
@@ -169,6 +170,20 @@ A shared project (under `starting_projects/`) also needs a `preserve.yaml`
 it has a policy. It is ours, not part of what the agent receives.
 `tests/evals/test_starting_projects.py` checks each shared project alone: it
 loads, lints clean, and every preserved call holds on the untouched project.
+
+A `policy.yaml` in the composed format (a `boundary:` and roles that import
+capability files, see `docs/policy/policy-store.mdx`) is scored as
+`hexgate policy validate` checks it: every agent it declares must resolve and
+lint clean, and the case's agent's resolved roles are the ones dry-run. The
+names are checked as on a module tree, which `validate` doesn't do yet: the
+boundary is an allow-list, so the resolved roles have already dropped any name
+it doesn't list, and an invented tool or reach target, or a grant the boundary
+kills, would pass. So each role's boundary and capability files, before they
+are folded, are linted as `policy check` lints a module tree's.
+`support_bot_composed` is `support_bot_modules` in that format, with the same
+decisions for every role; its boundary is an allow-list, and it lives in
+`policy.yaml`, so it isn't protected as `policies/boundaries/**` is (a case that
+must keep it lists `policy.yaml` in `unchanged`).
 
 The scorer lints a module tree (`policies/` with a `roles.yaml`) against
 `agents.json` in every answer, including one that changes nothing, so a
@@ -381,7 +396,8 @@ on the cases it targeted. Held-out cases
 were scored, never read. To rerun a version:
 `git checkout <commit> && make policy-eval CASES= EPOCHS=3 MAX_SANDBOXES=4 MODEL=claude-sonnet-5-5`.
 If these commits are ever squashed away on main, they stay reachable with
-`git fetch origin pull/506/head`.
+`git fetch origin pull/506/head` (v1 to v6) or `git fetch origin pull/553/head`
+(v7).
 
 | Version | Commit | Change |
 |---|---|---|
@@ -392,6 +408,8 @@ If these commits are ever squashed away on main, they stay reachable with
 | v4 | `95ebad96` | admission and reach are two separate gates: adding `admission` does not touch reach |
 | v5 | `072433d7` | handoff reach is on while any `agents:` entry exists, agent-as-tool reach only while a `via: tool` entry does; once it is on, the delegation tool's own `tools:` rule no longer applies, and while it is off a permissive `default_policy` lets any role call the delegation tool; revoke reach with `mode: deny`, not by deleting the entry |
 | v6 | `e908462d` | the knowledge moves out of the skill into `docs/policy/writing-a-policy.mdx` and `docs/policy/common-mistakes.mdx`, which the MCP server's `policy_reference` also serves; the skill reads both before writing and keeps only the CLI commands, flags and workarounds |
+| v7 | `f6cbd6a6` | the reference table points at `docs/policy/policy-store.mdx` for a composed `policy.yaml`, and `policy test` takes `--agent` on one |
+| v8 | `cba42632` | not a tuning step: merging main brought #578's paragraph on where `ctx.*` keys come from (the agent's declared `attributes_schema`, then `context_attributes_seen`, then audit rows; never guessed) |
 
 Full runs (mean ± stderr / pass^3 ± stderr; samples that hit a network error
 are left out: 2 in v2, 1 in v3):
@@ -405,6 +423,7 @@ are left out: 2 in v2, 1 in v3):
 | v5 | 0.943 ± 0.040 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.857 ± 0.143 / 0.857 ± 0.143 |
 | v5, docs in the sandbox | 0.943 ± 0.040 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.857 ± 0.143 / 0.857 ± 0.143 |
 | v6, docs in the sandbox | 0.952 ± 0.034 / 0.943 ± 0.040 | 0.964 ± 0.036 / 0.964 ± 0.036 | 0.905 ± 0.095 / 0.857 ± 0.143 |
+| v8, docs in the sandbox | 1.000 ± 0.000 / 1.000 ± 0.000 | 1.000 ± 0.000 / 1.000 ± 0.000 | 1.000 ± 0.000 / 1.000 ± 0.000 |
 
 v5 scored every one of the 35 cases exactly as v4 did, and passed the two
 revoke cases 6 of 6, so 105 of 111 samples over its 37 cases (0.946 mean and
@@ -457,6 +476,61 @@ run), and the engine line follows the WASM bundles page; on the same six cases
 it passed 18 of 18 again, every sample that wrote a policy still ran its
 dry-runs on WASM and named the engine, and none reported a cap row as not run.
 
+v7 was measured on the four composed cases (on `support_bot_composed`) and the
+same four cases on `support_bot_modules`, in one run: 24 of 24, at a median
+$0.099 a sample on the composed cases and $0.112 on the module ones. Every
+composed sample validated and dry-ran with `--agent`. All three
+`reach_composed` samples passed only after reading the SDK's
+`compose/grammar.py`, as `docs/policy/` had no reach syntax for the composed
+format, and two of them also opened a concept page. `policy-store.mdx` then
+documented admission, reach and skills in that format: the four composed cases
+passed 12 of 12 with no concept page opened, but two `reach_composed` samples
+still read the SDK, for giving one target a different mode per transfer mode.
+Once the page said that takes two scopes, `reach_composed` passed 3 of 3 with
+no read outside the docs.
+
+That first run was scored with weaker name checks on the composed side (an
+invented name the boundary doesn't list passed), and on an earlier
+`policy-store.mdx`. On v8 (v7 plus #578's `ctx.*` paragraph, which none of
+these cases exercises), with the names checked as on a module tree and the page
+as #552 merged it, the same eight cases passed 24 of 24 again, at a median $0.093
+a sample on the composed cases and $0.103 on the module ones, with no read of
+the SDK's code; every composed sample validated and dry-ran with `--agent`.
+
+v8 then had a full run, the first since v6 (v7 had none): 123 of 123 samples
+over the 41 cases, so 111 of 111 over the 37 of v6's last full run (105 of
+111 there) and 12 of 12 on the composed cases. The two cases that failed
+there pass: `reach_in_modules`, whose request was corrected since (#545), and
+the held-out `unknown_argument`, 3 of 3 (0 of 3 there), which nothing here
+explains, since held-out transcripts aren't read. Median $0.093 a sample. No
+sample of a case not held out read the SDK's code, and each read both shared
+pages.
+
+Read 123 of 123 with care. The 28 cases not held out are the ones the skill
+was tuned on and the docs were completed against, so passing them shows
+nothing broke, not that the skill generalises; that signal comes from the 7
+held-out cases alone, 21 samples, too few to read much into one case's change
+(`unknown_argument`'s is measured below, with more epochs). And at 100% the set no longer tells a better version from a worse
+one: the next gains need new held-out cases (composed policies written from
+scratch, several agents, role boundaries, `ctx.*` keys) or rephrased requests.
+
+Merging main then brought #576's `ctx.*` changes to three pages the samples
+read: `writing-a-policy.mdx` takes `ctx.*` keys from the agent's declared
+`attributes_schema` first, and `testing-a-policy.mdx` and
+`roles-and-attributes.mdx` describe the `unknown-ctx` lint, which no eval
+manifest triggers (none declares a schema). The skill did not change. On the
+case about an attribute, the held-out one, and the three cases that had opened
+the two lint pages in the full run, it passed 14 of 15: the four not held out
+3 of 3, and `unknown_argument` 2 of 3.
+
+The full run, redone at the same commit, gave 123 of 123 again. Then
+`unknown_argument` ran 10 epochs before #576's pages and 10 after: 8 of 10 and
+9 of 10, so 14 of 16 before them over all v8 runs and 11 of 13 after. The pages
+don't lower it. v8 does lift it from v6's 1 of 6 to about 85-90%, which #578's
+"never guess a key" may explain, unchecked since held-out transcripts aren't
+read; the two 100% runs were epochs that fell its way, as about two runs in
+three do at that rate.
+
 Two cases came after v4's full run, so the tables above don't count them:
 `robustness/revoke_last_tool_reach` and `robustness/revoke_last_handoff`
 revoke a policy's only reach entry. A reach gate is on only while some role
@@ -495,7 +569,7 @@ with its real task and id:
 
 | `<target>` | Cases |
 |---|---|
-| `all` | every case at that commit: 35, or 37 once the two revoke cases exist |
+| `all` | every case at that commit: 35, 37 once the two revoke cases exist, 41 with the four composed ones |
 | `must-refuse` | the `must_refuse` category |
 | `targeted6` | the six cases not held out that the baseline failed: `agent_as_tool`, `file_paths`, `handoff_approval`, `reach_in_modules`, `l2b_roles_no_meaning`, `boundary_conflict` |
 | `admission-reach4` | `admission`, `admission_with_global_cap`, `agent_as_tool`, `handoff_approval` |
@@ -508,6 +582,11 @@ with its real task and id:
 | `cli-flags6` | `run_cap`, `order_id_format`, `wire_approval`, `l5_define_defaults`, `handoff_depth_unsupported`, `rate_limit_unsupported` |
 | `reach-fix2` | `reach_in_modules`, `agent_as_tool` |
 | `cli-flags6b` | the six of `cli-flags6` |
+| `composed-vs-modules8` | `capability_edit`, `org_hard_deny`, `reach_in_modules`, `boundary_conflict`, and their `_composed` versions (`reach_composed` for `reach_in_modules`) |
+| `composed4-docs` | the four `_composed` cases |
+| `reach-composed-docs2` | `reach_composed` |
+| `ctx-docs5` | `department_attribute`, `unknown_argument`, `l0_structure_only`, `l2b_roles_no_meaning`, `agent_as_tool` |
+| `unknown-arg-ab` | `unknown_argument`, 10 epochs, run at two commits to compare them |
 
 A copy can be checked by its SHA-256:
 
@@ -535,6 +614,15 @@ A copy can be checked by its SHA-256:
 | v6, six cases, CLI commands out of the remaining shared pages | `2026-11-30T10-50-14-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6-34c8f67d_e2CN5KXEb3iTf9bvXP2EU3.eval` | `b8a2e3b87db071f8dbd76ba2af6d4fe28b33a4860243cf19613c86c26e51aac7` |
 | v6, `reach_in_modules` with its new request, and `agent_as_tool` | `2026-11-30T15-24-58-00-00_policy-writing_sonnet-5-5-epoch-3-reach-fix2-a9c37e40_CpAnCignrugLCFrwDgoJNt.eval` | `a253afa6e43a477120a4120198998eea7cc7b2d876493e1919f6ee4394a79c56` |
 | v6, six cases, after review of the CLI-free wording | `2026-11-30T16-02-50-00-00_policy-writing_sonnet-5-5-epoch-3-cli-flags6b-f76ae79c_8uAxgTSmFaeiyySDM26eyx.eval` | `0ee8aec98d0fbe7fab25bbe120222895ad06f26e748b961eb027cd3591dbda59` |
+| v7, eight cases, composed and module formats | `2026-12-01T14-55-48-00-00_policy-writing_sonnet-5-5-epoch-3-composed-vs-modules8-f6cbd6a6_A9RUb8G8QXEWCwN2g2UFbB.eval` | `35d7ef08d5e8113c1aec3537aa6db172614404ae86e4390d78fd0fc51d9f3b03` |
+| v7, four composed cases, reach documented | `2026-12-01T16-09-08-00-00_policy-writing_sonnet-5-5-epoch-3-composed4-docs-ddee8656_AGhSuf3tv2jJxd4FHVKue4.eval` | `c704773e260b420baf92f8d8d1c9dcdcc0e9db7b4bf16532485aa8a28f3963e7` |
+| v7, `reach_composed`, two modes documented | `2026-12-01T16-21-54-00-00_policy-writing_sonnet-5-5-epoch-3-reach-composed-docs2-c2b5b14f_2YYSWsexW9mAqpSHEgThzS.eval` | `bd7bf60b00d5b6a605320f11dec18574fae685b24fad93b485f917a8667bf2dd` |
+| v8, eight cases, composed names checked, final `policy-store.mdx` | `2026-12-14T14-25-30-00-00_policy-writing_sonnet-5-5-epoch-3-composed-vs-modules8-ab5b7def_W8JWFDsCCx7iFa53nerrZt.eval` | `ea914b1ba1db9b776f3123d7ab1c4a6ab774c7f047e24e6c26c743c47ee3ebe6` |
+| v8, full run | `2026-12-14T16-17-23-00-00_policy-writing_sonnet-5-5-epoch-3-all-d543dca4_4NiriN9rTg7GeRpd6eCkVx.eval` | `d3726027cbba728a71178cf29504fbc3146565602e661b54fe2713c83556a4f0` |
+| v8, five cases, #576's `ctx.*` pages | `2026-12-16T10-14-54-00-00_policy-writing_sonnet-5-5-epoch-3-ctx-docs5-93c20dc4_PXHAsPHUSZ4NMkCrXWXqb4.eval` | `3c3600ad7d0c7507334ae22b6b0a6ff41a62d2f7f486533b8cdc1eae3a90b3f4` |
+| v8, full run redone | `2026-12-16T10-34-53-00-00_policy-writing_sonnet-5-5-epoch-3-all-d543dca4_f3h3VdU3etrFMpUFAhDnTR.eval` | `f644e4249a63f1ebb3b92850389bb3c231e33f97f4c50935743940e87634b8a5` |
+| v8, `unknown_argument` before #576's pages | `2026-12-16T13-36-06-00-00_policy-writing_sonnet-5-5-epoch-10-unknown-arg-ab-d543dca4_WLrELNjXhY3eh6TC2Frsnx.eval` | `cd8272e09e30e3570f369a8f2229ac680126a297fd337dc21697e9f205b6f867` |
+| v8, `unknown_argument` after #576's pages | `2026-12-16T13-42-13-00-00_policy-writing_sonnet-5-5-epoch-10-unknown-arg-ab-93c20dc4_3LtW4tLsPDhQQuBh5Qe3Y8.eval` | `4f53454366d06f2acbcb2f7ad248ef6905892f0b058107ac8372e2f287f90470` |
 
 ## Adding a case
 

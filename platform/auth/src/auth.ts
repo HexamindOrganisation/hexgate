@@ -8,6 +8,7 @@ import { jwt } from "better-auth/plugins";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { isAllowed } from "./allowlist.ts";
+import { CALLBACK_ROUTE, describeFailure, errorRedirectQuery, ssoFailedURL } from "./callback.ts";
 import { stampSessionClaims } from "./claims.ts";
 import type { AuthConfig } from "./config.ts";
 
@@ -21,6 +22,7 @@ export type AuthOptions = Pick<AuthConfig, "secret" | "issuer"> & {
 export function createAuth(options: AuthOptions) {
   // The dashboard and this service share the app host's origin.
   const dashboardOrigin = new URL(options.issuer).origin;
+  const ssoFailed = ssoFailedURL(dashboardOrigin);
   return betterAuth({
     baseURL: dashboardOrigin,
     basePath: "/api/auth",
@@ -36,7 +38,8 @@ export function createAuth(options: AuthOptions) {
     trustedOrigins: [dashboardOrigin, ...(options.extraTrustedOrigins ?? [])],
     // A callback Better Auth cannot tie to a sign-in (state expired after 10
     // minutes at the IdP, a back button) lands on the dashboard, not on /error.
-    onAPIError: { errorURL: `${dashboardOrigin}/sign-in?error=sso_failed` },
+    // The after hook below then drops the error Better Auth appends to it.
+    onAPIError: { errorURL: ssoFailed },
     // Throwaway: the dashboard exchanges the hand-off token and signs out.
     session: {
       expiresIn: 300,
@@ -66,6 +69,13 @@ export function createAuth(options: AuthOptions) {
       before: createAuthMiddleware(async ctx => {
         if (!ctx.request) return;
         if (!isAllowed(ctx.request.method, ctx.path, ctx.body, dashboardOrigin)) throw new APIError("NOT_FOUND");
+      }),
+      after: createAuthMiddleware(async ctx => {
+        if (ctx.path !== CALLBACK_ROUTE) return;
+        const query = errorRedirectQuery(ctx.context.returned);
+        if (!query) return;
+        console.error("sso callback failed:", describeFailure(ctx.params?.providerId, query));
+        throw ctx.redirect(ssoFailed);
       }),
     },
   });

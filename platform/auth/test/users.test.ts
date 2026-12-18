@@ -77,5 +77,5 @@ test("test_when_idp_recreates_user_with_same_email_then_new_user_signs_in", asyn
 test("test_when_callback_has_no_state_then_lands_on_dashboard_sign_in", async () => {
   const res = await new Browser().fetch(`${ISSUER}/sso/callback/sso_users?code=x&state=unknown`);
   expect(res.status).toBe(302);
-  expect(res.headers.get("location")).toMatch(new RegExp(`^${APP}/sign-in\\?error=sso_failed`));
+  expect(res.headers.get("location")).toBe(`${APP}/sign-in?error=sso_failed`);
 });

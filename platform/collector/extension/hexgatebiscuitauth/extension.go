@@ -292,11 +292,12 @@ func stripBearerScheme(value string) string {
 
 // withIdentity attaches the resolved project to the request context.
 //
-// The receiver's own interceptor has already populated client.Info by the time
-// an authenticator runs — confighttp wraps clientInfoHandler outside the auth
-// interceptor, and configgrpc chains client info first, with a comment saying
-// so — which is why this reads the existing metadata and adds to it rather
-// than replacing it.
+// On HTTP, confighttp wraps clientInfoHandler outside the auth interceptor, so
+// client.Info already carries the request headers here, which is why this
+// reads the existing metadata and adds to it rather than replacing it. On gRPC,
+// configgrpc (>= v1.73) authenticates before its client-info interceptor, so
+// the receiver must run with include_metadata: false or that interceptor
+// overwrites this metadata (see config.yaml).
 func withIdentity(ctx context.Context, projectID string, id *identity) context.Context {
 	info := client.FromContext(ctx)
 

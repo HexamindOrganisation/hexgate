@@ -331,9 +331,9 @@ Per request, the extension:
    `HEXGATE_COLLECTOR_REVOCATION_POLL_INTERVAL` / `_MAX_STALENESS`.
 3. **Resolves `project_id` from the key's row**, not from the token's own
    `project` fact (a mint-time snapshot) and never from a span attribute, and
-   attaches it as client metadata. `include_metadata` on the receiver and
-   `metadata_keys: [project_id]` on the batch processor carry it through to
-   the exporter, where `message_key_from_metadata_key` makes it the **Kafka
+   attaches it as client metadata. `include_metadata` on the HTTP receiver
+   (off on gRPC, see `config.yaml`) and `metadata_keys: [project_id]` on the
+   batch processor carry it through to the exporter, where `message_key_from_metadata_key` makes it the **Kafka
    record key**. The record key is the only project attribution downstream.
 
 Processors: `memory_limiter`, a `resource` tag (`collector.name`), a

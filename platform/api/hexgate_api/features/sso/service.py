@@ -23,8 +23,18 @@ from hexgate_api.features.sso.auth_client import (
     ProviderConfig,
 )
 from hexgate_api.features.sso.discovery import discover
-from hexgate_api.models import SsoConnection, utcnow
-from hexgate_api.schemas import SsoConnectionPut, SsoConnectionRead
+from hexgate_api.features.sso.domains import (
+    MAX_DOMAINS,
+    TooManyDomains,
+    delete_domains,
+    list_domains,
+    normalise_all,
+    replace_domains,
+    txt_name,
+    txt_value,
+)
+from hexgate_api.models import SsoConnection, SsoDomain, utcnow
+from hexgate_api.schemas import SsoConnectionPut, SsoConnectionRead, SsoDomainRead
 from hexgate_api.settings import get_settings
 
 _log = logging.getLogger(__name__)
@@ -66,7 +76,10 @@ async def find_connection(session: AsyncSession, org_id: str) -> SsoConnection |
     ).first()
 
 
-def read_connection(conn: SsoConnection, *, needs_secret: bool) -> SsoConnectionRead:
+async def read_connection(
+    session: AsyncSession, conn: SsoConnection, *, needs_secret: bool
+) -> SsoConnectionRead:
+    domains = await list_domains(session, conn.id)
     return SsoConnectionRead(
         protocol=conn.protocol,
         issuer=conn.issuer,
@@ -76,7 +89,16 @@ def read_connection(conn: SsoConnection, *, needs_secret: bool) -> SsoConnection
         enforced=conn.enforced,
         break_glass_user_id=conn.break_glass_user_id,
         needs_secret=needs_secret,
-        domains=[],
+        domains=[_read_domain(row) for row in domains],
+    )
+
+
+def _read_domain(row: SsoDomain) -> SsoDomainRead:
+    return SsoDomainRead(
+        domain=row.domain,
+        txt_name=txt_name(row.domain),
+        txt_value=txt_value(row.verification_token),
+        verified_at=row.verified_at,
     )
 
 
@@ -89,9 +111,12 @@ async def put_connection(
 ) -> SsoConnection:
     """Create or replace the org's connection.
 
-    Raises ``SecretRequired``, the discovery errors, or ``AuthUnavailable``;
-    on any of them nothing is committed.
+    Raises ``TooManyDomains``, ``SecretRequired``, ``DomainNotAllowed``, ``DomainTaken``, the
+    discovery errors, or ``AuthUnavailable``; on any of them nothing is
+    committed, the domain rows included.
     """
+    if len(body.domains) > MAX_DOMAINS:
+        raise TooManyDomains
     conn = await find_connection(session, org_id)
     new_client = (
         conn is None or conn.issuer != body.issuer or conn.client_id != body.client_id
@@ -100,6 +125,7 @@ async def put_connection(
     # that too, and also when only the token endpoint moved.
     if new_client and body.client_secret is None:
         raise SecretRequired
+    domains = normalise_all(body.domains)
     endpoints = await discover(body.issuer)
     created = conn is None
     if conn is None:
@@ -116,6 +142,7 @@ async def put_connection(
     conn.updated_by_user_id = actor_id
     session.add(conn)
     await session.flush()
+    await replace_domains(session, conn, domains, actor_id)
     try:
         await auth.put_provider(
             conn.provider_id,
@@ -153,5 +180,6 @@ async def delete_connection(
 ) -> None:
     """auth first, so a failure there keeps the row and the owner can retry."""
     await auth.delete_provider(conn.provider_id)
+    await delete_domains(session, conn.id)
     await session.delete(conn)
     await session.commit()
