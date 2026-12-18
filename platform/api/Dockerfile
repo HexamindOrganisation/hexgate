@@ -17,7 +17,7 @@ ARG TARGETARCH
 # once, natively, instead of again under emulation.
 # Base images are pinned by digest (tag kept for readability), so a re-pushed
 # tag can't change what we publish; Dependabot proposes the bumps.
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS dashboard
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS dashboard
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
@@ -52,7 +52,7 @@ ADD --checksum=sha256:74ebcc877967025eefbf609436ae620470ddb6a504547d577b717c5610
 FROM opa-${TARGETARCH} AS opa
 
 # The uv binary only, for the runtime stage below.
-FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 # ---- control-plane API ---------------------------------------------------
 # The official Python image, not uv's python image: it is rebuilt with each
