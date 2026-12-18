@@ -57,9 +57,9 @@
   ],
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@types/node": "20.19.43",
+    "@types/node": "26.6.12",
     "tsup": "9.0.0",
-    "typescript": "6.0.3",
+    "typescript": "7.0.2",
     "vitest": "5.1.2"
   },
   "packageManager": "pnpm@12.23.0"
