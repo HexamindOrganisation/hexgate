@@ -62,6 +62,26 @@ def test_map_span_decision_happy_path() -> None:
     assert event.hint is None
 
 
+def test_map_span_decision_carries_the_halting_guard() -> None:
+    attrs = decision_attrs(
+        **{
+            semconv.OUTCOME: "needs_approval",
+            semconv.HALTED_BY: "pii_scrubber",
+            semconv.GUARD_POSITION: "after_tool",
+        }
+    )
+    event = map_span(semconv.SCOPE_AUDIT, make_span(attrs), {})
+
+    assert isinstance(event, DecisionEvent)
+    assert (event.halted_by, event.guard_position) == ("pii_scrubber", "after_tool")
+
+
+def test_map_span_decision_without_a_guard_leaves_guard_fields_empty() -> None:
+    event = map_span(semconv.SCOPE_AUDIT, make_span(decision_attrs()), {})
+
+    assert (event.halted_by, event.guard_position) == ("", "")
+
+
 def test_map_span_llm_happy_path() -> None:
     event = map_span(semconv.SCOPE_USAGE, make_span(usage_attrs()), {})
     assert isinstance(event, LlmInvocationEvent)

@@ -792,3 +792,90 @@ def test_sync_halt_carries_the_enclosing_run_id() -> None:
         )
 
     assert enf.recorded[0].run.run_id == facts.id
+
+
+# ---------------------------------------------------------------------------
+# A guard halt names the guard and its position on the audit trail
+# ---------------------------------------------------------------------------
+
+
+def _halting(position: str, outcome: DecisionOutcome) -> ToolPipeline:
+    """A pipeline whose one guard, ``stop_it``, halts at ``position``."""
+    halt = Halt(reason="stopped", outcome=outcome, detail="ssn 123-45-6789")
+    if position == "before_tool":
+
+        def stop_it(call):
+            return halt
+
+        return _pipe(pre=[stop_it])
+
+    def stop_it(call, out):
+        return halt
+
+    return _pipe(post=[stop_it])
+
+
+_POSITIONS = ("before_tool", "after_tool")
+_HALTS = (DecisionOutcome.DENY, DecisionOutcome.NEEDS_APPROVAL)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("position", _POSITIONS)
+@pytest.mark.parametrize("outcome", _HALTS)
+@pytest.mark.parametrize("approved", [False, True])
+async def test_guard_halt_is_recorded_with_its_guard_and_position(
+    position: str, outcome: DecisionOutcome, approved: bool
+) -> None:
+    if approved and outcome is DecisionOutcome.DENY:
+        pytest.skip("a deny has no approval to grant")
+    enf, inv = FakeEnforcer(), RecordingInvoke()
+    await _run(
+        enf,
+        _halting(position, outcome),
+        {"x": 1},
+        invoke=inv,
+        approval_handler=True if approved else None,
+    )
+
+    (halt,) = [d for d in enf.recorded if d.halted_by is not None]
+    assert halt.outcome is outcome
+    assert halt.halted_by == "stop_it"
+    assert halt.guard_position == position
+    # The guard's free-text detail never reaches the trail.
+    assert "123-45-6789" not in repr(halt)
+
+
+@pytest.mark.parametrize("position", _POSITIONS)
+@pytest.mark.parametrize("outcome", _HALTS)
+def test_guard_halt_is_recorded_with_its_guard_and_position_sync(
+    position: str, outcome: DecisionOutcome
+) -> None:
+    enf, inv = FakeEnforcer(), RecordingInvoke()
+    run_guarded_sync(
+        "echo",
+        {"x": 1},
+        enforcer=enf,
+        pipeline=_halting(position, outcome),
+        approval_handler=None,
+        invoke=inv.sync,
+        render_error=langchain_error,
+    )
+
+    (halt,) = [d for d in enf.recorded if d.halted_by is not None]
+    assert (halt.outcome, halt.halted_by, halt.guard_position) == (
+        outcome,
+        "stop_it",
+        position,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_decision_no_guard_halted_names_no_guard() -> None:
+    enf, inv = (
+        FakeEnforcer(outcome=DecisionOutcome.DENY, reason="nope"),
+        RecordingInvoke(),
+    )
+    await _run(enf, _pipe(pre=[lambda call: None]), {"x": 1}, invoke=inv)
+
+    (decision,) = enf.recorded  # the policy's own deny
+    assert (decision.halted_by, decision.guard_position) == (None, None)
