@@ -183,6 +183,7 @@ describe("OrgSettingsPage", () => {
           row = { ...row, ...JSON.parse(init.body as string) };
           return Response.json(row);
         }
+        if (path.endsWith("/sso")) return new Response("", { status: 404 });
         return Response.json(path === "/v1/orgs" ? [row] : ME);
       },
     );
@@ -242,5 +243,33 @@ describe("OrgSettingsPage", () => {
     await waitFor(() => {
       expect(screen.getByText(/Organization not found/i)).toBeInTheDocument();
     });
+  });
+  it("test_when_owner_and_sso_on_then_sso_section_shown", async () => {
+    stubFetch({
+      "/v1/orgs": [orgRow("owner")],
+      "/v1/users/me": ME,
+      "/v1/orgs/org-1/sso": {
+        protocol: "oidc",
+        issuer: "https://idp.example.com",
+        client_id: "cid",
+        redirect_uri: "https://app.hexgate.ai/api/auth/sso/callback/sso_x",
+        scopes: ["openid", "email", "profile"],
+        enforced: false,
+        break_glass_user_id: null,
+        needs_secret: false,
+        domains: [],
+      },
+    });
+    renderSettings("org-1");
+    expect(await screen.findByText("Single sign-on")).toBeInTheDocument();
+  });
+
+  it("test_when_not_owner_then_no_sso_request_or_section", async () => {
+    stubFetch({ "/v1/orgs": [orgRow("member")], "/v1/users/me": ME });
+    renderSettings("org-1");
+    await screen.findByText(/View-only/i);
+    expect(screen.queryByText("Single sign-on")).not.toBeInTheDocument();
+    const urls = vi.mocked(window.fetch).mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes("/sso"))).toBe(false);
   });
 });
