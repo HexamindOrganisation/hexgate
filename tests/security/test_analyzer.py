@@ -1601,6 +1601,39 @@ def test_when_one_role_carries_a_tools_unknown_root_then_the_tool_comes_first():
     ]
 
 
+@pytest.mark.parametrize(
+    ("doc", "code"),
+    [
+        (
+            {"tools": {"refund": {"mode": "allow", "constraints": ["caller.x == 1"]}}},
+            "unknown-root",
+        ),
+        (
+            {
+                "usage": {"on_unavailable": "deny"},
+                "tools": {
+                    "refund": {
+                        "mode": "allow",
+                        "constraints": ["not (agent_usage.invocations_1h >= 5)"],
+                    }
+                },
+            },
+            "negated-usage-cap",
+        ),
+    ],
+)
+def test_when_every_role_carries_a_tools_defect_then_no_role_is_named(doc, code):
+    # Every role carries it (here the only one): the lint names the tool, and
+    # no role, in its field as in its message.
+    lints = [
+        lint
+        for lint in analyze_policy(load_policy_set_from_dict(doc))
+        if lint.code == code
+    ]
+    assert [(lint.tool, lint.role) for lint in lints] == [("refund", None)]
+    assert " in role " not in lints[0].message
+
+
 def test_when_two_tools_negate_the_same_usage_cap_then_one_lint_per_tool():
     doc = {
         "usage": {"on_unavailable": "deny"},

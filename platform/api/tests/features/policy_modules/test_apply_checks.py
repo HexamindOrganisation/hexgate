@@ -881,6 +881,44 @@ async def test_when_the_saved_files_already_read_the_undeclared_key_under_not_th
     assert not any(i.get("new") for i in check.items)
 
 
+# The saved fail-open read of ``ctx.teir`` on ``refund``, and a new one on
+# ``view``: ``teir`` is never set, so each ``not`` holds and both tools are
+# always allowed.
+_TEIR_ON_TWO_TOOLS = _TEIR_NEGATED + (
+    "  view: { mode: allow, constraint: 'not (ctx.teir == \"silver\")' }\n"
+)
+
+
+@pytest.mark.usefixtures("contract_bot")
+async def test_known_limit_when_a_saved_ctx_defect_spreads_to_another_tool_then_lints_only_warns(
+    session,
+) -> None:
+    """Known limit, pinned so its fix shows up. ``unknown-ctx`` names no tool
+    yet (``unknown-root`` does), so the same undeclared key read fail-open on
+    another tool looks like the saved defect: ``warn``. The test below shows
+    the same draft failing when that defect is not saved."""
+    await _store_ctx(session, _TEIR_NEGATED, support="grants.yaml")
+    check = await _lints_of_files(session, {"grants.yaml": _TEIR_ON_TWO_TOOLS})
+    assert check.status == "warn"
+    assert ("unknown-ctx", "error") in {(i["code"], i["severity"]) for i in check.items}
+    assert not any(i.get("new") for i in check.items)
+
+
+@pytest.mark.usefixtures("contract_bot")
+async def test_when_the_same_draft_has_no_saved_ctx_defect_then_lints_fails(
+    session,
+) -> None:
+    """The contrast to the known limit above: from saved files that read
+    ``ctx.tier`` right, the same draft brings the ``unknown-ctx`` error in, and
+    the check fails."""
+    await _store_ctx(session, _GRANTS, support="grants.yaml")
+    check = await _lints_of_files(session, {"grants.yaml": _TEIR_ON_TWO_TOOLS})
+    assert check.status == "fail"
+    assert [(i["code"], i["severity"]) for i in check.items if i.get("new")] == [
+        ("unknown-ctx", "error")
+    ]
+
+
 @pytest.mark.usefixtures("contract_bot")
 async def test_when_the_draft_reads_an_undeclared_ctx_key_plainly_then_lints_warns(
     session,
