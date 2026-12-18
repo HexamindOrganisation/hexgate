@@ -274,12 +274,14 @@ def register(mcp: FastMCP, api: ApiClient) -> None:
         role applies. Reach to an uncovered sub-agent never does: it is denied
         when `reach_gated` is true, and not checked at all when it is false.
 
-        Two kinds of tool are decided by another rule once the policy has one
-        of that kind, and may still be listed as uncovered tools: an agent
-        used as a tool, by its reach rule (until the policy has a reach rule
-        for some agent used as a tool, it is decided as a tool, and only the
-        tool is listed); and a Google ADK skill tool (load_skill,
-        load_skill_resource, run_skill_script), by the skill's rule.
+        An agent used as a tool is decided by its reach rule once the policy
+        has a reach rule for some agent used as a tool, and is then judged as
+        a sub-agent, not listed as a tool; until then it is decided as a tool,
+        and only the tool is listed. A manifest from an older SDK, which does
+        not name the tool that reaches a sub-agent, may still list it as an
+        uncovered tool. A Google ADK skill tool (load_skill,
+        load_skill_resource, run_skill_script) is decided by the skill's rule
+        once the policy has one, and may still be listed as an uncovered tool.
 
         Each agent is judged against the project policy when the project has
         one, else against its own policy. `has_policy` is false for an agent the
