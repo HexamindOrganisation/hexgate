@@ -1,11 +1,6 @@
 import { PolicyBundle } from "./bundle.js";
 import { decodeBase64 } from "./encoding.js";
-import {
-  BundleIntegrityError,
-  BundleLoadError,
-  BundleSignatureError,
-  PolicySourceError,
-} from "./errors.js";
+import { BundleIntegrityError, BundleSignatureError, PolicySourceError } from "./errors.js";
 
 /** The bundle fields of a platform agent response (`GET` agent payload). */
 export interface PlatformBundlePayload {
@@ -19,14 +14,15 @@ export interface PlatformBundlePayload {
  * Decode and verify the bundle of a platform response. Port of
  * `decode_and_verify_platform_bundle`.
  *
- * Returns null when the platform served no compiled bundle. Otherwise checks
- * the signature first, then the wasm hash, and throws `PolicySourceError` on
- * any failure: a bad bundle is never silently downgraded.
+ * Resolves to null when the platform served no compiled bundle. Otherwise
+ * checks the signature first, then the wasm hash, and rejects with
+ * `PolicySourceError` on any failure: a bad bundle is never silently
+ * downgraded.
  */
-export function decodeAndVerifyPlatformBundle(
+export async function decodeAndVerifyPlatformBundle(
   payload: PlatformBundlePayload,
   publicKeyRaw: Uint8Array,
-): PolicyBundle | null {
+): Promise<PolicyBundle | null> {
   const wasmB64 = payload.bundle_wasm_b64;
   const manifestText = payload.bundle_manifest;
   const sigB64 = payload.bundle_signature_b64;
@@ -46,13 +42,13 @@ export function decodeAndVerifyPlatformBundle(
     );
   }
 
-  const bundle = PolicyBundle.fromParts({
+  const bundle = await PolicyBundle.fromParts({
     wasmBytes,
     manifestBytes: new TextEncoder().encode(manifestText),
     signature,
   });
   try {
-    bundle.verifySignature(publicKeyRaw);
+    await bundle.verifySignature(publicKeyRaw);
     bundle.verifyIntegrity();
   } catch (error) {
     if (error instanceof BundleSignatureError || error instanceof BundleIntegrityError) {
@@ -62,53 +58,6 @@ export function decodeAndVerifyPlatformBundle(
       );
     }
     throw error;
-  }
-  return bundle;
-}
-
-export interface LocalBundleOptions {
-  /**
-   * Raw 32-byte Ed25519 public key. When set, the bundle must carry a valid
-   * signature. When absent, only integrity is checked (dev loop).
-   */
-  publicKey?: Uint8Array;
-}
-
-/**
- * Load and verify a `hexgate policy build` directory, as the Python SDK does
- * for `HEXGATE_LOCAL_POLICY`: integrity first, then the signature when a
- * public key is given. Throws `PolicySourceError`.
- */
-export async function loadLocalBundle(
-  directory: string,
-  options: LocalBundleOptions = {},
-): Promise<PolicyBundle> {
-  let bundle: PolicyBundle;
-  try {
-    bundle = await PolicyBundle.fromDisk(directory);
-    bundle.verifyIntegrity();
-  } catch (error) {
-    if (error instanceof BundleLoadError || error instanceof BundleIntegrityError) {
-      throw new PolicySourceError(
-        `local policy bundle at ${directory} failed to load: ${error.message}`,
-        { cause: error },
-      );
-    }
-    throw error;
-  }
-
-  if (options.publicKey !== undefined) {
-    try {
-      bundle.verifySignature(options.publicKey);
-    } catch (error) {
-      if (error instanceof BundleSignatureError) {
-        throw new PolicySourceError(
-          `local policy bundle at ${directory} failed signature verification: ${error.message}`,
-          { cause: error },
-        );
-      }
-      throw error;
-    }
   }
   return bundle;
 }

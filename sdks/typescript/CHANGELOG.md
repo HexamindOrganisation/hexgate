@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The core no longer imports Node modules. Hashes and Ed25519 signatures use the Web Crypto
+  API, so `@hexgate/sdk` runs on Node 20+, Deno, Bun and browsers.
+- Loading from disk moved to the `@hexgate/sdk/node` entry point: `loadLocalBundle`, and
+  `loadBundleFromDisk` (was `PolicyBundle.fromDisk`).
+- Web Crypto is asynchronous: `PolicyBundle.fromParts`, `verifySignature`, `verifyBytes`,
+  `decodeAndVerifyPlatformBundle` and `WasmPolicy.fromBytesCached` now return promises.
+  `verifyIntegrity` and the decisions stay synchronous.
+- A bundle copies its bytes and hashes them once at load time.
+- Parity fixtures re-recorded with hexgate 0.3.5 (no decision changed);
+  `HEXGATE_PYTHON_REFERENCE` is now `"0.3.5"` and a test keeps it equal to the repository's
+  `pyproject.toml`.
+
+### Added
+
+- `PolicyBundle.fromFiles`: a full `hexgate policy build` output held in memory.
+- `pnpm check` smoke-tests the built ESM and CommonJS entry points.
+
 ## 0.1.0 — 2026-12-16
 
 First version: the Hexgate decision core, at parity with the Python SDK (hexgate 0.3.4).

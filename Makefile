@@ -92,7 +92,7 @@ fmt-check: ## Check formatting without writing changes
 check: lint fmt-check test ## Python CI parity: lint + fmt-check + test (no coverage overhead)
 
 .PHONY: check-all
-check-all: lint fmt-check coverage platform-api-check dashboard-lint dashboard-typecheck dashboard-fmt-check collector-check mcp-check assistant-check auth-test nginx-check compose-check ## Full stack: lint + fmt + tests with coverage on all four surfaces, plus the MCP server's and the assistant's lint + tests, the auth service's typecheck + tests, the box's nginx includes and the deploy compose's secrets
+check-all: lint fmt-check coverage platform-api-check dashboard-lint dashboard-typecheck dashboard-fmt-check collector-check mcp-check assistant-check auth-test sdk-typescript-check nginx-check compose-check ## Full stack: lint + fmt + tests with coverage on all four surfaces, plus the MCP server's and the assistant's lint + tests, the auth service's typecheck + tests, the TypeScript SDK's check, the box's nginx includes and the deploy compose's secrets
 	# Dashboard tests via the coverage script (vitest --coverage); same
 	# entry point CI uses so a green `check-all` proves the surfaces
 	# Codecov sees are the same surfaces a contributor saw locally.
@@ -193,6 +193,25 @@ auth-run: auth-db-init $(AUTH_DEPS) ## Run the auth service on :3000 against its
 auth-test: $(AUTH_DEPS) ## Typecheck + test the auth service (vitest on a real Postgres and Keycloak, needs Docker)
 	cd platform/auth && npm run check
 	cd platform/auth && npm test
+
+# -------- TypeScript SDK (sdks/typescript, its own pnpm project) --------
+#
+# pnpm is pinned by the package's packageManager field (corepack picks it).
+# The parity fixtures are committed; `make sdk-typescript-fixtures` rebuilds
+# them with this repo's Python SDK after a change to the decision path.
+
+# Reinstalls only when the lockfile changes; pnpm rewrites this file.
+SDK_TS_DEPS := sdks/typescript/node_modules/.modules.yaml
+$(SDK_TS_DEPS): sdks/typescript/pnpm-lock.yaml
+	cd sdks/typescript && pnpm install --frozen-lockfile --silent
+
+.PHONY: sdk-typescript-check
+sdk-typescript-check: $(SDK_TS_DEPS) ## Typecheck, lint, test and build the TypeScript SDK, then smoke-test its dist
+	cd sdks/typescript && pnpm check
+
+.PHONY: sdk-typescript-fixtures
+sdk-typescript-fixtures: $(SDK_TS_DEPS) ## Rebuild the TypeScript SDK's parity fixtures with this repo's Python SDK (needs opa)
+	cd sdks/typescript && pnpm fixtures
 
 # -------- Policy / M2 demo helpers --------
 

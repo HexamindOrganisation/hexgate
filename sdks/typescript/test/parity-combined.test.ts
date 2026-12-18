@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadLocalBundle, WasmEvalError } from "../src/index.js";
+import { WasmEvalError } from "../src/index.js";
+import { loadLocalBundle } from "../src/node.js";
 import { loadParityCases, PARITY_FIXTURES, toWire } from "./helpers/expected.js";
 import { FIXTURES, testPublicKey } from "./helpers/fixtures.js";
 

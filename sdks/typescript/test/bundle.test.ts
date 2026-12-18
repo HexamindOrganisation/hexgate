@@ -7,11 +7,12 @@ import {
   BundleSignatureError,
   PolicyBundle,
 } from "../src/index.js";
+import { loadBundleFromDisk } from "../src/node.js";
 import { copyFixture, REFUND_ORDER, testPublicKey } from "./helpers/fixtures.js";
 
-describe("PolicyBundle.fromDisk", () => {
+describe("loadBundleFromDisk", () => {
   it("loads the refund_order bundle built by the Python SDK", async () => {
-    const bundle = await PolicyBundle.fromDisk(REFUND_ORDER);
+    const bundle = await loadBundleFromDisk(REFUND_ORDER);
     expect(bundle.isSigned).toBe(true);
     expect(bundle.signature).toHaveLength(64);
     expect(bundle.manifest.version).toBe(1);
@@ -22,26 +23,28 @@ describe("PolicyBundle.fromDisk", () => {
   });
 
   it("passes integrity and signature checks", async () => {
-    const bundle = await PolicyBundle.fromDisk(REFUND_ORDER);
+    const bundle = await loadBundleFromDisk(REFUND_ORDER);
     expect(() => bundle.verifyIntegrity()).not.toThrow();
     const key = await testPublicKey();
-    expect(() => bundle.verifySignature(key)).not.toThrow();
+    await expect(bundle.verifySignature(key)).resolves.toBeUndefined();
   });
 
   it("loads an unsigned bundle, which then fails the signature check", async () => {
     const dir = await copyFixture("refund_order");
     await rm(join(dir, "policy.bundle.json.sig"));
-    const bundle = await PolicyBundle.fromDisk(dir);
+    const bundle = await loadBundleFromDisk(dir);
     expect(bundle.isSigned).toBe(false);
     bundle.verifyIntegrity();
-    expect(() => bundle.verifySignature(new Uint8Array(32))).toThrow(/bundle has no signature/);
+    await expect(bundle.verifySignature(new Uint8Array(32))).rejects.toThrow(
+      /bundle has no signature/,
+    );
   });
 
   it("refuses a path that is not a directory", async () => {
-    await expect(PolicyBundle.fromDisk(join(REFUND_ORDER, "policy.wasm"))).rejects.toThrow(
+    await expect(loadBundleFromDisk(join(REFUND_ORDER, "policy.wasm"))).rejects.toThrow(
       BundleLoadError,
     );
-    await expect(PolicyBundle.fromDisk(join(REFUND_ORDER, "nope"))).rejects.toThrow(
+    await expect(loadBundleFromDisk(join(REFUND_ORDER, "nope"))).rejects.toThrow(
       /^not a directory/,
     );
   });
@@ -49,13 +52,13 @@ describe("PolicyBundle.fromDisk", () => {
   it("refuses a directory with no manifest", async () => {
     const dir = await copyFixture("refund_order");
     await rm(join(dir, "policy.bundle.json"));
-    await expect(PolicyBundle.fromDisk(dir)).rejects.toThrow(/no \*\.bundle\.json found/);
+    await expect(loadBundleFromDisk(dir)).rejects.toThrow(/no \*\.bundle\.json found/);
   });
 
   it("refuses a directory with several manifests", async () => {
     const dir = await copyFixture("refund_order");
     await writeFile(join(dir, "other.bundle.json"), "{}");
-    await expect(PolicyBundle.fromDisk(dir)).rejects.toThrow(/multiple bundle manifests/);
+    await expect(loadBundleFromDisk(dir)).rejects.toThrow(/multiple bundle manifests/);
   });
 
   it.each(["policy.yaml", "policy.rego", "policy.wasm"])(
@@ -63,7 +66,7 @@ describe("PolicyBundle.fromDisk", () => {
     async (file) => {
       const dir = await copyFixture("refund_order");
       await rm(join(dir, file));
-      await expect(PolicyBundle.fromDisk(dir)).rejects.toThrow(`is missing ${file}`);
+      await expect(loadBundleFromDisk(dir)).rejects.toThrow(`is missing ${file}`);
     },
   );
 
@@ -74,15 +77,15 @@ describe("PolicyBundle.fromDisk", () => {
       join(dir, "policy.bundle.json"),
       Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), manifest]),
     );
-    await expect(PolicyBundle.fromDisk(dir)).rejects.toThrow(/^cannot read/);
+    await expect(loadBundleFromDisk(dir)).rejects.toThrow(/^cannot read/);
     await writeFile(join(dir, "policy.bundle.json"), "not json");
-    await expect(PolicyBundle.fromDisk(dir)).rejects.toThrow(BundleLoadError);
+    await expect(loadBundleFromDisk(dir)).rejects.toThrow(BundleLoadError);
   });
 
   it("ignores a directory named like a manifest's sibling files", async () => {
     const dir = await copyFixture("refund_order");
     await mkdir(join(dir, "policy.bundle.json.sig.d"));
-    await expect(PolicyBundle.fromDisk(dir)).resolves.toBeInstanceOf(PolicyBundle);
+    await expect(loadBundleFromDisk(dir)).resolves.toBeInstanceOf(PolicyBundle);
   });
 });
 
@@ -91,7 +94,7 @@ describe("PolicyBundle.verifyIntegrity on tampered bundles", () => {
     const dir = await copyFixture("refund_order");
     const path = join(dir, file);
     await writeFile(path, edit(await readFile(path)));
-    return PolicyBundle.fromDisk(dir);
+    return loadBundleFromDisk(dir);
   }
 
   it("detects a modified wasm", async () => {
@@ -141,19 +144,21 @@ describe("PolicyBundle.verifyIntegrity on tampered bundles", () => {
     manifest.source_hash = createHash("sha256").update(yaml).digest("hex");
     await writeFile(join(dir, "policy.bundle.json"), JSON.stringify(manifest, null, 2));
 
-    const bundle = await PolicyBundle.fromDisk(dir);
+    const bundle = await loadBundleFromDisk(dir);
     expect(() => bundle.verifyIntegrity()).not.toThrow();
     const key = await testPublicKey();
-    expect(() => bundle.verifySignature(key)).toThrow(BundleSignatureError);
-    expect(() => bundle.verifySignature(key)).toThrow(/signature does not match payload/);
+    await expect(bundle.verifySignature(key)).rejects.toThrow(BundleSignatureError);
+    await expect(bundle.verifySignature(key)).rejects.toThrow(/signature does not match payload/);
   });
 
   it("a whitespace-only manifest change breaks the signature", async () => {
     const bundle = await tamper("policy.bundle.json", (b) => Buffer.concat([b, Buffer.from(" ")]));
     expect(() => bundle.verifyIntegrity()).not.toThrow();
-    expect(() => bundle.verifySignature(new Uint8Array(32).fill(1))).toThrow(BundleSignatureError);
+    await expect(bundle.verifySignature(new Uint8Array(32).fill(1))).rejects.toThrow(
+      BundleSignatureError,
+    );
     const key = await testPublicKey();
-    expect(() => bundle.verifySignature(key)).toThrow(BundleSignatureError);
+    await expect(bundle.verifySignature(key)).rejects.toThrow(BundleSignatureError);
   });
 
   it("error classes are distinct", async () => {
@@ -166,20 +171,63 @@ describe("PolicyBundle.fromParts", () => {
   it("checks only the wasm hash", async () => {
     const wasmBytes = await readFile(join(REFUND_ORDER, "policy.wasm"));
     const manifestBytes = await readFile(join(REFUND_ORDER, "policy.bundle.json"));
-    const bundle = PolicyBundle.fromParts({ wasmBytes, manifestBytes });
+    const bundle = await PolicyBundle.fromParts({ wasmBytes, manifestBytes });
     expect(bundle.sourcePath).toBeNull();
     expect(bundle.regoText).toBe("");
     expect(bundle.isSigned).toBe(false);
     bundle.verifyIntegrity();
   });
 
-  it("refuses a manifest that is not a JSON object", () => {
+  it("refuses a manifest that is not a JSON object", async () => {
     const wasmBytes = new Uint8Array();
-    expect(() =>
+    await expect(
       PolicyBundle.fromParts({ wasmBytes, manifestBytes: new TextEncoder().encode("[1]") }),
-    ).toThrow("bundle manifest is not a JSON object");
-    expect(() =>
+    ).rejects.toThrow("bundle manifest is not a JSON object");
+    await expect(
       PolicyBundle.fromParts({ wasmBytes, manifestBytes: new TextEncoder().encode("{") }),
-    ).toThrow(/^bundle manifest is not valid JSON/);
+    ).rejects.toThrow(/^bundle manifest is not valid JSON/);
+  });
+});
+
+describe("PolicyBundle.fromFiles", () => {
+  async function refundFiles() {
+    const read = (name: string) => readFile(join(REFUND_ORDER, name));
+    return {
+      sourceBytes: await read("policy.yaml"),
+      regoText: (await read("policy.rego")).toString("utf8"),
+      wasmBytes: await read("policy.wasm"),
+      manifestBytes: await read("policy.bundle.json"),
+      signature: await read("policy.bundle.json.sig"),
+    };
+  }
+
+  it("builds a full bundle in memory, with every hash checked", async () => {
+    const bundle = await PolicyBundle.fromFiles(await refundFiles());
+    expect(bundle.sourcePath).toBeNull();
+    bundle.verifyIntegrity();
+    await expect(bundle.verifySignature(await testPublicKey())).resolves.toBeUndefined();
+  });
+
+  it("checks the source and rego hashes", async () => {
+    const files = await refundFiles();
+    const edited = await PolicyBundle.fromFiles({ ...files, regoText: `${files.regoText}#\n` });
+    expect(() => edited.verifyIntegrity()).toThrow(/^rego hash mismatch/);
+    const yaml = await PolicyBundle.fromFiles({
+      ...files,
+      sourceBytes: new TextEncoder().encode("version: 1\n"),
+    });
+    expect(() => yaml.verifyIntegrity()).toThrow(/^source\.yaml hash mismatch/);
+  });
+
+  it("keeps its own copy of the bytes it verified", async () => {
+    const files = await refundFiles();
+    const bundle = await PolicyBundle.fromFiles(files);
+    files.wasmBytes.fill(0);
+    files.manifestBytes.fill(0x20);
+    bundle.verifyIntegrity();
+    await expect(bundle.verifySignature(await testPublicKey())).resolves.toBeUndefined();
+    expect(
+      bundle.evaluate({ tool: "refund_order", args: { amount: 10, currency: "USD" } }).outcome,
+    ).toBe("allow");
   });
 });

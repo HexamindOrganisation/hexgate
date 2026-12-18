@@ -1,6 +1,6 @@
 # Hexgate TypeScript SDK
 
-The decision core of Hexgate for Node.js, runtime authorization for AI agents. It makes the
+The decision core of Hexgate for JavaScript runtimes, runtime authorization for AI agents. It makes the
 same decisions as the Python SDK at the root of this repository, from the same signed policy
 bundles. Target package: `@hexgate/sdk` (not published yet).
 
@@ -8,10 +8,20 @@ bundles. Target package: `@hexgate/sdk` (not published yet).
 
 1. load a policy bundle, from a `hexgate policy build` directory or from the parts the platform serves;
 2. verify its Ed25519 signature and sha256 integrity, and refuse it on failure, with no fallback;
-3. evaluate the compiled OPA WASM policy with Node's native WebAssembly;
+3. evaluate the compiled OPA WASM policy with the runtime's native WebAssembly;
 4. combine per-role verdicts like the Python SDK: ALLOW > NEEDS_APPROVAL > DENY, merged denials.
 
-No runtime dependencies. Requires Node 20 or later.
+No runtime dependencies. Two entry points:
+
+- `@hexgate/sdk`: everything above except reading from disk. It imports no Node module: hashes
+  and signatures use the Web Crypto API, so it runs on Node 20+, Deno, Bun and browsers.
+- `@hexgate/sdk/node`: loads a `hexgate policy build` directory from disk.
+
+Edge runtimes such as Vercel Edge and Cloudflare Workers refuse to compile WebAssembly from bytes
+at runtime, so a bundle fetched from the platform cannot be evaluated there yet.
+
+On Node, use 20.19.3 or later: older Node 20 releases still flag Ed25519 in Web Crypto as
+experimental and print an `ExperimentalWarning` the first time a signature is checked.
 
 ## Usage
 
@@ -19,7 +29,8 @@ No runtime dependencies. Requires Node 20 or later.
 
 ```ts
 import { readFile } from "node:fs/promises";
-import { decodeKey, loadLocalBundle } from "@hexgate/sdk";
+import { decodeKey } from "@hexgate/sdk";
+import { loadLocalBundle } from "@hexgate/sdk/node";
 
 // `hexgate policy build policy.yaml --sign-key keys/dev.private` writes
 // policy.wasm, policy.bundle.json and policy.bundle.json.sig next to policy.yaml.
@@ -45,13 +56,16 @@ import { decodeAndVerifyPlatformBundle, decodeKey } from "@hexgate/sdk";
 
 // `agent` is the platform's agent response: bundle_wasm_b64, bundle_manifest,
 // bundle_signature_b64. The key is the platform key (HEXGATE_PUBLIC_KEY).
-const bundle = decodeAndVerifyPlatformBundle(agent, decodeKey(process.env.HEXGATE_PUBLIC_KEY!));
+const bundle = await decodeAndVerifyPlatformBundle(
+  agent,
+  decodeKey(process.env.HEXGATE_PUBLIC_KEY!),
+);
 if (bundle === null) {
   // The platform served no compiled bundle.
 }
 ```
 
-The signature is checked first, then the wasm hash. Either failure throws a
+The signature is checked first, then the wasm hash. Either failure rejects with a
 `PolicySourceError`: a bad bundle is never used.
 
 ### Decisions
@@ -64,9 +78,11 @@ when every role denied) and the `evaluatedRoles`. A caller with no roles gets th
 `attributes` feeds `ctx.*` constraints, `run` feeds `run.*`, and `usage` feeds
 `agent_usage.*` and `user_usage.*`. A missing path fails closed, as in Python.
 
-Lower-level pieces are exported too: `PolicyBundle.fromDisk` / `fromParts`,
-`verifyIntegrity`, `verifySignature`, `PolicyBundle.evaluate` for one role,
-`WasmPolicy`, `resolveRoleSet` and `combineRoleVerdicts`.
+Lower-level pieces are exported too: `PolicyBundle.fromParts` (platform parts) and
+`fromFiles` (every file of a build, already in memory), `verifyIntegrity`, the asynchronous
+`verifySignature`, `PolicyBundle.evaluate` for one role, `WasmPolicy`, `resolveRoleSet` and
+`combineRoleVerdicts`; `loadBundleFromDisk` in `@hexgate/sdk/node`. Loading a bundle copies and
+hashes its bytes once, so what is verified is what is evaluated. Decisions stay synchronous.
 
 ## Parity with the Python SDK
 
