@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DecisionOutcome, loadLocalBundle } from "../src/index.js";
+import { DecisionOutcome } from "../src/index.js";
+import { loadLocalBundle } from "../src/node.js";
 import { REFUND_ORDER, testPublicKey } from "./helpers/fixtures.js";
 
 const bundle = await loadLocalBundle(REFUND_ORDER, { publicKey: await testPublicKey() });
