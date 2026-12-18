@@ -513,7 +513,13 @@ def test_quantifier_emits_helper_rule() -> None:
         },
     }
     rego = compile_to_rego(payload)
-    assert re.search(r"_q_[0-9a-f]+ if \{\n\s+every __e_[0-9a-f]+ in ", rego)
+    # Guarded first: only a list is a collection (Rego's `every` would walk an
+    # object's values, #423).
+    assert re.search(
+        r"_q_[0-9a-f]+ if \{\n\s+is_array\(input\.args\.files\)\n"
+        r"\s+every __e_[0-9a-f]+ in input\.args\.files ",
+        rego,
+    )
     # One allow rule (tool "t") — no admission declared, so no agent.run rule.
     # The quantifier body is on "t".
     [allow_body] = _allow_rules(rego)
