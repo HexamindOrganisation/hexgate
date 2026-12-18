@@ -5,6 +5,7 @@ live here so every caller (PATCH member role, accept invite) respects them.
 
 Removing a member also revokes the API keys they own (:func:`remove_member`):
 keys never expire, so otherwise a leaver's credentials outlive their access.
+It also records the removal, so a later SSO sign-in never adds them back.
 """
 
 from dataclasses import dataclass
@@ -14,7 +15,12 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.constants import ALL_ROLES, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER
 from hexgate_api.features.tokens.service import revoke_owned_keys
-from hexgate_api.models import OrganizationMember, User, utcnow
+from hexgate_api.models import (
+    OrganizationMember,
+    OrganizationMemberRemoval,
+    User,
+    utcnow,
+)
 
 
 async def emails_for_user_ids(
@@ -110,8 +116,39 @@ async def remove_member(
         revoked_by_user_id=removed_by_user_id,
     )
     await session.delete(member)
+    # merge: a user removed, re-invited and removed again keeps one row.
+    await session.merge(
+        OrganizationMemberRemoval(
+            org_id=org_id, user_id=user_id, removed_by_user_id=removed_by_user_id
+        )
+    )
     await session.commit()
     return MemberRemoval(removed=True, revoked_key_count=revoked)
+
+
+async def join_unless_removed(
+    session: AsyncSession, *, org_id: str, user_id: str, role: str
+) -> None:
+    """Add a member, unless they are one or were removed from the org.
+
+    For joins nobody in the org approved (an SSO sign-in), which must never
+    undo a removal. Does not commit.
+    """
+    if await find_member(session, org_id=org_id, user_id=user_id) is not None:
+        return
+    if await session.get(OrganizationMemberRemoval, (org_id, user_id)) is not None:
+        return
+    session.add(OrganizationMember(user_id=user_id, org_id=org_id, role=role))
+
+
+async def forget_removal(session: AsyncSession, *, org_id: str, user_id: str) -> None:
+    """Re-admitted by someone in the org: later joins may add them again.
+
+    Does not commit.
+    """
+    removal = await session.get(OrganizationMemberRemoval, (org_id, user_id))
+    if removal is not None:
+        await session.delete(removal)
 
 
 class RoleEscalationError(PermissionError):

@@ -12,8 +12,15 @@ from hexgate_api.features.members.service import (
     _ROLE_RANK,
     _can_invite_role,
     find_member,
+    forget_removal,
 )
-from hexgate_api.models import Invitation, OrganizationMember, User, as_utc, utcnow
+from hexgate_api.models import (
+    Invitation,
+    OrganizationMember,
+    User,
+    as_utc,
+    utcnow,
+)
 
 # Default lifetime — a week is enough for "I'll get to it on Monday" but
 # short enough that an exfiltrated email link 6 months later is dead.
@@ -203,6 +210,7 @@ async def accept_invitation(
         member.updated_at = utcnow()
         member.updated_by_user_id = invitation.invited_by_user_id
         session.add(member)
+    await forget_removal(session, org_id=invitation.org_id, user_id=accepting_user.id)
     invitation.accepted_at = utcnow()
     session.add(invitation)
     await session.commit()

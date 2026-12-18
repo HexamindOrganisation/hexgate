@@ -58,6 +58,17 @@ def test_unknown_v1_path_returns_json_404_not_spa(tmp_path, monkeypatch) -> None
     assert "text/html" not in resp.headers["content-type"]
 
 
+def test_when_auth_path_reaches_the_api_then_json_404_not_spa(
+    tmp_path, monkeypatch
+) -> None:
+    # nginx sends /api/auth/* to the auth service; one that reaches the api
+    # instead must not answer with the dashboard.
+    client = TestClient(_with_build(tmp_path, monkeypatch))
+    resp = client.get("/api/auth/sso/register")
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Not Found"}
+
+
 def test_frontend_route_falls_through_to_index_html(tmp_path, monkeypatch) -> None:
     client = TestClient(_with_build(tmp_path, monkeypatch))
     resp = client.get("/playground")
@@ -100,6 +111,7 @@ def test_is_api_path_unit() -> None:
     assert spa._is_api_path("health")
     assert spa._is_api_path("openapi.json")
     assert spa._is_api_path(".well-known/nope")
+    assert spa._is_api_path("api/auth/sso/register")
     assert not spa._is_api_path("playground")
     assert not spa._is_api_path("")
 

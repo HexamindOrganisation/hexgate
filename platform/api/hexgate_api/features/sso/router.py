@@ -1,8 +1,8 @@
-"""An org owner's routes for the org's SSO connection.
+"""SSO routes: an org owner's connection setup, and the sign-in's two steps.
 
 Every route answers 404 until ``HEXGATE_SSO_ENABLED`` is set, before any
 other check. Cookie sessions only: ``require_user`` refuses OAuth tokens on
-these unmarked routes.
+the owner's unmarked routes.
 """
 
 from __future__ import annotations
@@ -17,6 +17,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from hexgate_api.core.db import get_session
 from hexgate_api.deps.org import require_org_owner
 from hexgate_api.deps.origin import require_dashboard_origin
+from hexgate_api.features.auth.service import (
+    get_sso_jwt_strategy,
+    sso_cookie_transport,
+)
 from hexgate_api.features.oauth.client_metadata import (
     NotPublicError,
     PublicFetchError,
@@ -32,8 +36,12 @@ from hexgate_api.features.sso.domains import (
     DomainTaken,
     TooManyDomains,
     TxtNotFound,
+    email_domain,
+    route,
     verify_domain,
 )
+from hexgate_api.features.sso.exchange import ExchangeRefused, exchange
+from hexgate_api.features.sso.jwks import JwksCache, get_jwks
 from hexgate_api.features.sso.service import (
     SecretRequired,
     delete_connection,
@@ -42,7 +50,13 @@ from hexgate_api.features.sso.service import (
     read_connection,
 )
 from hexgate_api.models import OrganizationMember, User
-from hexgate_api.schemas import SsoConnectionPut, SsoConnectionRead, SsoDomainVerified
+from hexgate_api.schemas import (
+    SsoConnectionPut,
+    SsoConnectionRead,
+    SsoDiscovered,
+    SsoDomainVerified,
+    SsoExchange,
+)
 from hexgate_api.settings import get_settings
 
 
@@ -65,6 +79,8 @@ class _SsoRoute(APIRoute):
 
 
 router = APIRouter(prefix="/orgs/{org_id}/sso", tags=["sso"], route_class=_SsoRoute)
+# The sign-in's routes, for anyone: no session exists yet.
+sign_in_router = APIRouter(prefix="/auth/sso", tags=["sso"], route_class=_SsoRoute)
 
 _NO_CONNECTION = HTTPException(status_code=404, detail={"code": "sso_not_configured"})
 _AUTH_UNAVAILABLE = HTTPException(
@@ -190,3 +206,32 @@ async def api_verify_sso_domain(
     except DomainTaken as exc:
         raise _domain_taken(exc) from None
     return SsoDomainVerified(verified_at=verified_at)
+
+
+@sign_in_router.get("/discover")
+async def api_sso_discover(
+    email: str, session: AsyncSession = Depends(get_session)
+) -> SsoDiscovered:
+    """The provider to sign this email in with: only a verified domain routes."""
+    domain = email_domain(email)
+    provider_id = None if domain is None else await route(session, domain)
+    if provider_id is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return SsoDiscovered(provider_id=provider_id)
+
+
+@sign_in_router.post(
+    "/exchange", status_code=204, dependencies=[Depends(require_dashboard_origin)]
+)
+async def api_sso_exchange(
+    body: SsoExchange,
+    session: AsyncSession = Depends(get_session),
+    jwks: JwksCache = Depends(get_jwks),
+) -> Response:
+    """The hand-off token for a Hexgate session cookie."""
+    try:
+        user = await exchange(session, jwks, body.token)
+    except ExchangeRefused as exc:
+        raise HTTPException(status_code=400, detail={"code": exc.code}) from None
+    token = await get_sso_jwt_strategy().write_token(user)
+    return await sso_cookie_transport().get_login_response(token)

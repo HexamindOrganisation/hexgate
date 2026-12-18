@@ -34,7 +34,9 @@ _log = logging.getLogger(__name__)
 # These match the first path segment, so e.g. ``v1/agentz`` and ``health/x``
 # are excluded while real SPA routes like ``playground`` fall through.
 _API_PATH_HEADS = frozenset(
-    {"v1", "health", "ready", "docs", "redoc", "openapi.json", ".well-known"}
+    # "api": the auth service's /api/auth paths, when one reaches the api
+    # instead of auth, must 404 rather than answer with the dashboard.
+    {"v1", "api", "health", "ready", "docs", "redoc", "openapi.json", ".well-known"}
 )
 
 
