@@ -1,0 +1,13 @@
+{
+  "agent_gating": {
+    "admission": false,
+    "reach": false,
+    "reach_tool": false,
+    "skills": false
+  },
+  "rego_hash": "c39be02daf3ce12a69a49f06998543270fd04e7d1bd3f0503326087c077f08bf",
+  "source": "policy.yaml",
+  "source_hash": "21dae6f564a567671c93a3b07bf05885e9afb2f5b3d9a880f2001e59fccb95a2",
+  "version": 1,
+  "wasm_hash": "7184531f4faa6f89192df837fb35a750d710bc4aeb832abe5a266962b58874de"
+}

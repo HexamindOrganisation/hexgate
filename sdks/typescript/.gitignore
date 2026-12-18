@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+.DS_Store
+*.log
+# Signing keys for local fixtures: only the public key is committed.
+*.private

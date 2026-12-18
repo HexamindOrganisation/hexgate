@@ -1,0 +1,1031 @@
+{
+  "generated_by": {
+    "hexgate": "0.3.4",
+    "python": "3.13.0"
+  },
+  "results": [
+    {
+      "name": "mixin tool allowed for support",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "support",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "support",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "default overrides the mixin allow",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"read_file\" (no allow rule matched for role='default')",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"read_file\" (no allow rule matched for role='default')",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "unknown role uses the explicit default role",
+      "resolved_roles": [
+        "typo"
+      ],
+      "per_role": {
+        "typo": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "typo",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "typo",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "support refund needs approval",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": true,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "needs_approval",
+            "reason": "Policy requires approval for tool \"refund\"",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "needs_approval",
+        "reason": "Policy requires approval for tool \"refund\"",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "support",
+      "pydantic": {
+        "outcome": "needs_approval",
+        "deciding_role": "support",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "support refund over the constant is denied",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= consts.max_refund"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund\": args.amount <= consts.max_refund",
+            "violations": [
+              "args.amount <= consts.max_refund"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= consts.max_refund"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"refund\": args.amount <= consts.max_refund",
+        "violations": [
+          "args.amount <= consts.max_refund"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.amount <= consts.max_refund"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "billing refund needs ctx.department",
+      "resolved_roles": [
+        "billing"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "ctx.department == \"finance\""
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund\": ctx.department == \"finance\"",
+            "violations": [
+              "ctx.department == \"finance\""
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "ctx.department == \"finance\""
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"refund\": ctx.department == \"finance\"",
+        "violations": [
+          "ctx.department == \"finance\""
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "ctx.department == \"finance\""
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "billing refund with finance department",
+      "resolved_roles": [
+        "billing"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "billing",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "billing",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "allow beats approval across roles",
+      "resolved_roles": [
+        "support",
+        "billing"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": true,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "needs_approval",
+            "reason": "Policy requires approval for tool \"refund\"",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        },
+        "billing": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "billing",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "billing",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "approval beats deny across roles",
+      "resolved_roles": [
+        "billing",
+        "support"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "ctx.department == \"finance\""
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund\": ctx.department == \"finance\"",
+            "violations": [
+              "ctx.department == \"finance\""
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "ctx.department == \"finance\""
+            ]
+          }
+        },
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": true,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "needs_approval",
+            "reason": "Policy requires approval for tool \"refund\"",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "needs_approval",
+        "reason": "Policy requires approval for tool \"refund\"",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "support",
+      "pydantic": {
+        "outcome": "needs_approval",
+        "deciding_role": "support",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "identical denials across roles collapse",
+      "resolved_roles": [
+        "support",
+        "billing"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= consts.max_refund"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund\": args.amount <= consts.max_refund",
+            "violations": [
+              "args.amount <= consts.max_refund"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= consts.max_refund"
+            ]
+          }
+        },
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= consts.max_refund"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund\": args.amount <= consts.max_refund",
+            "violations": [
+              "args.amount <= consts.max_refund"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= consts.max_refund"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"refund\": args.amount <= consts.max_refund",
+        "violations": [
+          "args.amount <= consts.max_refund"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.amount <= consts.max_refund"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "different denials across roles are merged",
+      "resolved_roles": [
+        "support",
+        "billing"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= consts.max_refund"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund\": args.amount <= consts.max_refund",
+            "violations": [
+              "args.amount <= consts.max_refund"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= consts.max_refund"
+            ]
+          }
+        },
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= consts.max_refund",
+              "ctx.department == \"finance\""
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund\": args.amount <= consts.max_refund; ctx.department == \"finance\"",
+            "violations": [
+              "args.amount <= consts.max_refund",
+              "ctx.department == \"finance\""
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= consts.max_refund",
+              "ctx.department == \"finance\""
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "denied for all roles [support, billing]: support: Policy denied tool \"refund\": args.amount <= consts.max_refund; billing: Policy denied tool \"refund\": args.amount <= consts.max_refund; ctx.department == \"finance\"",
+        "violations": [
+          "args.amount <= consts.max_refund",
+          "ctx.department == \"finance\""
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.amount <= consts.max_refund",
+          "ctx.department == \"finance\""
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "billing overrides web_search to approval",
+      "resolved_roles": [
+        "billing"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": true,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "needs_approval",
+            "reason": "Policy requires approval for tool \"web_search\"",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "needs_approval",
+        "reason": "Policy requires approval for tool \"web_search\"",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "billing",
+      "pydantic": {
+        "outcome": "needs_approval",
+        "deciding_role": "billing",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "support allows web_search before billing gates it",
+      "resolved_roles": [
+        "billing",
+        "support"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": true,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "needs_approval",
+            "reason": "Policy requires approval for tool \"web_search\"",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        },
+        "support": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "support",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "support",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "export allowed in region and under the run budget",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "support",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "support",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "export denied over the run budget",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "run.tool_calls < 20"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"export_data\": run.tool_calls < 20",
+            "violations": [
+              "run.tool_calls < 20"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "run.tool_calls < 20"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"export_data\": run.tool_calls < 20",
+        "violations": [
+          "run.tool_calls < 20"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "run.tool_calls < 20"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "export denied outside the regions",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "ctx.region in consts.regions"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"export_data\": ctx.region in consts.regions",
+            "violations": [
+              "ctx.region in consts.regions"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "ctx.region in consts.regions"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"export_data\": ctx.region in consts.regions",
+        "violations": [
+          "ctx.region in consts.regions"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "ctx.region in consts.regions"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "export denied with no run facts",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "run.tool_calls < 20"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"export_data\": run.tool_calls < 20",
+            "violations": [
+              "run.tool_calls < 20"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "run.tool_calls < 20"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"export_data\": run.tool_calls < 20",
+        "violations": [
+          "run.tool_calls < 20"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "run.tool_calls < 20"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "admin default_policy reads the role fact",
+      "resolved_roles": [
+        "admin"
+      ],
+      "per_role": {
+        "admin": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "admin",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "admin",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "admin delete needs clearance",
+      "resolved_roles": [
+        "admin"
+      ],
+      "per_role": {
+        "admin": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "ctx.clearance_level >= 3"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"delete_user\": ctx.clearance_level >= 3",
+            "violations": [
+              "ctx.clearance_level >= 3"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "ctx.clearance_level >= 3"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"delete_user\": ctx.clearance_level >= 3",
+        "violations": [
+          "ctx.clearance_level >= 3"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "ctx.clearance_level >= 3"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "admin delete with clearance needs approval",
+      "resolved_roles": [
+        "admin"
+      ],
+      "per_role": {
+        "admin": {
+          "rego": {
+            "allow": false,
+            "requires_approval": true,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "needs_approval",
+            "reason": "Policy requires approval for tool \"delete_user\"",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "needs_approval",
+        "reason": "Policy requires approval for tool \"delete_user\"",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "admin",
+      "pydantic": {
+        "outcome": "needs_approval",
+        "deciding_role": "admin",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "clearance as a string fails closed",
+      "resolved_roles": [
+        "admin"
+      ],
+      "per_role": {
+        "admin": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "ctx.clearance_level >= 3"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"delete_user\": ctx.clearance_level >= 3",
+            "violations": [
+              "ctx.clearance_level >= 3"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "ctx.clearance_level >= 3"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"delete_user\": ctx.clearance_level >= 3",
+        "violations": [
+          "ctx.clearance_level >= 3"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "ctx.clearance_level >= 3"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "two unknown roles collapse onto default",
+      "resolved_roles": [
+        "x",
+        "y"
+      ],
+      "per_role": {
+        "x": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"read_file\" (no allow rule matched for role='x')",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        },
+        "y": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"read_file\" (no allow rule matched for role='y')",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "denied for all roles [x, y]: x: Policy denied tool \"read_file\" (no allow rule matched for role='x'); y: Policy denied tool \"read_file\" (no allow rule matched for role='y')",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "admin allows what support denies",
+      "resolved_roles": [
+        "support",
+        "admin"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"deploy\" (no allow rule matched for role='support')",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        },
+        "admin": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "admin",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "admin",
+        "engines_agree": true
+      }
+    }
+  ]
+}

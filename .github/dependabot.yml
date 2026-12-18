@@ -23,6 +23,15 @@ updates:
       base-images:
         patterns: ["*"]
 
+  - package-ecosystem: npm
+    # The TypeScript SDK's dev toolchain (it has no runtime dependencies).
+    directory: /sdks/typescript
+    schedule:
+      interval: weekly
+    groups:
+      sdk-typescript:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     # The composite actions too: their pins must move with the workflows'.
     directories:

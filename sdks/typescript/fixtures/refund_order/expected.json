@@ -1,0 +1,713 @@
+{
+  "generated_by": {
+    "hexgate": "0.3.4",
+    "python": "3.13.0"
+  },
+  "results": [
+    {
+      "name": "readme: support refuses a 400 USD refund",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= 50"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund_order\": args.amount <= 50",
+            "violations": [
+              "args.amount <= 50"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= 50"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"refund_order\": args.amount <= 50",
+        "violations": [
+          "args.amount <= 50"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.amount <= 50"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "readme: billing allows a 400 USD refund",
+      "resolved_roles": [
+        "billing"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "billing",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "billing",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "union: support + billing allows 400 USD via billing",
+      "resolved_roles": [
+        "support",
+        "billing"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= 50"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund_order\": args.amount <= 50",
+            "violations": [
+              "args.amount <= 50"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= 50"
+            ]
+          }
+        },
+        "billing": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "billing",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "billing",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "union: order does not change the winner",
+      "resolved_roles": [
+        "billing",
+        "support"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "billing",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "billing",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "support allows a small USD refund",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "support",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "support",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "support refuses EUR",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.currency == \"USD\""
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund_order\": args.currency == \"USD\"",
+            "violations": [
+              "args.currency == \"USD\""
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.currency == \"USD\""
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"refund_order\": args.currency == \"USD\"",
+        "violations": [
+          "args.currency == \"USD\""
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.currency == \"USD\""
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "billing refuses 600 GBP on two constraints",
+      "resolved_roles": [
+        "billing"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= 500",
+              "args.currency in [\"USD\", \"EUR\"]"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund_order\": args.amount <= 500; args.currency in [\"USD\", \"EUR\"]",
+            "violations": [
+              "args.amount <= 500",
+              "args.currency in [\"USD\", \"EUR\"]"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= 500",
+              "args.currency in [\"USD\", \"EUR\"]"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"refund_order\": args.amount <= 500; args.currency in [\"USD\", \"EUR\"]",
+        "violations": [
+          "args.amount <= 500",
+          "args.currency in [\"USD\", \"EUR\"]"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.amount <= 500",
+          "args.currency in [\"USD\", \"EUR\"]"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "union: both roles refuse, denials are merged",
+      "resolved_roles": [
+        "support",
+        "billing"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= 50",
+              "args.currency == \"USD\""
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund_order\": args.amount <= 50; args.currency == \"USD\"",
+            "violations": [
+              "args.amount <= 50",
+              "args.currency == \"USD\""
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= 50",
+              "args.currency == \"USD\""
+            ]
+          }
+        },
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= 500",
+              "args.currency in [\"USD\", \"EUR\"]"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund_order\": args.amount <= 500; args.currency in [\"USD\", \"EUR\"]",
+            "violations": [
+              "args.amount <= 500",
+              "args.currency in [\"USD\", \"EUR\"]"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= 500",
+              "args.currency in [\"USD\", \"EUR\"]"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "denied for all roles [support, billing]: support: Policy denied tool \"refund_order\": args.amount <= 50; args.currency == \"USD\"; billing: Policy denied tool \"refund_order\": args.amount <= 500; args.currency in [\"USD\", \"EUR\"]",
+        "violations": [
+          "args.amount <= 50",
+          "args.currency == \"USD\"",
+          "args.amount <= 500",
+          "args.currency in [\"USD\", \"EUR\"]"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.amount <= 50",
+          "args.currency == \"USD\"",
+          "args.amount <= 500",
+          "args.currency in [\"USD\", \"EUR\"]"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "union: role-specific denials are listed per role",
+      "resolved_roles": [
+        "support",
+        "billing"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"delete_user\" (no allow rule matched for role='support')",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        },
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"delete_user\" (no allow rule matched for role='billing')",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "denied for all roles [support, billing]: support: Policy denied tool \"delete_user\" (no allow rule matched for role='support'); billing: Policy denied tool \"delete_user\" (no allow rule matched for role='billing')",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "duplicate roles are evaluated once",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= 50"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund_order\": args.amount <= 50",
+            "violations": [
+              "args.amount <= 50"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= 50"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"refund_order\": args.amount <= 50",
+        "violations": [
+          "args.amount <= 50"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.amount <= 50"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "no role falls back to the default policy",
+      "resolved_roles": [
+        null
+      ],
+      "per_role": {
+        "default": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "unknown role falls back to the default policy",
+      "resolved_roles": [
+        "ops"
+      ],
+      "per_role": {
+        "ops": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "ops",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "ops",
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "tool not listed is denied",
+      "resolved_roles": [
+        "billing"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"delete_user\" (no allow rule matched for role='billing')",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"delete_user\" (no allow rule matched for role='billing')",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "missing argument fails closed",
+      "resolved_roles": [
+        "billing"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= 500"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund_order\": args.amount <= 500",
+            "violations": [
+              "args.amount <= 500"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= 500"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"refund_order\": args.amount <= 500",
+        "violations": [
+          "args.amount <= 500"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.amount <= 500"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "string amount fails closed",
+      "resolved_roles": [
+        "billing"
+      ],
+      "per_role": {
+        "billing": {
+          "rego": {
+            "allow": false,
+            "requires_approval": false,
+            "violations": [
+              "args.amount <= 500"
+            ]
+          },
+          "verdict": {
+            "outcome": "deny",
+            "reason": "Policy denied tool \"refund_order\": args.amount <= 500",
+            "violations": [
+              "args.amount <= 500"
+            ],
+            "hint": null,
+            "failed_constraints": [
+              "args.amount <= 500"
+            ]
+          }
+        }
+      },
+      "combined": {
+        "outcome": "deny",
+        "reason": "Policy denied tool \"refund_order\": args.amount <= 500",
+        "violations": [
+          "args.amount <= 500"
+        ],
+        "hint": null,
+        "failed_constraints": [
+          "args.amount <= 500"
+        ]
+      },
+      "deciding_role": null,
+      "pydantic": {
+        "outcome": "deny",
+        "deciding_role": null,
+        "engines_agree": true
+      }
+    },
+    {
+      "name": "float amount at the limit is allowed",
+      "resolved_roles": [
+        "support"
+      ],
+      "per_role": {
+        "support": {
+          "rego": {
+            "allow": true,
+            "requires_approval": false,
+            "violations": []
+          },
+          "verdict": {
+            "outcome": "allow",
+            "reason": "",
+            "violations": [],
+            "hint": null,
+            "failed_constraints": []
+          }
+        }
+      },
+      "combined": {
+        "outcome": "allow",
+        "reason": "",
+        "violations": [],
+        "hint": null,
+        "failed_constraints": []
+      },
+      "deciding_role": "support",
+      "pydantic": {
+        "outcome": "allow",
+        "deciding_role": "support",
+        "engines_agree": true
+      }
+    }
+  ]
+}
