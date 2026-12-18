@@ -1,0 +1,18 @@
+[
+  {"name": "readme: support refuses a 400 USD refund", "roles": ["support"], "tool": "refund_order", "args": {"amount": 400, "currency": "USD"}},
+  {"name": "readme: billing allows a 400 USD refund", "roles": ["billing"], "tool": "refund_order", "args": {"amount": 400, "currency": "USD"}},
+  {"name": "union: support + billing allows 400 USD via billing", "roles": ["support", "billing"], "tool": "refund_order", "args": {"amount": 400, "currency": "USD"}},
+  {"name": "union: order does not change the winner", "roles": ["billing", "support"], "tool": "refund_order", "args": {"amount": 400, "currency": "USD"}},
+  {"name": "support allows a small USD refund", "roles": ["support"], "tool": "refund_order", "args": {"amount": 30, "currency": "USD"}},
+  {"name": "support refuses EUR", "roles": ["support"], "tool": "refund_order", "args": {"amount": 30, "currency": "EUR"}},
+  {"name": "billing refuses 600 GBP on two constraints", "roles": ["billing"], "tool": "refund_order", "args": {"amount": 600, "currency": "GBP"}},
+  {"name": "union: both roles refuse, denials are merged", "roles": ["support", "billing"], "tool": "refund_order", "args": {"amount": 600, "currency": "GBP"}},
+  {"name": "union: role-specific denials are listed per role", "roles": ["support", "billing"], "tool": "delete_user", "args": {"id": 1}},
+  {"name": "duplicate roles are evaluated once", "roles": ["support", "support"], "tool": "refund_order", "args": {"amount": 400, "currency": "USD"}},
+  {"name": "no role falls back to the default policy", "roles": [], "tool": "refund_order", "args": {"amount": 10, "currency": "USD"}},
+  {"name": "unknown role falls back to the default policy", "roles": ["ops"], "tool": "refund_order", "args": {"amount": 10, "currency": "USD"}},
+  {"name": "tool not listed is denied", "roles": ["billing"], "tool": "delete_user", "args": {"id": 1}},
+  {"name": "missing argument fails closed", "roles": ["billing"], "tool": "refund_order", "args": {"currency": "USD"}},
+  {"name": "string amount fails closed", "roles": ["billing"], "tool": "refund_order", "args": {"amount": "400", "currency": "USD"}},
+  {"name": "float amount at the limit is allowed", "roles": ["support"], "tool": "refund_order", "args": {"amount": 50.0, "currency": "USD"}}
+]
