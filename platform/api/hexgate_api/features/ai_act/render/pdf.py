@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 from hexgate_api.features.ai_act.render.html import STYLESHEET, build_html
@@ -51,6 +52,13 @@ PDF_VARIANT = "pdf/a-2b"
 # proxy timeout is the point: the caller gets a 502 it can act on instead of a
 # 504 it cannot.
 RENDER_TIMEOUT_SECONDS = 45
+
+# What fontTools stamps into each embedded font's ``head.modified`` when it
+# subsets one, read from ``SOURCE_DATE_EPOCH`` (the reproducible-builds
+# convention) in place of the wall clock. Fixed rather than taken from the
+# annex: the variable is process-wide and two renders can run at once, so
+# only a value every render agrees on keeps both reproducible.
+FONT_TIMESTAMP_EPOCH = "0"
 
 _render_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ai-act-render")
 
@@ -86,9 +94,14 @@ def render_pdf(html: str) -> bytes:
 
     The bytes are deterministic. WeasyPrint writes ``/CreationDate`` only from
     the document's own ``dcterms.created`` metadata, which this template does
-    not set, so it stamps no clock of its own and two renders of one annex are
-    byte-identical.
+    not set, so it stamps no clock of its own. The embedded fonts would: where
+    HarfBuzz-Subset is missing, WeasyPrint subsets them with fontTools, which
+    stamps the current second into each font's ``head.modified`` unless
+    ``SOURCE_DATE_EPOCH`` is set. Setting it here (unless the operator already
+    has) is what makes two renders of one annex byte-identical on every host,
+    not only on one whose image carries HarfBuzz-Subset.
     """
+    os.environ.setdefault("SOURCE_DATE_EPOCH", FONT_TIMESTAMP_EPOCH)
     # Imported here, not at module scope: WeasyPrint dlopens Pango when it is
     # imported, so at module scope one report route would decide whether the
     # whole API boots. The runtime image carries the native stack, but a host
