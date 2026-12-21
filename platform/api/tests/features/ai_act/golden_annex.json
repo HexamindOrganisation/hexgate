@@ -311,6 +311,8 @@
           "deciding_role": "support",
           "outcome": "deny",
           "error_type": "policy_denied",
+          "halted_by": "",
+          "guard_position": "",
           "reason": "outside the allowed path",
           "violations": [
             "path_not_allowed"
@@ -343,6 +345,8 @@
           "deciding_role": "support",
           "outcome": "needs_approval",
           "error_type": "approval_required",
+          "halted_by": "",
+          "guard_position": "",
           "reason": "",
           "violations": [],
           "hint": null,

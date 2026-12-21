@@ -624,6 +624,7 @@ running — see *Materialized views and the writers* below.
 | run counting (`agent_run` table) | `clickhouse/0004_add_agent_run.sql` — required before the enricher build that stores `hexgate.runs` |
 | agent usage rollup (`usage_minute` + 3 views) | `clickhouse/0005_add_usage_minute.sql` — apply with the writers stopped, then `make platform-backfill STAGE=<stage> FILE=0005_usage_minute` before `platform-up` |
 | user usage rollup (`usage_minute_user` + 3 views) | `clickhouse/0006_add_usage_minute_user.sql` — apply with the writers stopped, then `make platform-backfill STAGE=<stage> FILE=0006_usage_minute_user` before `platform-up`; required before the API build that serves `/v1/usage/users:read` |
+| guard attribution on decisions (`halted_by`, `guard_position`) | `clickhouse/0007_add_policy_decision_guard_columns.sql` |
 
 **Materialized views and the writers (`0005`, `0006`).** The `usage_minute` views sum
 every row inserted into their source tables, duplicates included, and only an
