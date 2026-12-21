@@ -1,12 +1,15 @@
 /**
  * @hexgate/sdk — TypeScript port of the Hexgate decision core.
  *
- * v0 scope: load a policy bundle, verify its signature and integrity,
- * evaluate it in Node, and combine per-role verdicts like the Python SDK.
+ * Load a policy bundle, verify its signature and integrity, evaluate it,
+ * and combine per-role verdicts like the Python SDK. This entry point
+ * imports no Node module: it runs wherever Web Crypto and WebAssembly do.
+ * Loading a bundle from disk is in `@hexgate/sdk/node`.
  */
-export const HEXGATE_PYTHON_REFERENCE = "0.3.4";
+export const HEXGATE_PYTHON_REFERENCE = "0.3.5";
 
 export {
+  type BundleFiles,
   type BundleParts,
   type EvaluateInput,
   type EvaluateRolesInput,
@@ -44,12 +47,7 @@ export {
   resolveRoleSet,
 } from "./roles.js";
 export { decodeKey, encodeKey, verifyBytes } from "./signing.js";
-export {
-  decodeAndVerifyPlatformBundle,
-  type LocalBundleOptions,
-  loadLocalBundle,
-  type PlatformBundlePayload,
-} from "./source.js";
+export { decodeAndVerifyPlatformBundle, type PlatformBundlePayload } from "./source.js";
 export {
   clearWasmPolicyCache,
   type DecideInput,

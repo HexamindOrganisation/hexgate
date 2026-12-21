@@ -1,17 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  decodeAndVerifyPlatformBundle,
-  loadLocalBundle,
-  PolicyBundle,
-  PolicySourceError,
-} from "../src/index.js";
+import { decodeAndVerifyPlatformBundle, PolicyBundle, PolicySourceError } from "../src/index.js";
+import { loadLocalBundle } from "../src/node.js";
 import { copyFixture, platformPayload, REFUND_ORDER, testPublicKey } from "./helpers/fixtures.js";
 
 describe("decodeAndVerifyPlatformBundle", () => {
   it("decodes and verifies a platform payload", async () => {
-    const bundle = decodeAndVerifyPlatformBundle(
+    const bundle = await decodeAndVerifyPlatformBundle(
       await platformPayload("refund_order"),
       await testPublicKey(),
     );
@@ -25,14 +21,14 @@ describe("decodeAndVerifyPlatformBundle", () => {
     async (field) => {
       const key = await testPublicKey();
       const payload = await platformPayload("refund_order");
-      expect(decodeAndVerifyPlatformBundle({ ...payload, [field]: null }, key)).toBeNull();
-      expect(decodeAndVerifyPlatformBundle({ ...payload, [field]: "" }, key)).toBeNull();
+      expect(await decodeAndVerifyPlatformBundle({ ...payload, [field]: null }, key)).toBeNull();
+      expect(await decodeAndVerifyPlatformBundle({ ...payload, [field]: "" }, key)).toBeNull();
     },
   );
 
   it("refuses malformed base64", async () => {
     const payload = { ...(await platformPayload("refund_order")), bundle_signature_b64: "abcde" };
-    expect(() => decodeAndVerifyPlatformBundle(payload, new Uint8Array(32))).toThrow(
+    await expect(decodeAndVerifyPlatformBundle(payload, new Uint8Array(32))).rejects.toThrow(
       /^platform served a bundle but its base64 is malformed/,
     );
   });
@@ -44,11 +40,11 @@ describe("decodeAndVerifyPlatformBundle", () => {
     const tampered = { ...payload, bundle_wasm_b64: wasm.toString("base64") };
     const wrongKey = new Uint8Array(32).fill(7);
 
-    expect(() => decodeAndVerifyPlatformBundle(tampered, wrongKey)).toThrow(
+    await expect(decodeAndVerifyPlatformBundle(tampered, wrongKey)).rejects.toThrow(
       /failed verification: bundle signature verification failed/,
     );
     const key = await testPublicKey();
-    expect(() => decodeAndVerifyPlatformBundle(tampered, key)).toThrow(
+    await expect(decodeAndVerifyPlatformBundle(tampered, key)).rejects.toThrow(
       /failed verification: wasm hash mismatch.*Refusing to run/,
     );
   });
@@ -57,7 +53,7 @@ describe("decodeAndVerifyPlatformBundle", () => {
     const payload = await platformPayload("refund_order");
     const tampered = { ...payload, bundle_manifest: `${payload.bundle_manifest}\n` };
     const key = await testPublicKey();
-    expect(() => decodeAndVerifyPlatformBundle(tampered, key)).toThrow(PolicySourceError);
+    await expect(decodeAndVerifyPlatformBundle(tampered, key)).rejects.toThrow(PolicySourceError);
   });
 });
 

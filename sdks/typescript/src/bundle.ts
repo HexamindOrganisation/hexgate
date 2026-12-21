@@ -1,10 +1,6 @@
-import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
 import { type CombinedVerdict, combineRoleVerdicts } from "./combine.js";
 import { DEFAULT_ROLE_NAME } from "./constants.js";
 import type { Verdict } from "./decision.js";
-import { decodeUtf8 } from "./encoding.js";
 import {
   BundleIntegrityError,
   BundleLoadError,
@@ -15,9 +11,8 @@ import { type BundleManifest, parseManifest } from "./manifest.js";
 import { verdictFromRego } from "./policy.js";
 import { type ResolveRoleSetOptions, resolveRoleSet } from "./roles.js";
 import { verifyBytes } from "./signing.js";
-import { type UsageInputs, WasmPolicy } from "./wasm.js";
-
-const MANIFEST_SUFFIX = ".bundle.json";
+import { cachedWasmPolicy, type UsageInputs, type WasmPolicy } from "./wasm.js";
+import { sha256Hex } from "./webcrypto.js";
 
 /** The parts the platform serves for a bundle: no source yaml or rego. */
 export interface BundleParts {
@@ -28,6 +23,20 @@ export interface BundleParts {
   signature?: Uint8Array | null;
 }
 
+/**
+ * Every file of a `hexgate policy build` output, already in memory. The
+ * `@hexgate/sdk/node` loader reads them from disk; other runtimes can fetch
+ * them however they like.
+ */
+export interface BundleFiles extends BundleParts {
+  /** The source yaml bytes, checked against `source_hash`. */
+  sourceBytes: Uint8Array;
+  /** The rego text, checked against `rego_hash`. */
+  regoText: string;
+  /** Where the source yaml came from, for messages. Defaults to null. */
+  sourcePath?: string | null;
+}
+
 interface BundleFields {
   sourcePath: string | null;
   sourceBytes: Uint8Array | null;
@@ -36,6 +45,12 @@ interface BundleFields {
   manifest: BundleManifest;
   manifestBytes: Uint8Array;
   signature: Uint8Array | null;
+}
+
+interface BundleDigests {
+  source: string | null;
+  rego: string | null;
+  wasm: string;
 }
 
 /** One tool call to evaluate against a bundle, for one role. */
@@ -64,15 +79,17 @@ export interface RolesDecision extends CombinedVerdict {
   evaluatedRoles: (string | null)[];
 }
 
-function sha256Hex(data: Uint8Array | string): string {
-  return createHash("sha256").update(data).digest("hex");
-}
-
-async function isFile(path: string): Promise<boolean> {
+function parseManifestOrThrow(manifestBytes: Uint8Array): BundleManifest {
   try {
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
+    return parseManifest(manifestBytes);
+  } catch (error) {
+    const message = (error as Error).message;
+    throw new BundleLoadError(
+      message === "bundle manifest is not a JSON object"
+        ? message
+        : `bundle manifest is not valid JSON: ${message}`,
+      { cause: error },
+    );
   }
 }
 
@@ -83,9 +100,13 @@ async function isFile(path: string): Promise<boolean> {
  * Loading does not verify anything. Run both checks before trusting it:
  * `verifySignature` proves the manifest comes from the trusted signer, and
  * `verifyIntegrity` proves the files match the manifest.
+ *
+ * The bytes are copied and hashed once, at load time, so what is verified
+ * and what is evaluated are the same bytes even if the caller's buffers
+ * change afterwards.
  */
 export class PolicyBundle {
-  /** Path of the source yaml, or null for platform-served bundles. */
+  /** Path of the source yaml, or null for bundles not read from disk. */
   readonly sourcePath: string | null;
   /** Rego text, or "" for platform-served bundles. */
   readonly regoText: string;
@@ -95,9 +116,10 @@ export class PolicyBundle {
   readonly manifestBytes: Uint8Array;
   readonly signature: Uint8Array | null;
   readonly #sourceBytes: Uint8Array | null;
+  readonly #digests: BundleDigests;
   #wasmPolicy: WasmPolicy | null = null;
 
-  private constructor(fields: BundleFields) {
+  private constructor(fields: BundleFields, digests: BundleDigests) {
     this.sourcePath = fields.sourcePath;
     this.#sourceBytes = fields.sourceBytes;
     this.regoText = fields.regoText;
@@ -105,89 +127,16 @@ export class PolicyBundle {
     this.manifest = fields.manifest;
     this.manifestBytes = fields.manifestBytes;
     this.signature = fields.signature;
+    this.#digests = digests;
   }
 
-  /**
-   * Load a `hexgate policy build` directory: `{stem}.yaml`, `{stem}.rego`,
-   * `{stem}.wasm`, `{stem}.bundle.json` and, if signed,
-   * `{stem}.bundle.json.sig`. A directory with several manifests is refused
-   * rather than guessed.
-   *
-   * Unlike the Python SDK, which re-reads the yaml when verifying, the yaml
-   * bytes are read here, so what is verified is what was loaded.
-   */
-  static async fromDisk(directory: string): Promise<PolicyBundle> {
-    let entries: string[];
-    try {
-      if (!(await stat(directory)).isDirectory()) {
-        throw new Error("not a directory");
-      }
-      entries = await readdir(directory);
-    } catch {
-      throw new BundleLoadError(`not a directory: ${directory}`);
-    }
-
-    const manifests = entries.filter((name) => name.endsWith(MANIFEST_SUFFIX)).sort();
-    if (manifests.length === 0) {
-      throw new BundleLoadError(
-        `no *${MANIFEST_SUFFIX} found in ${directory}; build with \`hexgate policy build\` first.`,
-      );
-    }
-    if (manifests.length > 1) {
-      throw new BundleLoadError(
-        `multiple bundle manifests in ${directory}: ${JSON.stringify(manifests)} — pass an explicit path.`,
-      );
-    }
-    const manifestName = manifests[0] as string;
-    const stem = manifestName.slice(0, -MANIFEST_SUFFIX.length);
-    const manifestPath = join(directory, manifestName);
-
-    let manifestBytes: Uint8Array;
-    let manifest: BundleManifest;
-    try {
-      manifestBytes = new Uint8Array(await readFile(manifestPath));
-      manifest = parseManifest(manifestBytes);
-    } catch (error) {
-      throw new BundleLoadError(`cannot read ${manifestPath}: ${(error as Error).message}`, {
-        cause: error,
-      });
-    }
-
-    const sourcePath = join(directory, `${stem}.yaml`);
-    const regoPath = join(directory, `${stem}.rego`);
-    const wasmPath = join(directory, `${stem}.wasm`);
-    for (const [path, name] of [
-      [sourcePath, `${stem}.yaml`],
-      [regoPath, `${stem}.rego`],
-      [wasmPath, `${stem}.wasm`],
-    ] as const) {
-      if (!(await isFile(path))) {
-        throw new BundleLoadError(`bundle at ${directory} is missing ${name}`);
-      }
-    }
-
-    const sigPath = join(directory, `${stem}.bundle.json.sig`);
-    const signature = (await isFile(sigPath)) ? new Uint8Array(await readFile(sigPath)) : null;
-
-    let regoText: string;
-    try {
-      // Python reads the rego in text mode, which turns \r\n and \r into \n.
-      regoText = decodeUtf8(await readFile(regoPath)).replace(/\r\n?/g, "\n");
-    } catch (error) {
-      throw new BundleLoadError(`cannot read ${regoPath}: ${(error as Error).message}`, {
-        cause: error,
-      });
-    }
-
-    return new PolicyBundle({
-      sourcePath,
-      sourceBytes: new Uint8Array(await readFile(sourcePath)),
-      regoText,
-      wasmBytes: new Uint8Array(await readFile(wasmPath)),
-      manifest,
-      manifestBytes,
-      signature,
-    });
+  static async #create(fields: BundleFields): Promise<PolicyBundle> {
+    const [source, rego, wasm] = await Promise.all([
+      fields.sourceBytes === null ? null : sha256Hex(fields.sourceBytes),
+      fields.regoText ? sha256Hex(fields.regoText) : null,
+      sha256Hex(fields.wasmBytes),
+    ]);
+    return new PolicyBundle(fields, { source, rego, wasm });
   }
 
   /**
@@ -195,27 +144,34 @@ export class PolicyBundle {
    * wasm hash can be checked against the manifest: there are no local source
    * or rego files.
    */
-  static fromParts(parts: BundleParts): PolicyBundle {
-    let manifest: BundleManifest;
-    try {
-      manifest = parseManifest(parts.manifestBytes);
-    } catch (error) {
-      const message = (error as Error).message;
-      throw new BundleLoadError(
-        message === "bundle manifest is not a JSON object"
-          ? message
-          : `bundle manifest is not valid JSON: ${message}`,
-        { cause: error },
-      );
-    }
-    return new PolicyBundle({
+  static async fromParts(parts: BundleParts): Promise<PolicyBundle> {
+    const manifestBytes = new Uint8Array(parts.manifestBytes);
+    return PolicyBundle.#create({
       sourcePath: null,
       sourceBytes: null,
       regoText: "",
-      wasmBytes: parts.wasmBytes,
-      manifest,
-      manifestBytes: parts.manifestBytes,
-      signature: parts.signature ?? null,
+      wasmBytes: new Uint8Array(parts.wasmBytes),
+      manifest: parseManifestOrThrow(manifestBytes),
+      manifestBytes,
+      signature: parts.signature ? new Uint8Array(parts.signature) : null,
+    });
+  }
+
+  /**
+   * Build a bundle from every file of a `hexgate policy build` output, so the
+   * source and rego hashes are checked too. The rego is normalized as
+   * Python's text mode reads it: `\r\n` and `\r` become `\n`.
+   */
+  static async fromFiles(files: BundleFiles): Promise<PolicyBundle> {
+    const manifestBytes = new Uint8Array(files.manifestBytes);
+    return PolicyBundle.#create({
+      sourcePath: files.sourcePath ?? null,
+      sourceBytes: new Uint8Array(files.sourceBytes),
+      regoText: files.regoText.replace(/\r\n?/g, "\n"),
+      wasmBytes: new Uint8Array(files.wasmBytes),
+      manifest: parseManifestOrThrow(manifestBytes),
+      manifestBytes,
+      signature: files.signature ? new Uint8Array(files.signature) : null,
     });
   }
 
@@ -230,29 +186,25 @@ export class PolicyBundle {
 
   /**
    * Check the artifacts against the manifest hashes. Source and rego are
-   * checked only when held (disk bundles); the wasm hash is always required,
-   * since it ties the module to the signed manifest.
+   * checked only when held (bundles built from files); the wasm hash is
+   * always required, since it ties the module to the signed manifest.
    * Throws `BundleIntegrityError`.
    */
   verifyIntegrity(): void {
     const sourceHash = this.manifest.source_hash;
-    if (sourceHash && this.#sourceBytes !== null) {
-      const actual = sha256Hex(this.#sourceBytes);
-      if (actual !== sourceHash) {
-        throw new BundleIntegrityError(
-          `source.yaml hash mismatch: manifest says ${sourceHash}, got ${actual}`,
-        );
-      }
+    const actualSource = this.#digests.source;
+    if (sourceHash && this.#sourceBytes !== null && actualSource !== sourceHash) {
+      throw new BundleIntegrityError(
+        `source.yaml hash mismatch: manifest says ${sourceHash}, got ${actualSource}`,
+      );
     }
 
     const regoHash = this.manifest.rego_hash;
-    if (regoHash && this.regoText) {
-      const actual = sha256Hex(this.regoText);
-      if (actual !== regoHash) {
-        throw new BundleIntegrityError(
-          `rego hash mismatch: manifest says ${regoHash}, got ${actual}`,
-        );
-      }
+    const actualRego = this.#digests.rego;
+    if (regoHash && actualRego !== null && actualRego !== regoHash) {
+      throw new BundleIntegrityError(
+        `rego hash mismatch: manifest says ${regoHash}, got ${actualRego}`,
+      );
     }
 
     const wasmHash = this.manifest.wasm_hash;
@@ -261,26 +213,25 @@ export class PolicyBundle {
         "manifest has no wasm_hash — this bundle was built without the WASM step (--no-wasm); rebuild with opa available.",
       );
     }
-    const actual = sha256Hex(this.wasmBytes);
-    if (actual !== wasmHash) {
+    if (this.#digests.wasm !== wasmHash) {
       throw new BundleIntegrityError(
-        `wasm hash mismatch: manifest says ${wasmHash}, got ${actual}`,
+        `wasm hash mismatch: manifest says ${wasmHash}, got ${this.#digests.wasm}`,
       );
     }
   }
 
   /**
    * Verify the detached signature over the exact manifest bytes with a raw
-   * 32-byte Ed25519 public key. Throws `BundleSignatureError`.
+   * 32-byte Ed25519 public key. Rejects with `BundleSignatureError`.
    */
-  verifySignature(publicKeyRaw: Uint8Array): void {
+  async verifySignature(publicKeyRaw: Uint8Array): Promise<void> {
     if (this.signature === null) {
       throw new BundleSignatureError(
         "bundle has no signature (no *.bundle.json.sig alongside the manifest); cannot verify authenticity.",
       );
     }
     try {
-      verifyBytes(this.manifestBytes, this.signature, publicKeyRaw);
+      await verifyBytes(this.manifestBytes, this.signature, publicKeyRaw);
     } catch (error) {
       if (error instanceof SignatureError) {
         throw new BundleSignatureError(`bundle signature verification failed: ${error.message}`, {
@@ -297,7 +248,7 @@ export class PolicyBundle {
    * `verifySignature` and `verifyIntegrity` first.
    */
   policy(): WasmPolicy {
-    this.#wasmPolicy ??= WasmPolicy.fromBytesCached(this.wasmBytes);
+    this.#wasmPolicy ??= cachedWasmPolicy(this.wasmBytes, this.#digests.wasm);
     return this.#wasmPolicy;
   }
 

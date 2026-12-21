@@ -1,17 +1,17 @@
-import { createHash } from "node:crypto";
 import { AGENT_USAGE_ROOT, DEFAULT_ENTRYPOINT, USER_USAGE_ROOT } from "./constants.js";
 import { decodeUtf8 } from "./encoding.js";
 import { HexgateError } from "./errors.js";
+import { sha256Hex } from "./webcrypto.js";
 
 /**
- * Evaluate a compiled Hexgate policy (`policy.wasm`) with Node's native
- * WebAssembly, through OPA's WASM ABI v1. Port of
+ * Evaluate a compiled Hexgate policy (`policy.wasm`) with the runtime's
+ * native WebAssembly, through OPA's WASM ABI v1. Port of
  * `hexgate.security.wasm_engine`.
  *
  * Each call resets the heap to its base, writes the input JSON with
  * `opa_malloc`, runs `opa_eval` and reads the result string, so decisions
- * are independent and the heap does not grow. Node runs this synchronously
- * on one thread, so no lock is needed where Python takes one.
+ * are independent and the heap does not grow. JavaScript runs this
+ * synchronously on one thread, so no lock is needed where Python takes one.
  */
 
 const SUPPORTED_ABI_MAJOR = 1;
@@ -247,9 +247,11 @@ export class WasmPolicy {
    * key is the sha256 of the bytes themselves, so an unverified manifest can
    * never select another module.
    */
-  static fromBytesCached(wasm: Uint8Array, entrypoint: string = DEFAULT_ENTRYPOINT): WasmPolicy {
-    const key = `${entrypoint}\0${createHash("sha256").update(wasm).digest("hex")}`;
-    return policyCache.getOrLoad(key, () => WasmPolicy.fromBytes(wasm, entrypoint));
+  static async fromBytesCached(
+    wasm: Uint8Array,
+    entrypoint: string = DEFAULT_ENTRYPOINT,
+  ): Promise<WasmPolicy> {
+    return cachedWasmPolicy(wasm, await sha256Hex(wasm), entrypoint);
   }
 
   /** Evaluate one tool-call decision. */
@@ -322,6 +324,21 @@ class WasmPolicyCache {
 }
 
 const policyCache = new WasmPolicyCache();
+
+/**
+ * The cached policy for `wasm`, whose sha256 the caller has just computed
+ * from these exact bytes (never a hash read from a manifest). Internal:
+ * `PolicyBundle` hashes its wasm once at load time and keys the cache here.
+ */
+export function cachedWasmPolicy(
+  wasm: Uint8Array,
+  sha256: string,
+  entrypoint: string = DEFAULT_ENTRYPOINT,
+): WasmPolicy {
+  return policyCache.getOrLoad(`${entrypoint}\0${sha256}`, () =>
+    WasmPolicy.fromBytes(wasm, entrypoint),
+  );
+}
 
 /** Empty the `fromBytesCached` cache. Mostly useful in tests. */
 export function clearWasmPolicyCache(): void {

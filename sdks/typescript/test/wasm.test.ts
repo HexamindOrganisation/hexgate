@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PolicyBundle, WasmEvalError, WasmPolicy } from "../src/index.js";
+import { WasmEvalError, WasmPolicy } from "../src/index.js";
+import { loadBundleFromDisk } from "../src/node.js";
 import { FIXTURES, REFUND_ORDER } from "./helpers/fixtures.js";
 
 const refundWasm = () => readFile(join(REFUND_ORDER, "policy.wasm"));
@@ -96,11 +97,11 @@ describe("WasmPolicy", () => {
 
   it("caches instances by wasm content", async () => {
     const bytes = await refundWasm();
-    expect(WasmPolicy.fromBytesCached(bytes)).toBe(
-      WasmPolicy.fromBytesCached(new Uint8Array(bytes)),
+    expect(await WasmPolicy.fromBytesCached(bytes)).toBe(
+      await WasmPolicy.fromBytesCached(new Uint8Array(bytes)),
     );
-    const a = await PolicyBundle.fromDisk(REFUND_ORDER);
-    const b = await PolicyBundle.fromDisk(REFUND_ORDER);
+    const a = await loadBundleFromDisk(REFUND_ORDER);
+    const b = await loadBundleFromDisk(REFUND_ORDER);
     expect(a.policy()).toBe(b.policy());
   });
 });

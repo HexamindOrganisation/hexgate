@@ -34,6 +34,16 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./node": {
+      "import": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "require": {
+        "types": "./dist/node.d.cts",
+        "default": "./dist/node.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "sideEffects": false,
@@ -44,8 +54,9 @@
     "test:watch": "vitest",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
-    "fixtures": "bash scripts/gen-fixtures.sh"
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:dist",
+    "fixtures": "bash scripts/gen-fixtures.sh",
+    "check:dist": "node scripts/check-dist.mjs"
   },
   "keywords": [
     "hexgate",

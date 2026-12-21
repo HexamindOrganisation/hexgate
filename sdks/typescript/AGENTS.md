@@ -4,15 +4,15 @@ Adds to the root `AGENTS.md`; it does not replace it.
 
 ## Tech Stack
 
-- TypeScript, Node ≥ 20, ESM + CJS builds. No runtime dependencies.
+- TypeScript, ESM + CJS builds, two entry points: `@hexgate/sdk` (portable) and `@hexgate/sdk/node` (disk loaders). No runtime dependencies.
 - pnpm (version pinned in `packageManager`), tsup, vitest, Biome.
-- The policy runs as OPA WASM (ABI v1) on Node's native `WebAssembly`; signatures use `node:crypto`.
+- The policy runs as OPA WASM (ABI v1) on the runtime's native `WebAssembly`; hashes and signatures use Web Crypto (`globalThis.crypto.subtle`).
 
 ## Commands
 
 Run from `sdks/typescript/`:
 
-- `pnpm check`: typecheck, lint, tests, build. Run it after any change here.
+- `pnpm check` (or `make sdk-typescript-check` from the root): typecheck, lint, tests, build, then a smoke test of `dist/`. Run it after any change here.
 - `pnpm fixtures`: rebuild the parity fixtures with the Python SDK at the repo root (needs `uv` and `opa`).
 
 ## Parity (CRITICAL)
@@ -32,6 +32,9 @@ scripts/    fixture generation (bash + Python recorders)
 ```
 
 ## Rules
+
+- Portability: no `node:*` import and no Node global (`Buffer`, `process`) outside `src/node.ts`; `test/portability.test.ts` enforces it.
+- After a Python release, `test/smoke.test.ts` fails until `pnpm fixtures` is run and `HEXGATE_PYTHON_REFERENCE` matches `pyproject.toml`.
 
 - Never commit `fixtures/keys/test.private` (ignored by `*.private`).
 - Public API names are camelCase; the platform payload keeps its snake_case field names.
