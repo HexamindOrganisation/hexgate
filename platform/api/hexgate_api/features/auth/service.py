@@ -304,6 +304,24 @@ def get_jwt_strategy() -> JWTStrategy:
     return JWTStrategy(secret=_session_secret(), lifetime_seconds=_SESSION_TTL_SECONDS)
 
 
+def get_sso_jwt_strategy() -> JWTStrategy:
+    """An SSO sign-in's session: shorter, so an IdP disable reaches it.
+
+    Same secret and audience as :func:`get_jwt_strategy`, so
+    ``current_active_user`` reads both.
+    """
+    return JWTStrategy(
+        secret=_session_secret(),
+        lifetime_seconds=get_settings().sso_session_ttl_seconds,
+    )
+
+
+def sso_cookie_transport() -> CookieTransport:
+    """The session cookie, expiring with the SSO token rather than in 7 days."""
+    ttl = get_settings().sso_session_ttl_seconds
+    return CookieTransport(**_SESSION_COOKIE | {"cookie_max_age": ttl})
+
+
 auth_backend = AuthenticationBackend(
     name="cookie",
     transport=cookie_transport,
