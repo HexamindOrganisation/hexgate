@@ -1127,11 +1127,14 @@ class SubagentRef(BaseModel):
     """A reach edge to a sub-agent (name + via), mirroring the SDK manifest.
 
     A flat named reference to a sibling agent — ``via`` is ``tool`` (agent-as-tool)
-    or ``handoff`` (control transfer) — not a nested subtree.
+    or ``handoff`` (control transfer) — not a nested subtree. ``tool_name`` names the
+    manifest tool that carries a ``tool`` edge; ``None`` on a handoff, and on a
+    manifest from an SDK that predates the field.
     """
 
     name: str
     via: Literal["tool", "handoff"]
+    tool_name: Optional[str] = None
 
 
 class SkillResources(BaseModel):

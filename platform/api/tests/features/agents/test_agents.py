@@ -1672,12 +1672,35 @@ async def test_register_stores_subagents_and_preserves_hash_continuity(
         )
         assert created2 is True
         assert v2.content_hash != v1.content_hash
-        assert v2.manifest["subagents"] == [{"name": "billing_bot", "via": "tool"}]
+        assert v2.manifest["subagents"] == [
+            {"name": "billing_bot", "via": "tool", "tool_name": None}
+        ]
+
+        # The tool that carries the edge, once named, is stored and hashed too.
+        m3 = AgentManifest.model_validate(
+            {
+                **base,
+                "subagents": [
+                    {
+                        "name": "billing_bot",
+                        "via": "tool",
+                        "tool_name": "consult_billing",
+                    }
+                ],
+            }
+        )
+        v3, created3 = await register_manifest(
+            session, DEFAULT_PROJECT_ID, m3, sign=keystore_mod.keystore.sign
+        )
+        assert created3 is True
+        assert v3.content_hash != v2.content_hash
 
     # And the read view surfaces the sub-agent edge for the dashboard.
     resp = client.get(f"/v1/projects/{DEFAULT_PROJECT_ID}/agents/manifest")
     row = next(r for r in resp.json() if r["name"] == "support_bot")
-    assert row["manifest"]["subagents"] == [{"name": "billing_bot", "via": "tool"}]
+    assert row["manifest"]["subagents"] == [
+        {"name": "billing_bot", "via": "tool", "tool_name": "consult_billing"}
+    ]
 
 
 # ---------------------------------------------------------------------------

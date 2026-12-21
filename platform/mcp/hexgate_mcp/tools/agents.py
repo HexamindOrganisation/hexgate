@@ -29,7 +29,7 @@ MANIFEST: Spec = {
     "name": None,
     "framework": None,
     "tools": TOOL,
-    "subagents": {"name": None, "via": None},
+    "subagents": {"name": None, "via": None, "tool_name": None},
     "skills": {"name": None, "content_hash": None},
     "guards": GUARD,
     "attributes_schema": {"attributes": {ANY_NAME: ATTRIBUTE}},
