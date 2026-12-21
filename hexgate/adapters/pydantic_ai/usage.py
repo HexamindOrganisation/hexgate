@@ -11,7 +11,7 @@ import logging
 from typing import Any
 from uuid import uuid4
 
-from pydantic_ai import Agent
+from pydantic_ai.agent import AbstractAgent
 
 from hexgate.adapters.pydantic_ai.messages import run_messages
 from hexgate.manifest.pydantic_ai import extract_model
@@ -22,7 +22,7 @@ from hexgate.tracing.usage import emit_llm_usage
 _log = logging.getLogger(__name__)
 
 
-def _resolve_model(agent: Agent, result: Any) -> str:
+def _resolve_model(agent: AbstractAgent[Any, Any], result: Any) -> str:
     """The model id to report. The actual run's response wins over the agent's
     static config, since pydantic_ai supports per-call model overrides.
 
@@ -36,7 +36,9 @@ def _resolve_model(agent: Agent, result: Any) -> str:
     return getattr(response, "model_name", None) or extract_model(agent.model) or ""
 
 
-def emit_run_usage(agent_name: str, agent: Agent, result: Any, *, api_key: str) -> None:
+def emit_run_usage(
+    agent_name: str, agent: AbstractAgent[Any, Any], result: Any, *, api_key: str
+) -> None:
     """Emit one aggregate LlmUsageEvent for a completed pydantic_ai run.
 
     ``result`` is anything exposing usage and ``.response`` —
@@ -71,7 +73,7 @@ def _session(result: Any) -> list[Any] | None:
 
 def emit_run_messages(
     agent_name: str,
-    agent: Agent,
+    agent: AbstractAgent[Any, Any],
     result: Any,
     *,
     api_key: str,
