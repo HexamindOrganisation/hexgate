@@ -1,6 +1,6 @@
 ---
 title: "Guards"
-description: "Functions that run before and after a tool call to observe it, rewrite its arguments, or refuse it — plus the official secret-detection plugins."
+description: "Functions that run before and after a tool call to observe it, rewrite its arguments or its result, or refuse it — plus the official secret-detection plugins."
 ---
 
 Every tool call in Hexgate already passes one check: `decide`, the policy verdict
@@ -21,7 +21,7 @@ A tool call runs through four steps:
             │
   3. run the tool
             │
-  4. after-guards    look at the result; refuse to pass it back
+  4. after-guards    look at the result; tweak it, or refuse to pass it back
             │
   the model sees the result (or the refusal)
 ```
@@ -29,13 +29,21 @@ A tool call runs through four steps:
 ## What a guard can do
 
 - **Observe.** Just look — log it, count it, emit a metric. Change nothing.
-- **Rewrite the arguments** (before-guards only). Strip a credential so the tool
+- **Rewrite the arguments** (before-guards). Strip a credential so the tool
   never receives it; the cleaned call is what runs.
+- **Rewrite the result** (after-guards). Strip a credential from what the tool
+  returned; the cleaned result is what the model sees.
 - **Halt.** Refuse the call and hand the model a short, safe reason instead.
 
 A before-guard sees the [`ToolCall`](#what-a-guard-receives); an after-guard also
 sees the [`ToolOutcome`](#what-a-guard-receives) (the return value, or a raised
-error). Result **rewrite** is not in v1 — after-guards observe or halt.
+error). Each rewrite goes through `Proceed`: `args=` from a before-guard,
+`result=` from an after-guard. The args and a dict result are read-only views, so
+an in-place change raises instead of slipping past the record of the rewrite.
+
+The tool has already run by the time an after-guard sees its result: a halt there
+withholds the result from the model, it doesn't undo the tool's side effect. Gate
+the action itself with a before-guard.
 
 ## The one rule that is a security property
 
@@ -87,6 +95,7 @@ fail-open watcher.
 | --- | --- |
 | `None` or `Proceed()` | carry on unchanged |
 | `Proceed(args=new_args)` | continue with rewritten arguments (before-guards) |
+| `Proceed(result=new_value)` | continue with a rewritten result (after-guards; not on a call that raised) |
 | `Halt(reason=...)` | refuse; the model sees a safe error instead of a result |
 | `Halt(reason=..., outcome=NEEDS_APPROVAL)` | consult the [approval handler](/concepts/approval-required), exactly like a policy `needs_approval` |
 
