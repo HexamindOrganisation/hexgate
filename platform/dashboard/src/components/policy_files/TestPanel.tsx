@@ -1,7 +1,13 @@
 import { useMemo, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { yaml } from "@codemirror/lang-yaml";
-import { CheckCircle2, Play, ShieldAlert, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  Play,
+  ShieldAlert,
+  TriangleAlert,
+  XCircle,
+} from "lucide-react";
 
 import {
   ApiError,
@@ -79,7 +85,7 @@ export function TestPanel({
   // Keep a valid role selected as the resolved roles load / change.
   const effectiveRole = roleNames.includes(role) ? role : (roleNames[0] ?? "");
 
-  function run() {
+  function run(agentName: string = agent) {
     let parsed: { tool?: unknown; args?: unknown; attributes?: unknown };
     try {
       parsed = JSON.parse(call);
@@ -108,7 +114,7 @@ export function TestPanel({
     setParseError(null);
     test.mutate({
       role: effectiveRole,
-      agent: agent.trim() || "*",
+      agent: agentName.trim() || "*",
       tool: parsed.tool,
       args: (parsed.args as Record<string, unknown>) ?? {},
       attributes: (parsed.attributes as Record<string, unknown>) ?? null,
@@ -188,7 +194,7 @@ export function TestPanel({
 
       <Button
         size="sm"
-        onClick={run}
+        onClick={() => run()}
         disabled={disabled || test.isPending}
         className="gap-1.5 h-8 self-start"
       >
@@ -203,7 +209,61 @@ export function TestPanel({
             : "Could not evaluate the call."}
         </p>
       )}
+      {test.data?.agent_declared === false && test.variables?.agent && (
+        <UndeclaredAgent
+          agent={test.variables.agent}
+          declared={test.data.declared_agents}
+          onPick={(name) => {
+            setAgent(name);
+            run(name);
+          }}
+        />
+      )}
       {test.data && <Verdict verdict={test.data} />}
+    </div>
+  );
+}
+
+/** The tested agent is not one the policy declares (a typo, say), so the
+ * server evaluated the call under the generic `*` view: say so, rather than let
+ * that verdict read as the agent's own (#470). A declared name, clicked, is
+ * tested in its place; `*` is always among them. */
+function UndeclaredAgent({
+  agent,
+  declared,
+  onPick,
+}: {
+  agent: string;
+  declared: string[];
+  onPick: (name: string) => void;
+}) {
+  return (
+    <div
+      role="status"
+      className="rounded-md border border-approval/40 bg-approval/10 p-3 space-y-2 text-xs"
+    >
+      <p className="flex items-start gap-1.5">
+        <TriangleAlert className="size-3.5 shrink-0 mt-px text-approval" />
+        <span>
+          <span className="font-mono">{agent}</span> is not declared in this
+          policy, so the verdict below is the generic{" "}
+          <span className="font-mono">*</span> one.
+        </span>
+      </p>
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="text-muted-foreground">Declared agents:</span>
+        {declared.map((name) => (
+          <button
+            key={name}
+            type="button"
+            onClick={() => onPick(name)}
+            title={`Test as ${name}`}
+            className="rounded border border-border bg-background px-1.5 py-0.5 font-mono hover:bg-muted focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            {name}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
