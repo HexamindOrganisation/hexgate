@@ -15,8 +15,10 @@ every string leaf is hostile still renders, and reads back as itself.
 
 from __future__ import annotations
 
+import os
 import re
 from html import unescape
+from types import SimpleNamespace
 
 import pytest
 from pypdf import PdfReader
@@ -28,6 +30,7 @@ from hexgate_api.features.ai_act.render import (
     render_annex_pdf,
     render_pdf,
 )
+from hexgate_api.features.ai_act.render import pdf as pdf_module
 from hexgate_api.features.ai_act.render.html import (
     EM_DASH,
     STYLESHEET,
@@ -403,8 +406,6 @@ async def test_when_a_render_overruns_then_the_caller_is_told_rather_than_left(
     the proxy will drop."""
     import time
 
-    from hexgate_api.features.ai_act.render import pdf as pdf_module
-
     monkeypatch.setattr(pdf_module, "RENDER_TIMEOUT_SECONDS", 0.05)
     monkeypatch.setattr(
         pdf_module, "render_pdf", lambda _html: time.sleep(1) or b"%PDF-"
@@ -425,6 +426,39 @@ def test_two_renders_of_one_annex_are_byte_identical() -> None:
     annex = sample_annex()
 
     assert render_annex_pdf(annex) == render_annex_pdf(annex)
+
+
+def test_two_renders_a_second_apart_are_byte_identical(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The font subsets carry a fixed time, not the render's: fontTools stamps
+    each subset's ``head.modified`` with the clock unless ``SOURCE_DATE_EPOCH``
+    is set, so without the pin two renders straddling a second boundary differ
+    (#601). The clock is moved a second between them, so this fails every time
+    rather than when the boundary happens to fall between the two renders."""
+    from fontTools.misc import timeTools
+
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    now = [1_800_000_000.0]
+    monkeypatch.setattr(timeTools, "time", SimpleNamespace(time=lambda: now[0]))
+    annex = sample_annex()
+
+    first = render_annex_pdf(annex)
+    now[0] += 1
+    second = render_annex_pdf(annex)
+
+    assert first == second
+    assert os.environ["SOURCE_DATE_EPOCH"] == str(pdf_module.FONT_TIMESTAMP)
+
+
+def test_an_operator_set_source_date_epoch_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1700000000")
+
+    render_annex_pdf(sample_annex())
+
+    assert os.environ["SOURCE_DATE_EPOCH"] == "1700000000"
 
 
 # Annex fields the document deliberately does not print, and why. Anything

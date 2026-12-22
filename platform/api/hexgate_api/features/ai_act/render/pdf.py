@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 from hexgate_api.features.ai_act.render.html import STYLESHEET, build_html
@@ -51,6 +52,17 @@ PDF_VARIANT = "pdf/a-2b"
 # proxy timeout is the point: the caller gets a 502 it can act on instead of a
 # 504 it cannot.
 RENDER_TIMEOUT_SECONDS = 45
+
+# The time fontTools stamps into each embedded font subset (its ``head`` table's
+# ``modified`` field) when WeasyPrint subsets the fonts. Left to itself it stamps
+# the current second, so two renders of one annex differ by a few bytes; it reads
+# ``SOURCE_DATE_EPOCH`` instead when that is set, which ``render_pdf`` does. A
+# fixed value rather than the annex's own date: two renders can run at once on
+# the pool below and the variable is process-wide, so a per-report value could
+# land in the other report. Nothing reads it as the report's date, which the
+# cover prints from the stored annex (``cover.generated_at``). 2026-09-24, the
+# day this renderer shipped.
+FONT_TIMESTAMP = 1790208000
 
 _render_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ai-act-render")
 
@@ -86,9 +98,11 @@ def render_pdf(html: str) -> bytes:
 
     The bytes are deterministic. WeasyPrint writes ``/CreationDate`` only from
     the document's own ``dcterms.created`` metadata, which this template does
-    not set, so it stamps no clock of its own and two renders of one annex are
-    byte-identical.
+    not set, and the font subsets carry :data:`FONT_TIMESTAMP` rather than the
+    clock, so two renders of one annex are byte-identical. ``setdefault``, so
+    an operator who sets ``SOURCE_DATE_EPOCH`` keeps their value.
     """
+    os.environ.setdefault("SOURCE_DATE_EPOCH", str(FONT_TIMESTAMP))
     # Imported here, not at module scope: WeasyPrint dlopens Pango when it is
     # imported, so at module scope one report route would decide whether the
     # whole API boots. The runtime image carries the native stack, but a host
