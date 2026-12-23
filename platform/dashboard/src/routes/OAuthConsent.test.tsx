@@ -42,7 +42,8 @@ const INFO = {
   ],
 };
 
-// useUser only needs a user; the page never reads its fields.
+// The page shows the account's email, so the client's grant goes to the one
+// the user means.
 const ME = { id: "u1", email: "u@example.com" };
 
 type Handler = (init?: RequestInit) => Response;
@@ -117,6 +118,14 @@ describe("OAuthConsentPage", () => {
     expect(screen.getByLabelText(/Payments/)).not.toBeChecked();
     expect(screen.getByLabelText(/Search/)).toBeInTheDocument();
     expectQueryChecked(fetchSpy);
+  });
+
+  it("names the account the client would act as", async () => {
+    stubFetch();
+    renderApp(`/oauth/consent${QUERY}`);
+
+    expect(await screen.findByText(ME.email)).toBeInTheDocument();
+    expect(screen.getByText(/Signed in as/)).toBeInTheDocument();
   });
 
   it("tells a user with no project to create one first", async () => {
@@ -276,6 +285,41 @@ describe("sign-in round trip", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByText("Claude Code")).toBeInTheDocument();
+    expectQueryChecked(fetchSpy);
+  });
+
+  it("switches account and comes back to the same request", async () => {
+    let user: typeof ME | null = ME;
+    const OTHER = { id: "u2", email: "other@example.com" };
+    const fetchSpy = stubFetch({
+      "GET /v1/users/me": () => (user ? json(user) : json({}, 401)),
+      "GET /v1/oauth/consent-info": () => json(INFO),
+      "HEAD /v1/auth/google/authorize": () => json({}, 404),
+      "POST /v1/auth/cookie/logout": () => {
+        user = null;
+        return new Response(null, { status: 204 });
+      },
+      "POST /v1/auth/cookie/login": () => {
+        user = OTHER;
+        return new Response(null, { status: 204 });
+      },
+    });
+    renderApp(`/oauth/consent${QUERY}`);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Use another account" }),
+    );
+    await userEvent.type(await screen.findByLabelText("Email"), OTHER.email);
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByText(OTHER.email)).toBeInTheDocument();
+    expect(screen.getByText("Claude Code")).toBeInTheDocument();
+    // Back with the whole request: a dropped query would ask about none.
+    expect(fetchSpy).not.toHaveBeenCalledWith(
+      "/v1/oauth/consent-info",
+      expect.anything(),
+    );
     expectQueryChecked(fetchSpy);
   });
 
