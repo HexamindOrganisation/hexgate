@@ -11,7 +11,7 @@ import { Check } from "lucide-react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/button";
 import { oauthApi, UnauthenticatedError, type ConsentInfo } from "@/lib/api";
-import { USER_QUERY_KEY } from "@/lib/auth";
+import { USER_QUERY_KEY, useLogout, useUser } from "@/lib/auth";
 import {
   denyRedirect,
   hasRepeatedParams,
@@ -108,6 +108,7 @@ function ConsentForm({ info, search }: { info: ConsentInfo; search: string }) {
 
   return (
     <div className="space-y-5">
+      <SignedInAs />
       <ClientIdentity info={info} />
       <section className="space-y-2">
         <h2 className="text-meta font-medium uppercase tracking-wider text-muted-foreground">
@@ -187,6 +188,32 @@ function ConsentForm({ info, search }: { info: ConsentInfo; search: string }) {
         </Button>
       </div>
     </div>
+  );
+}
+
+/** Which Hexgate account the client would act as: in a browser holding a
+ * second account, the projects below are that account's (#465). Signing out
+ * hands the page to ProtectedRoute, which sends the user to sign in and back
+ * here with the client's whole request. */
+function SignedInAs() {
+  const { user } = useUser();
+  const logout = useLogout();
+  return (
+    <p className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted-foreground">
+      <span className="min-w-0 break-all">
+        Signed in as{" "}
+        <strong className="font-medium text-foreground">{user?.email}</strong>
+      </span>
+      <Button
+        variant="link"
+        size="sm"
+        className="h-auto p-0"
+        disabled={logout.isPending}
+        onClick={() => logout.mutate()}
+      >
+        Use another account
+      </Button>
+    </p>
   );
 }
 
