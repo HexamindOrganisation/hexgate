@@ -30,7 +30,14 @@ def connect_to_args(host: str, port: int) -> dict[str, Any]:
     Only the host and port are visible before TLS begins — the path, headers,
     and body are encrypted end-to-end — so constraints on an HTTPS request are
     limited to ``args.host`` / ``args.port`` / ``args.scheme``.
+
+    The host is lowercased, as :func:`http_to_args` gets it from
+    ``urlsplit().hostname``: hostnames are case-insensitive, and a ``CONNECT``
+    target arrives as the client typed it. Otherwise ``CONNECT EVIL.COM:443``
+    slips past a rule written against ``evil.com``, and an allowlisted host
+    is refused in capitals, over HTTPS only (#141).
     """
+    host = host.lower()
     display = f"[{host}]" if ":" in host else host  # bracket IPv6 literals in the URL
     return {
         "method": "CONNECT",
