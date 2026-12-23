@@ -25,7 +25,7 @@ Run from `sdks/typescript/`:
 ## Layout
 
 ```text
-src/        SDK source (bundle, signing, wasm driver, verdicts, role union)
+src/        SDK source (bundle, signing, wasm driver, verdicts, role union, platform client)
 test/       vitest suites; parity-*.test.ts replay the recorded fixtures
 fixtures/   policies compiled and signed by the Python SDK, with recorded decisions
 scripts/    fixture generation (bash + Python recorders)
