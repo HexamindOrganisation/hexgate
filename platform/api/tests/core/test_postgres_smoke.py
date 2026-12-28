@@ -97,7 +97,7 @@ async def test_hand_applied_migrations_match_the_live_schema() -> None:
     expected = {
         (table.lower(), column.lower())
         for table, column in re.findall(
-            r"ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)",
+            r'ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)',
             sql,
             re.IGNORECASE,
         )

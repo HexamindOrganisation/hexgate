@@ -22,6 +22,7 @@ from hexgate_api.models import (
     OAuthRefreshToken,
     OrganizationMember,
     Project,
+    User,
     as_utc,
     new_uuid_str,
     utcnow,
@@ -66,6 +67,10 @@ def projects_of(row: OAuthAuthorizationCode | OAuthRefreshToken) -> list[str]:
     return row.projects_csv.split(",")
 
 
+class SignInsReset(Exception):
+    """An SSO link ended the user's sign-ins since this request authenticated."""
+
+
 async def _hold_reachable(
     session: AsyncSession, user_id: str, projects: list[str]
 ) -> set[str]:
@@ -84,16 +89,29 @@ async def issue_code(
     session: AsyncSession,
     *,
     user_id: str,
+    session_epoch: int,
     request: CheckedAuthorization,
     projects: list[str],
 ) -> str | None:
     """Write the code row for a consented request and return the code; None if
-    a project is not in an org the user is a member of.
+    a project is not in an org the user is a member of. Raises
+    ``SignInsReset`` when ``session_epoch``, the user's as this request
+    authenticated, is no longer theirs.
 
-    The check locks the memberships, in the transaction that inserts the code:
-    a removal from the org waits for this commit, and then sees the code to
-    end; one that came first leaves no membership to find.
+    A consent waits on the client's own server for its metadata, so whoever
+    lost the account to an SSO link, or left the org, could hold one open
+    across it. Each check locks what it read, in the transaction that inserts
+    the code: a link or a removal waits for this commit, and then sees the
+    code to end; one that came first is seen here.
     """
+    result = await session.exec(
+        select(User.session_epoch)
+        .where(User.id == user_id)
+        .with_for_update(key_share=True)
+    )
+    if result.scalar_one() != session_epoch:
+        await session.rollback()
+        raise SignInsReset
     if set(projects) != await _hold_reachable(session, user_id, projects):
         return None
     code = secrets.token_urlsafe(32)
@@ -266,6 +284,28 @@ async def revoke_family(
     revoked = await _revoke_live(session, where, by_user_id=user_id)
     await session.commit()
     return revoked
+
+
+async def revoke_user_logins(session: AsyncSession, user_id: str) -> int:
+    """Revoke every login of the user, in every client; the tokens revoked.
+
+    In the caller's transaction: never commits. Their codes are marked spent
+    and replayed first, so a login being issued right now is refused too. An
+    access token already issued works until it expires (10 minutes at most).
+    """
+    now = utcnow()
+    await session.exec(
+        update(OAuthAuthorizationCode)
+        .where(OAuthAuthorizationCode.user_id == user_id)
+        .values(
+            used_at=func.coalesce(OAuthAuthorizationCode.used_at, now),
+            replayed_at=func.coalesce(OAuthAuthorizationCode.replayed_at, now),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return await _revoke_live(
+        session, [OAuthRefreshToken.user_id == user_id], by_user_id=user_id
+    )
 
 
 async def end_org_logins(

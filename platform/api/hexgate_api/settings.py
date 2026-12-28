@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEV_CLICKHOUSE_PASSWORD = "hexgate-dev-password"
@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     # local IdP (dev and e2e) only: on a deployed API it would let any org
     # owner make the API fetch from the private network.
     sso_allow_http_issuer: bool = False
+    # An SSO sign-in's Hexgate session; a password session keeps 7 days. The
+    # cap on how long an IdP-disabled user keeps a session they already hold.
+    sso_session_ttl_seconds: int = Field(default=8 * 3600, gt=0)
 
     @model_validator(mode="after")
     def _refuse_public_url_trailing_slash(self) -> "Settings":

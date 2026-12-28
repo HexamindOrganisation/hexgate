@@ -603,6 +603,11 @@ or self-hosted without `HEXGATE_SEED=skip`) the API instead fails at boot,
 because the seed reads the default `organization` row. Run
 `make platform-migrate` before `platform-up`.
 
+`postgres/0007` takes the dashboard down: every route that loads a `user` 500s
+with `UndefinedColumn`, sign-in included. Routes called with an SDK key load no
+user and keep working. Where the seed runs the API fails at boot, because the
+seed reads the default user.
+
 The ClickHouse migrations fail differently again — not a 500 on the routes that
 touch the table, but the boot-time `verify_all` crash loop described above.
 
@@ -618,6 +623,7 @@ running — see *Materialized views and the writers* below.
 | actor trail on the compose file store | `postgres/0003_policy_file_actor_columns.sql` |
 | OAuth refresh tokens linked to their authorization code, a replay mark and an `expires_at` index on the code | `postgres/0005_oauth_refresh_code_link.sql` |
 | policy assistant: the org's `assistant_mode` and the change that last wrote a policy file | `postgres/0006_assistant_change.sql` |
+| SSO exchange: the counter that ends a user's sessions | `postgres/0007_user_session_epoch.sql` |
 | policy_decision `attributes` | `clickhouse/0001_add_policy_decision_attributes.sql` |
 | run attribution on decisions/usage | `clickhouse/0002_add_run_columns.sql` |
 | LLM message logging (`llm_message` table) | `clickhouse/0003_add_llm_message.sql` — required before the build that stores `hexgate.messages` |
@@ -730,6 +736,13 @@ older code, so leave them in place. What the rollback cannot undo is the keys
 that member removal revoked while the new code was live — correctly so, and
 irreversibly: `postgres/0001` masked the secret on revoke, so clearing `revoked_at`
 would not bring the credential back. Mint a fresh key instead.
+
+*Past `0007_user_session_epoch`* — leave the column in place. The older
+code does not read it, so a session the SSO exchange ended works again until it
+expires (at most 7 days after its sign-in). The exchange raises the counter for
+every existing user it links to a new SSO identity. List them with
+`SELECT id, email FROM "user" WHERE session_epoch > 0`; when there are any, set
+`is_active = false` on them until those 7 days have passed.
 
 *Past `clickhouse/0005_add_usage_minute`* — drop the three views **before** an
 older enricher starts, or its cross-poll duplicates are summed into
