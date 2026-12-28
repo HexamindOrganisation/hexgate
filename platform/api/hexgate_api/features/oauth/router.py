@@ -118,11 +118,6 @@ async def api_consent(
         ) from None
     checked = await _checked(body, provider)
     projects = list(dict.fromkeys(projects))
-    reachable = {project.id for project, _ in await _user_projects(session, user)}
-    if not set(projects) <= reachable:
-        raise HTTPException(
-            status_code=400, detail="projects must be in your organizations"
-        )
     try:
         code = await issue_code(
             session,
@@ -133,6 +128,10 @@ async def api_consent(
         )
     except SignInsReset:
         raise HTTPException(status_code=401, detail="sign in again") from None
+    if code is None:
+        raise HTTPException(
+            status_code=400, detail="projects must be in your organizations"
+        )
     response.headers["Cache-Control"] = "no-store"  # it carries a live code
     return ConsentRedirect(
         redirect_to=construct_redirect_uri(
