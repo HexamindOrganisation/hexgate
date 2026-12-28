@@ -107,9 +107,10 @@ async def api_remove_member(
     """Remove a member. Admin/owner can remove anyone; plain members
     can only remove themselves (the "leave organization" flow).
 
-    **Also revokes every API key the member owns**, in the same transaction
-    (see ``remove_member``), so services still using them start failing at
-    once — hence the log line and the dashboard's warning.
+    **Also revokes every API key the member owns and logs their AI clients
+    out of the org**, in the same transaction (see ``remove_member``), so
+    services still using them start failing at once — hence the log line and
+    the dashboard's warning.
 
     Refuses with 409 when the removal would leave the org with zero owners; a
     refused removal revokes nothing. Returns 204 on success — the revoked
@@ -129,12 +130,14 @@ async def api_remove_member(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not result.removed:
         raise HTTPException(status_code=404, detail="member not found")
-    if result.revoked_key_count:
+    if result.revoked_key_count or result.ended_login_count:
         # The operator's only signal that credentials just died.
         logger.info(
-            "removed member %s from org %s; revoked %d API key(s) they owned",
+            "removed member %s from org %s; revoked %d API key(s) they owned "
+            "and ended %d AI-client login(s)",
             user_id,
             caller_member.org_id,
             result.revoked_key_count,
+            result.ended_login_count,
         )
     return Response(status_code=204)
