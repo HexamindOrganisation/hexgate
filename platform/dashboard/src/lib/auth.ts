@@ -194,10 +194,7 @@ async function forgotPasswordRequest(email: string): Promise<void> {
   // 202 Accepted is the success status — same response whether the
   // email exists or not (no enumeration leak). A 400 ``sso_required`` answers
   // every address of a domain that enforces SSO, registered or not.
-  if (!res.ok) {
-    const detail: unknown = await res.json().catch(() => null);
-    throw new ApiError(res.status, detail, `${res.status} ${res.statusText}`);
-  }
+  if (!res.ok) throw await apiError(res);
 }
 
 export function useForgotPassword() {

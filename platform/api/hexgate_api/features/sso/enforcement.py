@@ -6,6 +6,10 @@ its reset and Google as ways in), and, once the connection is enforced, every
 other user of those domains. One owner, the break-glass user, is exempt so a
 broken IdP cannot lock the org out.
 
+No one on a verified domain, linked or not, may change their email either:
+that would take the account, and the record of its removal from an org, off
+the address the IdP knows.
+
 Nothing is required while SSO is off: there would be no other way in.
 """
 
@@ -38,7 +42,7 @@ async def required_provider(
     On a domain that does not enforce SSO, the answer tells an SSO user from
     everyone else: give it only to a caller who has proven who they are.
     """
-    return await _provider(session, email, user, linked=_sso_linked(user))
+    return await _provider(session, email, user, everyone=_sso_linked(user))
 
 
 async def enforcing_provider(
@@ -47,17 +51,24 @@ async def enforcing_provider(
     """The provider the email's whole domain must use, or None when no
     connection enforces it. The same for every address but the break-glass
     owner's, so it tells no one which of them have an account."""
-    return await _provider(session, email, user, linked=False)
+    return await _provider(session, email, user, everyone=False)
+
+
+async def domain_provider(session: AsyncSession, user: User) -> str | None:
+    """The provider of the user's verified domain, enforced or not and linked
+    or not; None for the break-glass owner."""
+    return await _provider(session, user.email, user, everyone=True)
 
 
 async def _provider(
-    session: AsyncSession, email: str, user: User | None, *, linked: bool
+    session: AsyncSession, email: str, user: User | None, *, everyone: bool
 ) -> str | None:
+    """The email's provider; ``everyone``, even if its domain is not enforced."""
     if not get_settings().sso_enabled:
         return None
     domain = email_domain(email)
     conn = None if domain is None else await route(session, domain)
-    if conn is None or not (conn.enforced or linked):
+    if conn is None or not (conn.enforced or everyone):
         return None
     if user is not None and await _is_break_glass(session, conn, user.id):
         return None

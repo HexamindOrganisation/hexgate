@@ -46,7 +46,11 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.core.db import get_session
 from hexgate_api.core.mailer import _redact_email, get_email_sender
-from hexgate_api.features.sso.enforcement import enforcing_provider, required_provider
+from hexgate_api.features.sso.enforcement import (
+    domain_provider,
+    enforcing_provider,
+    required_provider,
+)
 from hexgate_api.models import OAuthAccount, User
 from hexgate_api.settings import get_settings
 
@@ -241,10 +245,12 @@ class UserManager(BaseUserManager[User, str]):
         safe: bool = False,
         request: Request | None = None,
     ) -> User:
-        """An SSO user keeps their company email: moved to a personal one, the
-        account would pass every check here and outlive a disable at the IdP."""
+        """Nobody leaves an email on a verified domain. An SSO user moved to a
+        personal one would pass every check here and outlive a disable at the
+        IdP; anyone about to be removed from the org could take the record of
+        it to the new address, and join again by SSO with the old one."""
         if user_update.email is not None and user_update.email != user.email:
-            await self._refuse_if_sso_required(user.email, user)
+            self._refuse(await domain_provider(self.user_db.session, user))
         return await super().update(user_update, user, safe=safe, request=request)
 
     async def oauth_callback(

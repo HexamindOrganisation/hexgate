@@ -382,8 +382,23 @@ async def test_when_sso_user_then_cannot_move_account_to_another_email(
         assert (await s.get(User, MEMBER_ID)).email == MEMBER
 
 
-async def test_when_not_an_sso_user_then_email_change_allowed(sso) -> None:
+async def test_when_password_user_on_verified_domain_then_email_change_refused(
+    sso, factory
+) -> None:
     assert login(sso, MEMBER).status_code == 204
+
+    refused = change_me(sso, "me@gmail.example")
+    assert (refused.status_code, refused.json()) == (400, REQUIRED)
+    async with factory() as s:
+        assert (await s.get(User, MEMBER_ID)).email == MEMBER
+
+
+@pytest.mark.parametrize("email", [OUTSIDER, PENDING, OWNER])
+async def test_when_unverified_domain_or_break_glass_then_email_change_allowed(
+    sso, factory, email
+) -> None:
+    await configure(factory, break_glass_user_id=OWNER_ID)
+    assert login(sso, email).status_code == 204
     assert change_me(sso, "me@gmail.example").status_code == 200
 
 

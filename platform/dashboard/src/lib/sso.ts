@@ -68,14 +68,6 @@ export function ssoErrorCode(err: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
-/** The provider to start SSO with, when a login was refused because this user
- * must use it; null for any other failure. */
-export function ssoRequiredProvider(err: unknown): string | null {
-  return ssoErrorCode(err) === "sso_required"
-    ? detailField(err, "provider_id")
-    : null;
-}
-
 /** The auth service is down, so the connection cannot be read; the platform
  * still takes a change to who must use SSO. */
 export function isSsoAuthDown(err: unknown): boolean {
@@ -160,7 +152,7 @@ function detailField(
   return typeof value === "string" ? value : null;
 }
 
-/** The provider a password login names when this user must use SSO. */
+/** The provider a password login or reset names when this user must use SSO. */
 export function ssoRequiredProvider(err: unknown): string | null {
   if (ssoErrorCode(err) !== "sso_required") return null;
   return detailField(err, "provider_id");
