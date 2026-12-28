@@ -15,6 +15,7 @@ import {
   type SsoConnection,
 } from "@/lib/sso";
 import { SsoDomains } from "./SsoDomains";
+import { SsoEnforcement } from "./SsoEnforcement";
 import { SsoForm } from "./SsoForm";
 import { SsoSetupInfo } from "./SsoSetupInfo";
 
@@ -107,6 +108,7 @@ export function SsoSettings({ orgId }: { orgId: string }) {
         onSaved={() => heading.current?.focus()}
       />
       {conn && <SsoDomains orgId={orgId} domains={conn.domains} />}
+      {conn && <SsoEnforcement orgId={orgId} conn={conn} />}
       {conn && (
         <div className="flex justify-end border-t pt-4">
           <Button

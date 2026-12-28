@@ -24,9 +24,11 @@ from hexgate_api.models import (
     Invitation,
     OrganizationMember,
     OrganizationMemberRemoval,
+    SsoConnection,
     User,
     utcnow,
 )
+from hexgate_api.settings import get_settings
 
 
 async def emails_for_user_ids(
@@ -96,6 +98,37 @@ class LastOwnerError(Exception):
     """
 
 
+class BreakGlassInUseError(Exception):
+    """Raised when an action would leave the org's SSO connection naming a
+    break-glass user who is no longer an owner, so no one could sign in when
+    the IdP is down. An owner names another one, or clears it, first.
+    """
+
+
+async def _refuse_owner_loss(
+    session: AsyncSession, member: OrganizationMember, action: str
+) -> None:
+    """The guards on an owner ceasing to be one, by removal or demotion.
+
+    Raises :class:`LastOwnerError` or :class:`BreakGlassInUseError`.
+    """
+    if await _count_owners(session, member.org_id) <= 1:
+        raise LastOwnerError(
+            f"cannot {action} the last owner; promote another member to owner first"
+        )
+    # With SSO off, the route that would name another one answers 404.
+    if not get_settings().sso_enabled:
+        return
+    row = await session.exec(
+        select(SsoConnection.id).where(
+            SsoConnection.org_id == member.org_id,
+            SsoConnection.break_glass_user_id == member.user_id,
+        )
+    )
+    if row.first() is not None:
+        raise BreakGlassInUseError
+
+
 @dataclass(frozen=True)
 class MemberRemoval:
     """Whether the membership went, and how many of their keys and AI-client
@@ -117,9 +150,11 @@ async def remove_member(
     pending invitations to it.
 
     Refuses with :class:`LastOwnerError` if the removal would leave the org
-    with zero owners; ``removed=False`` when the membership didn't exist.
+    with zero owners, or :class:`BreakGlassInUseError` for the SSO
+    connection's break-glass owner; ``removed=False`` when the membership
+    didn't exist.
 
-    Order and transaction scope are load-bearing: the last-owner guard runs
+    Order and transaction scope are load-bearing: the guards run
     first, so a refused removal revokes nothing, and the sweeps stamp without
     committing so everything lands in one commit. Half an offboarding is worse
     than either outcome alone.
@@ -131,10 +166,8 @@ async def remove_member(
     member = await find_member(session, org_id=org_id, user_id=user_id, lock="update")
     if member is None:
         return MemberRemoval(removed=False, revoked_key_count=0, ended_login_count=0)
-    if member.role == ROLE_OWNER and await _count_owners(session, org_id) <= 1:
-        raise LastOwnerError(
-            "cannot remove the last owner; promote another member to owner first"
-        )
+    if member.role == ROLE_OWNER:
+        await _refuse_owner_loss(session, member, "remove")
     revoked = await revoke_owned_keys(
         session,
         org_id=org_id,
@@ -267,12 +300,14 @@ async def change_member_role(
     """Update a member's role. Returns the updated row, or None when
     the membership doesn't exist.
 
-    Two refusal gates:
+    Three refusal gates:
       * :class:`RoleEscalationError` — the caller can't assign a role
         above their own rank. Owner can set anything; admin can set
         admin + member; member can't reach this code path (the route
         layer rejects them via ``require_org_admin``).
       * :class:`LastOwnerError` — demoting the only owner is refused.
+      * :class:`BreakGlassInUseError` — so is demoting the SSO connection's
+        break-glass owner.
 
     ``caller_role`` is the caller's role on this org (resolved by the
     route layer via :func:`require_org_admin`); ``updated_by_user_id`` is that
@@ -288,11 +323,8 @@ async def change_member_role(
     member = await find_member(session, org_id=org_id, user_id=user_id)
     if member is None:
         return None
-    demoting_owner = member.role == ROLE_OWNER and new_role != ROLE_OWNER
-    if demoting_owner and await _count_owners(session, org_id) <= 1:
-        raise LastOwnerError(
-            "cannot demote the last owner; promote another member to owner first"
-        )
+    if member.role == ROLE_OWNER and new_role != ROLE_OWNER:
+        await _refuse_owner_loss(session, member, "demote")
     member.role = new_role
     member.updated_at = utcnow()
     member.updated_by_user_id = updated_by_user_id

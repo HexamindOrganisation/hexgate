@@ -39,6 +39,10 @@ ROLE_ADMIN = "admin"
 ROLE_MEMBER = "member"
 ALL_ROLES = {ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER}
 
+# An SSO identity's ``OAuthAccount.oauth_name`` is this plus the key of its
+# IdP's issuer.
+SSO_ACCOUNT_PREFIX = "sso:"
+
 # An org's policy-assistant setting (``Organization.assistant_mode``) before
 # anyone changes it. A string, like the roles; ``schemas.AssistantMode`` lists
 # the values ``PATCH /v1/orgs/{org_id}`` accepts.

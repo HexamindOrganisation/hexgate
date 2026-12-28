@@ -13,6 +13,22 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "./api";
 import type { Role } from "./orgs";
+import { ssoErrorCode, ssoErrorMessage } from "./sso";
+
+/** The sentence for a refused removal, demotion or leave. */
+export function memberErrorMessage(
+  err: unknown,
+  messages: { lastOwner: string; fallback: string },
+): string {
+  if (ssoErrorCode(err) === "sso_break_glass_in_use") {
+    return ssoErrorMessage(err);
+  }
+  const body = err instanceof ApiError ? err.detail : null;
+  const refusal = String((body as { detail?: unknown } | null)?.detail ?? "");
+  return refusal.includes("last owner")
+    ? messages.lastOwner
+    : messages.fallback;
+}
 
 interface LeaveOrgInput {
   /** Org the caller is leaving. Resolved server-side to a 204; if the
