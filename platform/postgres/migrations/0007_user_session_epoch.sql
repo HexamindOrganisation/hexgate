@@ -1,7 +1,7 @@
 -- Adds the counter that ends a user's sessions. Each session cookie carries
 -- the value it was issued under, and is refused once the row's differs. The
--- SSO exchange raises it when it links an account whose email was never
--- verified, so whoever registered the address first is signed out.
+-- SSO exchange raises it when it links an existing account to a new identity, so
+-- whoever registered the address before its owner arrived is signed out.
 --
 -- Same conventions as 0002: guarded, idempotent. Apply BEFORE deploying the
 -- code that reads it: every route that loads a user (all signed-in routes)

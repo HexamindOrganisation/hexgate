@@ -293,10 +293,27 @@ async def test_when_existing_member_links_then_role_kept(sso, factory) -> None:
 
 
 def _squat(sso, email: str = "victim@acme.example") -> dict[str, str]:
-    """Someone registers ``email``, never verifies it, and stays signed in."""
+    """Someone registers ``email``, without proving it, and stays signed in."""
     account = {"email": email, "password": "squatter-pw-1"}
     assert sso.post("/v1/auth/register", json=account).status_code == 201
     return _login(sso, email)
+
+
+async def _verify_by_mail(sso, factory, email: str) -> None:
+    """The mailbox's owner clicks the verification mail; no session needed."""
+    user = await _user(factory, email)
+    token = generate_jwt(
+        {
+            "sub": user.id,
+            "email": email,
+            "aud": UserManager.verification_token_audience,
+        },
+        _session_secret(),
+        3600,
+    )
+    response = sso.post("/v1/auth/verify", json={"token": token})
+    assert response.status_code == 200, response.text
+    assert (await _user(factory, email)).is_verified
 
 
 def _login(sso, email: str) -> dict[str, str]:
@@ -316,10 +333,13 @@ def _me(sso, session: dict[str, str]) -> int:
     return sso.get("/v1/users/me", headers=session).status_code
 
 
-async def test_when_unverified_user_linked_then_squatter_locked_out(
-    sso, factory
+@pytest.mark.parametrize("victim_clicked_the_verify_mail", [False, True])
+async def test_when_existing_user_linked_then_squatter_locked_out(
+    sso, factory, victim_clicked_the_verify_mail
 ) -> None:
     squatter = _squat(sso)
+    if victim_clicked_the_verify_mail:
+        await _verify_by_mail(sso, factory, "victim@acme.example")
     user = await _user(factory, "victim@acme.example")
     no_epoch = generate_jwt(
         {"sub": user.id, "aud": ["fastapi-users:auth"]}, _session_secret(), 3600
@@ -401,12 +421,15 @@ async def test_when_email_changed_before_link_locks_then_new_user_created(
     assert factory.org_id not in await _memberships(factory, squatter.id)
 
 
-async def test_when_unverified_user_linked_then_other_credentials_revoked(
-    sso, factory
+@pytest.mark.parametrize("verified", [False, True])
+async def test_when_existing_user_linked_then_other_sign_ins_cut_and_api_keys_kept(
+    sso, factory, verified
 ) -> None:
     # A Google user who then changed their email to the victim's, with an API
     # key, an MCP login and a consent whose code is not redeemed yet.
     _squat(sso)
+    if verified:
+        await _verify_by_mail(sso, factory, "victim@acme.example")
     user = await _user(factory, "victim@acme.example")
     grant = {
         "user_id": user.id,
@@ -426,18 +449,17 @@ async def test_when_unverified_user_linked_then_other_credentials_revoked(
                 access_token="t",
             )
         )
-        for key_id, owner in (("k-squatter", user.id), ("k-other", OWNER_ID)):
-            s.add(
-                ApiKey(
-                    id=key_id,
-                    project_id="p-1",
-                    name=key_id,
-                    prefix="fty_live",
-                    secret=f"fty_live_p-1_{key_id}",
-                    scopes_csv="read",
-                    owner_user_id=owner,
-                )
+        s.add(
+            ApiKey(
+                id="k-1",
+                project_id="p-1",
+                name="k-1",
+                prefix="fty_live",
+                secret="fty_live_p-1_k-1",
+                scopes_csv="read",
+                owner_user_id=user.id,
             )
+        )
         s.add(
             OAuthRefreshToken(
                 family_id="f-1", token_hash="h-1", client_name="client", **grant
@@ -457,9 +479,8 @@ async def test_when_unverified_user_linked_then_other_credentials_revoked(
 
     [account] = await _rows(factory, OAuthAccount)
     assert account.oauth_name == f"sso:{issuer_key(ISSUER)}"
-    keys = {key.id: key for key in await _rows(factory, ApiKey)}
-    assert keys["k-squatter"].revoked_at is not None
-    assert keys["k-other"].revoked_at is None
+    [key] = await _rows(factory, ApiKey)
+    assert (key.revoked_at, key.secret) == (None, "fty_live_p-1_k-1")
     [login] = await _rows(factory, OAuthRefreshToken)
     assert login.revoked_at is not None
     [code] = await _rows(factory, OAuthAuthorizationCode)
@@ -488,25 +509,32 @@ async def test_when_user_created_from_unverified_email_then_owner_evicts_them(
     refused(post(sso, again), "sso_link_needs_verified_email")
 
 
-async def test_when_verified_user_linked_then_sessions_and_password_kept(
+async def test_when_returning_user_then_their_sign_ins_are_not_reset(
     sso, factory
 ) -> None:
-    session = _squat(sso, "carol@acme.example")
+    # Only the first link resets: a second sign-in keeps the first one's
+    # session, and a Google account linked in between.
+    _squat(sso, "carol@acme.example")
+    first = _session_of(sso, post(sso, handoff(email="carol@acme.example")))
+    linked = await _user(factory, "carol@acme.example")
     async with factory() as s:
-        user = (
-            await s.exec(select(User).where(User.email == "carol@acme.example"))
-        ).one()
-        user.is_verified = True
-        s.add(user)
+        s.add(
+            OAuthAccount(
+                user_id=linked.id,
+                oauth_name="google",
+                account_id="g-carol",
+                account_email="carol@acme.example",
+                access_token="t",
+            )
+        )
         await s.commit()
 
-    response = post(sso, handoff(email="carol@acme.example"))
-    assert response.status_code == 204
-    sso.cookies.clear()
+    second = _session_of(sso, post(sso, handoff(email="carol@acme.example")))
 
-    assert _me(sso, session) == 200
-    assert _me(sso, _login(sso, "carol@acme.example")) == 200
-    assert (await _user(factory, "carol@acme.example")).session_epoch == 0
+    assert (_me(sso, first), _me(sso, second)) == (200, 200)
+    user = await _user(factory, "carol@acme.example")
+    assert (user.session_epoch, user.hashed_password) == (1, linked.hashed_password)
+    assert len(await _rows(factory, OAuthAccount)) == 2
 
 
 # --- returning users and removals ---------------------------------------------
@@ -741,6 +769,31 @@ async def test_when_first_attempt_races_then_retried_once(
     monkeypatch.setattr(exchange_mod, "_sign_in", racing)
     assert post(sso, handoff()).status_code == 204
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("gap", ["before the email lookup", "before the lock"])
+async def test_when_the_other_tab_linked_first_then_reset_once(
+    sso, factory, monkeypatch, gap
+) -> None:
+    # The other tab's whole exchange runs after this one looked for the link.
+    _squat(sso)
+    find = SQLAlchemyUserDatabase.get_by_email
+    others: list[dict[str, str]] = []
+
+    async def find_with_other_tab(self, email):
+        monkeypatch.setattr(SQLAlchemyUserDatabase, "get_by_email", find)
+        found = await find(self, email) if gap == "before the lock" else None
+        other = post(sso, handoff(email="victim@acme.example"))
+        assert other.status_code == 204
+        others.append(_session_of(sso, other))
+        return found or await find(self, email)
+
+    monkeypatch.setattr(SQLAlchemyUserDatabase, "get_by_email", find_with_other_tab)
+    mine = _session_of(sso, post(sso, handoff(email="victim@acme.example")))
+
+    assert (_me(sso, mine), _me(sso, others[0])) == (200, 200)
+    assert (await _user(factory, "victim@acme.example")).session_epoch == 1
+    assert len(await _rows(factory, OAuthAccount)) == 1
 
 
 async def test_when_the_other_tab_created_the_user_then_retry_finds_it(

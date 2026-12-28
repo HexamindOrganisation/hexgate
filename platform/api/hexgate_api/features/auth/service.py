@@ -175,9 +175,9 @@ class UserManager(BaseUserManager[User, str]):
         Refused when the account changed since this request read it. A risen
         ``session_epoch``: the SSO exchange gave it to the address's owner, and
         a late email or password change would take it back. A new email: a
-        verify token for the old address would mark the new one verified, and
-        the exchange trusts ``is_verified``. The row stays locked until the
-        update commits, so neither can slip in between.
+        verify token for the old address would mark the new one verified. The
+        row stays locked until the update commits, so neither can slip in
+        between.
         """
         read = (user.email, user.session_epoch)
         await self.user_db.session.refresh(user, with_for_update=True)

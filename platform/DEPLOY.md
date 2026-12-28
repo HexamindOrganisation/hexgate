@@ -739,9 +739,10 @@ would not bring the credential back. Mint a fresh key instead.
 
 *Past `0007_user_session_epoch`* — leave the column in place. The older
 code does not read it, so a session the SSO exchange ended works again until it
-expires (at most 7 days after its sign-in). List the affected users with
+expires (at most 7 days after its sign-in). The exchange raises the counter for
+every existing user it links to a new SSO identity. List them with
 `SELECT id, email FROM "user" WHERE session_epoch > 0`; when there are any, set
-`is_active = false` on them for the length of the rollback.
+`is_active = false` on them until those 7 days have passed.
 
 *Past `clickhouse/0005_add_usage_minute`* — drop the three views **before** an
 older enricher starts, or its cross-poll duplicates are summed into
