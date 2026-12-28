@@ -238,3 +238,52 @@ async def verify_domain(
     )
     await session.commit()
     return verified_at
+
+
+def email_domain(email: str) -> str | None:
+    """The normalised domain of an email; None when it has none we route."""
+    _, at, raw = email.rpartition("@")
+    if not at:
+        return None
+    try:
+        return normalise(raw)
+    except DomainNotAllowed:
+        return None
+
+
+async def route(session: AsyncSession, domain: str) -> str | None:
+    """The provider id of the connection that verified ``domain``, exactly
+    or else its longest verified parent; None when none has."""
+    candidates = _self_and_parents(domain)
+    rows = await session.exec(
+        select(SsoDomain.domain, SsoConnection.provider_id)
+        .join(SsoConnection, col(SsoConnection.id) == SsoDomain.connection_id)
+        .where(
+            col(SsoDomain.domain).in_(candidates),
+            col(SsoDomain.verified_at).is_not(None),
+        )
+    )
+    owners = dict(rows.all())
+    # Ordered longest first, so the exact domain wins over any parent.
+    return next((owners[name] for name in candidates if name in owners), None)
+
+
+async def has_verified_domain(session: AsyncSession, provider_id: str) -> bool:
+    """Whether the connection ``provider_id`` names has verified any domain."""
+    rows = await session.exec(
+        select(SsoDomain.id)
+        .join(SsoConnection, col(SsoConnection.id) == SsoDomain.connection_id)
+        .where(
+            SsoConnection.provider_id == provider_id,
+            col(SsoDomain.verified_at).is_not(None),
+        )
+        .limit(1)
+    )
+    return rows.first() is not None
+
+
+async def admits(session: AsyncSession, provider_id: str, email: str) -> bool:
+    """The email's domain routes to the connection ``provider_id`` names:
+    admission and discover share one rule."""
+    domain = email_domain(email)
+    return domain is not None and await route(session, domain) == provider_id

@@ -22,6 +22,7 @@ from hexgate_api.deps.identity import require_user
 from hexgate_api.deps.origin import require_dashboard_origin
 from hexgate_api.features.oauth.authorization import CheckedAuthorization
 from hexgate_api.features.oauth.grants import (
+    SignInsReset,
     issue_code,
     live_grants,
     projects_of,
@@ -117,9 +118,16 @@ async def api_consent(
         ) from None
     checked = await _checked(body, provider)
     projects = list(dict.fromkeys(projects))
-    code = await issue_code(
-        session, user_id=user.id, request=checked, projects=projects
-    )
+    try:
+        code = await issue_code(
+            session,
+            user_id=user.id,
+            session_epoch=user.session_epoch,
+            request=checked,
+            projects=projects,
+        )
+    except SignInsReset:
+        raise HTTPException(status_code=401, detail="sign in again") from None
     if code is None:
         raise HTTPException(
             status_code=400, detail="projects must be in your organizations"

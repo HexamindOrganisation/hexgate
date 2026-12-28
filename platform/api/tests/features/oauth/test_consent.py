@@ -8,17 +8,20 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.constants import DEFAULT_PROJECT_ID, DEFAULT_USER_ID, OAUTH_SCOPES
-from hexgate_api.models import OAuthAuthorizationCode
+from hexgate_api.features.oauth import client_cache
+from hexgate_api.models import OAuthAuthorizationCode, User
 from hexgate_api.settings import get_settings
 from tests.features.oauth.consent_flow import (
     CHALLENGE,
     CLIENT_ID,
     DASHBOARD_URL,
+    DOCUMENT,
     OTHER_PROJECT_ID,
     POST_HEADERS,
     REFUSED_REQUESTS,
@@ -153,6 +156,27 @@ async def test_when_body_malformed_then_400(
         "/v1/oauth/authorize", **({"headers": POST_HEADERS} | body)
     )
     assert resp.status_code == 400
+    assert await _codes(engine) == []
+
+
+async def test_when_sign_ins_reset_while_metadata_is_fetched_then_no_code(
+    consent_client: TestClient, engine, monkeypatch
+) -> None:
+    # The client's own server answers when it likes, so someone losing the
+    # account to an SSO link could hold a consent open across the link.
+    async def reset_then_answer(client_id, *, allow_insecure_localhost=False):
+        async with AsyncSession(engine) as session:
+            await session.exec(
+                update(User)
+                .where(User.id == DEFAULT_USER_ID)
+                .values(session_epoch=User.session_epoch + 1)
+            )
+            await session.commit()
+        return DOCUMENT
+
+    monkeypatch.setattr(client_cache, "fetch_client_metadata", reset_then_answer)
+    resp = consent(consent_client)
+    assert resp.status_code == 401
     assert await _codes(engine) == []
 
 

@@ -159,6 +159,18 @@ class SsoConnectionPut(BaseModel):
     domains: list[str]
 
 
+class SsoDiscovered(BaseModel):
+    """``GET /v1/auth/sso/discover``: the provider to start the sign-in with."""
+
+    provider_id: str
+
+
+class SsoExchange(BaseModel):
+    """``POST /v1/auth/sso/exchange``: auth's hand-off token, in the body only."""
+
+    token: Annotated[str, StringConstraints(min_length=1, max_length=8192)]
+
+
 class MemberRead(BaseModel):
     """Row in ``GET /v1/orgs/{org_id}/members``.
 

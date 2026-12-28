@@ -6,17 +6,26 @@ live here so every caller (PATCH member role, accept invite) respects them.
 Removing a member also revokes the API keys they own and ends the AI clients'
 logins that reach the org (:func:`remove_member`): keys never expire and a
 login lasts months, so otherwise a leaver's credentials outlive their access.
+It also records the removal, so a later SSO sign-in never adds them back, and
+revokes the invitations they have not used, so an old mail does not either.
 """
 
 from dataclasses import dataclass
 
-from sqlmodel import select
+from sqlalchemy import ColumnElement, and_, delete, or_, update
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.constants import ALL_ROLES, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER
 from hexgate_api.features.oauth.grants import end_org_logins
 from hexgate_api.features.tokens.service import revoke_owned_keys
-from hexgate_api.models import OrganizationMember, User, utcnow
+from hexgate_api.models import (
+    Invitation,
+    OrganizationMember,
+    OrganizationMemberRemoval,
+    User,
+    utcnow,
+)
 
 
 async def emails_for_user_ids(
@@ -95,8 +104,9 @@ class MemberRemoval:
 async def remove_member(
     session: AsyncSession, *, org_id: str, user_id: str, removed_by_user_id: str
 ) -> MemberRemoval:
-    """Remove (user, org) membership, **revoke the API keys they own** and
-    end their AI clients' logins that name a project of the org.
+    """Remove (user, org) membership, **revoke the API keys they own**, end
+    their AI clients' logins that name a project of the org, and revoke their
+    pending invitations to it.
 
     Refuses with :class:`LastOwnerError` if the removal would leave the org
     with zero owners; ``removed=False`` when the membership didn't exist.
@@ -125,10 +135,84 @@ async def remove_member(
     ended = await end_org_logins(
         session, user_id=user_id, org_id=org_id, ended_by_user_id=removed_by_user_id
     )
+    user = await session.get(User, user_id)
+    assert user is not None  # FK guarantee
+    email = user.email.lower()
+    await _revoke_pending_invitations(
+        session, org_id=org_id, email=email, revoked_by_user_id=removed_by_user_id
+    )
     await session.delete(member)
+    # merge: a user removed, re-invited and removed again keeps one row.
+    await session.merge(
+        OrganizationMemberRemoval(
+            org_id=org_id,
+            user_id=user_id,
+            email=email,
+            removed_by_user_id=removed_by_user_id,
+        )
+    )
     await session.commit()
     return MemberRemoval(
         removed=True, revoked_key_count=revoked, ended_login_count=ended
+    )
+
+
+async def _revoke_pending_invitations(
+    session: AsyncSession, *, org_id: str, email: str, revoked_by_user_id: str
+) -> None:
+    """Someone invited who joined by SSO instead never used their invitation; it
+    would let them back in after a removal. Does not commit."""
+    await session.exec(
+        update(Invitation)
+        .where(
+            col(Invitation.org_id) == org_id,
+            col(Invitation.email) == email,
+            col(Invitation.accepted_at).is_(None),
+            col(Invitation.revoked_at).is_(None),
+        )
+        .values(revoked_at=utcnow(), revoked_by_user_id=revoked_by_user_id)
+    )
+
+
+def _removals_of(org_id: str, user: User, *emails: str) -> ColumnElement[bool]:
+    """The org's removal rows about this person: by user, or by address, since
+    a removed user who changes their email leaves it to a new account."""
+    addresses = {email.lower() for email in (user.email, *emails)}
+    return and_(
+        col(OrganizationMemberRemoval.org_id) == org_id,
+        or_(
+            col(OrganizationMemberRemoval.user_id) == user.id,
+            col(OrganizationMemberRemoval.email).in_(addresses),
+        ),
+    )
+
+
+async def join_unless_removed(
+    session: AsyncSession, *, org_id: str, user: User, email: str, role: str
+) -> None:
+    """Add a member, unless they are one or were removed from the org, as this
+    user or under ``email``, the address the join is based on.
+
+    For joins nobody in the org approved (an SSO sign-in), which must never
+    undo a removal. Does not commit.
+    """
+    if await find_member(session, org_id=org_id, user_id=user.id) is not None:
+        return
+    removals = select(OrganizationMemberRemoval.user_id).where(
+        _removals_of(org_id, user, email)
+    )
+    if (await session.exec(removals)).first() is not None:
+        return
+    session.add(OrganizationMember(user_id=user.id, org_id=org_id, role=role))
+
+
+async def forget_removal(session: AsyncSession, *, org_id: str, user: User) -> None:
+    """Re-admitted by someone in the org: later joins may add them again.
+
+    Does not commit.
+    """
+    await session.exec(
+        delete(OrganizationMemberRemoval).where(_removals_of(org_id, user))
     )
 
 

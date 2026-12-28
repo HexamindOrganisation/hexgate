@@ -25,13 +25,25 @@ from hexgate_api.core.keystore import FileKeyStore
 from hexgate_api.features.members.service import (
     LastOwnerError,
     find_member,
+    join_unless_removed,
     remove_member,
 )
 from hexgate_api.features.orgs.service import create_org
 from hexgate_api.features.projects.service import create_project
 from hexgate_api.features.tokens.service import mint_api_key
 from hexgate_api.main import app
-from hexgate_api.models import ApiKey, OrganizationMember, User
+from hexgate_api.features.invitations.service import (
+    InvitationAlreadyConsumed,
+    accept_invitation,
+    create_invitation,
+)
+from hexgate_api.models import (
+    ApiKey,
+    Invitation,
+    OrganizationMember,
+    OrganizationMemberRemoval,
+    User,
+)
 from hexgate_api.seeds.defaults import ensure_default_project
 
 
@@ -144,6 +156,177 @@ async def _reread(session_factory, token_id: str) -> ApiKey:
         row = await session.get(ApiKey, token_id)
         assert row is not None, "revocation is a soft delete; the row must survive"
         return row
+
+
+# ---------------------------------------------------------------------------
+# The removal record
+# ---------------------------------------------------------------------------
+
+
+async def _removals(session_factory) -> list[OrganizationMemberRemoval]:
+    async with session_factory() as s:
+        return list((await s.exec(select(OrganizationMemberRemoval))).all())
+
+
+async def test_remove_member_records_the_removal_and_the_remover(
+    session_factory,
+) -> None:
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=owner.id
+        )
+
+    [row] = await _removals(session_factory)
+    assert (row.org_id, row.user_id, row.email) == (org_id, member.id, member.email)
+    assert row.removed_by_user_id == owner.id
+
+
+async def test_when_removed_twice_then_one_record_names_the_last_remover(
+    session_factory,
+) -> None:
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=owner.id
+        )
+        s.add(OrganizationMember(user_id=member.id, org_id=org_id, role=ROLE_MEMBER))
+        await s.commit()
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=member.id
+        )
+
+    [row] = await _removals(session_factory)
+    assert row.removed_by_user_id == member.id
+
+
+async def test_when_removal_refused_or_not_a_member_then_nothing_recorded(
+    session_factory,
+) -> None:
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        stranger = await _user(s, "stranger@example.com")
+        await remove_member(
+            s, org_id=org_id, user_id=stranger.id, removed_by_user_id=owner.id
+        )
+        with pytest.raises(LastOwnerError):
+            await remove_member(
+                s, org_id=org_id, user_id=owner.id, removed_by_user_id=owner.id
+            )
+
+    assert await _removals(session_factory) == []
+
+
+async def test_when_removed_then_their_unused_invitation_to_the_org_is_revoked(
+    session_factory,
+) -> None:
+    # Invited, then joined by SSO, so the mailed link was never used.
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        other_id, other_owner, _ = await _org_with_two_members(s, slug="globex")
+        theirs, colleague, elsewhere = [
+            await create_invitation(
+                s,
+                org_id=org,
+                email=email,
+                role=ROLE_MEMBER,
+                invited_by=await find_member(s, org_id=org, user_id=inviter.id),
+            )
+            for org, inviter, email in (
+                (org_id, owner, member.email),
+                (org_id, owner, "colleague@example.com"),
+                (other_id, other_owner, member.email),
+            )
+        ]
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=owner.id
+        )
+
+    async with session_factory() as s:
+        used = await s.get(Invitation, theirs.id)
+        assert used.revoked_by_user_id == owner.id
+        with pytest.raises(InvitationAlreadyConsumed):
+            await accept_invitation(s, invitation=used, accepting_user=member)
+        for kept in (colleague, elsewhere):
+            assert (await s.get(Invitation, kept.id)).revoked_at is None
+    assert len(await _removals(session_factory)) == 1
+
+
+async def test_join_unless_removed_matches_the_user_or_either_address(
+    session_factory,
+) -> None:
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        other_org, *_ = await _org_with_two_members(s, slug="globex")
+        removed = member.email
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=owner.id
+        )
+        member.email = "moved@example.com"
+        await s.commit()
+        namesake = await _user(s, removed.title())  # case is no way around it
+        stranger = await _user(s, "stranger@example.com")
+
+        async def joins(org: str, user: User, email: str) -> bool:
+            await join_unless_removed(
+                s, org_id=org, user=user, email=email, role=ROLE_MEMBER
+            )
+            await s.commit()
+            return await find_member(s, org_id=org, user_id=user.id) is not None
+
+        assert not await joins(org_id, member, "moved@example.com")  # the user
+        assert not await joins(org_id, namesake, "x@example.com")  # their address
+        assert not await joins(org_id, stranger, removed)  # the token's address
+        assert await joins(org_id, stranger, "stranger@example.com")
+        assert await joins(other_org, member, removed)  # removed from acme only
+
+
+async def test_when_a_removed_address_is_invited_again_then_its_record_is_deleted(
+    session_factory,
+) -> None:
+    # The removed user changed their email; the address is a new account's now.
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        address = member.email
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=owner.id
+        )
+        other = await _user(s, "other@example.com")
+        s.add(OrganizationMember(user_id=other.id, org_id=org_id, role=ROLE_MEMBER))
+        await s.commit()
+        await remove_member(
+            s, org_id=org_id, user_id=other.id, removed_by_user_id=owner.id
+        )
+        member.email = "elsewhere@example.com"
+        await s.commit()
+        newcomer = await _user(s, address)
+        invitation = await create_invitation(
+            s,
+            org_id=org_id,
+            email=address,
+            role=ROLE_MEMBER,
+            invited_by=await find_member(s, org_id=org_id, user_id=owner.id),
+        )
+        await accept_invitation(s, invitation=invitation, accepting_user=newcomer)
+
+    assert [row.user_id for row in await _removals(session_factory)] == [other.id]
+
+
+async def test_when_removed_member_accepts_an_invitation_then_record_is_deleted(
+    session_factory,
+) -> None:
+    async with session_factory() as s:
+        org_id, owner, member = await _org_with_two_members(s, slug="acme")
+        await remove_member(
+            s, org_id=org_id, user_id=member.id, removed_by_user_id=owner.id
+        )
+        inviter = await find_member(s, org_id=org_id, user_id=owner.id)
+        invitation = await create_invitation(
+            s, org_id=org_id, email=member.email, role=ROLE_MEMBER, invited_by=inviter
+        )
+        await accept_invitation(s, invitation=invitation, accepting_user=member)
+
+    assert await _removals(session_factory) == []
 
 
 # ---------------------------------------------------------------------------

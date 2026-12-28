@@ -25,6 +25,9 @@ CREATION_ACTOR_COLUMN = "created_by_user_id"
 EXEMPT_TABLES: dict[str, str] = {
     "user": "self-created at register; the table is owned by FastAPI Users",
     "oauth_account": "created by FastAPI Users when an OAuth login lands",
+    "sso_handoff_jti": (
+        "written only by the SSO exchange for a token, before any user is known"
+    ),
     "tool": (
         "child of agent_version, only written as part of a version snapshot and "
         "never mutated alone, so it inherits that row's trail"
@@ -50,6 +53,8 @@ CREATION_ACTOR_ALIASES: dict[str, str] = {
     # their own login): the grant's owner is its creator.
     "oauth_authorization_code": "user_id",
     "oauth_refresh_token": "user_id",
+    # The row records a removal, so its actor is the one who removed.
+    "organization_member_removal": "removed_by_user_id",
 }
 
 # (table, column) pairs added to a table that ALREADY EXISTED, so only a
@@ -88,10 +93,12 @@ COLUMNS_NEEDING_A_MIGRATION: set[tuple[str, str]] = {
     # files it wrote; both tables predate them -- 0006.
     ("organization", "assistant_mode"),
     ("policy_file", "updated_via_change_id"),
+    # What the SSO exchange raises on an account it takes back -- 0007.
+    ("user", "session_epoch"),
 }
 
 _ADD_COLUMN = re.compile(
-    r"ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)",
+    r'ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)',
     re.IGNORECASE,
 )
 _CREATE_INDEX = re.compile(
