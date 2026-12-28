@@ -7,7 +7,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { pendingConsentReturn } from "@/lib/oauth_consent";
+import { pendingConsentReturn, stashConsentReturn } from "@/lib/oauth_consent";
 import { SSO_FAILED } from "@/lib/auth";
 import { GOOGLE_SIGNIN_FAILED, SignInPage } from "@/routes/SignIn";
 import { json, stubRoutes } from "@/test/fetch";
@@ -115,6 +115,47 @@ describe("SignInPage single sign-on", () => {
       `${DISCOVER}?email=a%2Bb%40acme.test`,
     );
     expect(pendingConsentReturn()).toBe(CONSENT);
+  });
+
+  it.each([SSO_FAILED, GOOGLE_SIGNIN_FAILED])(
+    "test_when_retrying_after_%s_then_keeps_the_consent",
+    async (error) => {
+      const location = stubLocation();
+      stubRoutes({
+        ...discover(() => json({ provider_id: "sso_abc" })),
+        [LOGIN]: () => json({ detail: "LOGIN_BAD_CREDENTIALS" }, 400),
+        [SIGN_IN_SSO]: () => json({ url: IDP }),
+      });
+      stashConsentReturn(CONSENT);
+      const user = userEvent.setup();
+      renderWithProviders(<SignInPage />, {
+        initialRoute: `/sign-in?error=${error}`,
+      });
+      const button = await screen.findByRole("button", {
+        name: "Continue with SSO",
+      });
+      await typeEmail(user);
+      // A wrong password first: it must not lose the consent either.
+      await user.type(screen.getByLabelText("Password"), "pw");
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+      await screen.findByText(/Incorrect email or password/);
+      expect(pendingConsentReturn()).toBe(CONSENT);
+      await user.click(button);
+      await waitFor(() => expect(location.href).toBe(IDP));
+      expect(pendingConsentReturn()).toBe(CONSENT);
+    },
+  );
+
+  it("test_when_a_fresh_password_sign_in_then_drops_an_old_consent", async () => {
+    stubRoutes({ [LOGIN]: () => json({ detail: "x" }, 400) });
+    stashConsentReturn(CONSENT);
+    const user = userEvent.setup();
+    renderWithProviders(<SignInPage />, { initialRoute: "/sign-in" });
+    await typeEmail(user);
+    await user.type(screen.getByLabelText("Password"), "pw");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByText(/Incorrect email or password/);
+    expect(pendingConsentReturn()).toBeNull();
   });
 
   it("test_when_no_email_then_focuses_the_field", async () => {

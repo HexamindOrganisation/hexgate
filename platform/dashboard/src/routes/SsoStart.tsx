@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 
 import { SsoStatus } from "@/components/auth/SsoStatus";
 import { startSsoSignIn } from "@/lib/auth";
+import { pendingConsentReturn } from "@/lib/oauth_consent";
 import { ssoSignInErrorMessage } from "@/lib/sso";
 
 /** The identity provider's "initiate login URI" (its app tile): starts the
@@ -13,7 +14,9 @@ export function SsoStartPage() {
   const start = useQuery({
     queryKey: ["sso-start", providerId],
     queryFn: async () => {
-      await startSsoSignIn(providerId);
+      // An SSO user's Google or password sign-in is sent here to finish, so a
+      // pending MCP consent is this sign-in's too.
+      await startSsoSignIn(providerId, pendingConsentReturn() ?? undefined);
       return true;
     },
     retry: false,

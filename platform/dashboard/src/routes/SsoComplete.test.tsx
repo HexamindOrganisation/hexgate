@@ -1,9 +1,11 @@
 import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { USER_QUERY_KEY } from "@/lib/auth";
+import { stashConsentReturn } from "@/lib/oauth_consent";
 import { SsoCompletePage } from "@/routes/SsoComplete";
 import { json, stubRoutes } from "@/test/fetch";
 import { makeQueryClient, renderWithProviders } from "@/test/render";
@@ -12,12 +14,19 @@ const HANDOFF = "/api/auth/hexgate/handoff-token";
 const EXCHANGE = "/v1/auth/sso/exchange";
 const SIGN_OUT = "/api/auth/sign-out";
 
+/** What the sign-in page is handed to return to. */
+function SignInProbe() {
+  const state = useLocation().state as { from?: string } | null;
+  return <p>return to {state?.from}</p>;
+}
+
 function renderPage(client = makeQueryClient()) {
   renderWithProviders(
     <StrictMode>
       <Routes>
         <Route path="/sso/complete" element={<SsoCompletePage />} />
         <Route path="/" element={<p>home</p>} />
+        <Route path="/sign-in" element={<SignInProbe />} />
       </Routes>
     </StrictMode>,
     { initialRoute: "/sso/complete", client },
@@ -30,7 +39,22 @@ function paths(spy: ReturnType<typeof stubRoutes>) {
 }
 
 describe("SsoCompletePage", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+  });
+
+  it("test_when_it_fails_then_back_to_sign_in_keeps_the_consent", async () => {
+    stubRoutes({});
+    stashConsentReturn("/oauth/consent?client_id=x");
+    renderPage();
+    await userEvent.click(
+      await screen.findByRole("link", { name: "Back to sign in" }),
+    );
+    expect(
+      screen.getByText("return to /oauth/consent?client_id=x"),
+    ).toBeInTheDocument();
+  });
 
   it("test_sso_complete_happy_path", async () => {
     const spy = stubRoutes({

@@ -26,7 +26,7 @@ import {
   useSsoDiscover,
   useUser,
 } from "@/lib/auth";
-import { clearConsentReturn } from "@/lib/oauth_consent";
+import { pendingConsentReturn, stashConsentReturn } from "@/lib/oauth_consent";
 import { ssoRequiredProvider, ssoSignInErrorMessage } from "@/lib/sso";
 
 const SignInSchema = z.object({
@@ -45,9 +45,15 @@ export function SignInPage() {
   const { user, loading } = useUser();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from;
   const [searchParams] = useSearchParams();
   const errorParam = searchParams.get("error");
+  // A failed Google or SSO sign-in comes back with no router state: this is a
+  // retry, so it still returns to the consent page that started it.
+  const retried =
+    errorParam === SSO_FAILED || errorParam === GOOGLE_SIGNIN_FAILED;
+  const from =
+    (location.state as { from?: string } | null)?.from ??
+    (retried ? (pendingConsentReturn() ?? undefined) : undefined);
   const login = useLogin();
   const ssoAvailable = useSsoAvailable();
   const sso = useSsoDiscover();
@@ -64,9 +70,9 @@ export function SignInPage() {
   }
 
   async function onSubmit(values: SignInValues) {
-    // A password sign-in returns through router state; a stash an abandoned
-    // Google sign-in left must not take over.
-    clearConsentReturn();
+    // A stash an abandoned sign-in left must not take over; this one's own
+    // consent page stays stashed, so a wrong password does not lose it.
+    stashConsentReturn(from);
     sso.reset();
     try {
       await login.mutateAsync(values);

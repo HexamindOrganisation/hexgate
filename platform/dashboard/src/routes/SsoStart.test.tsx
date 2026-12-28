@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { pendingConsentReturn, stashConsentReturn } from "@/lib/oauth_consent";
 import { SsoStartPage } from "@/routes/SsoStart";
 import { json, stubRoutes } from "@/test/fetch";
 import { stubLocation } from "@/test/location";
@@ -25,6 +26,16 @@ describe("SsoStartPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    sessionStorage.clear();
+  });
+
+  it("test_when_a_consent_is_pending_then_it_is_kept", async () => {
+    const location = stubLocation();
+    stubRoutes({ [SIGN_IN]: () => json({ url: "https://idp.test/a" }) });
+    stashConsentReturn("/oauth/consent?client_id=x");
+    renderPage();
+    await waitFor(() => expect(location.href).toBe("https://idp.test/a"));
+    expect(pendingConsentReturn()).toBe("/oauth/consent?client_id=x");
   });
 
   it("test_sso_start_happy_path", async () => {

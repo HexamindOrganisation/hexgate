@@ -20,7 +20,10 @@ export default defineConfig({
         target: 'http://localhost:8090',
         changeOrigin: true,
       },
-      // The auth service (`make auth-run`), which nginx routes on the box.
+      // The auth service, which nginx routes on the box. It refuses callbacks
+      // from another origin, so for SSO from here run
+      // `make auth-run AUTH_ISSUER=http://localhost:5173/api/auth` and give the
+      // api the same HEXGATE_AUTH_ISSUER.
       '/api/auth': {
         target: 'http://localhost:3000',
         changeOrigin: true,
