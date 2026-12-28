@@ -107,6 +107,9 @@ describe("SsoStartPage", () => {
     expect(
       await screen.findByText("Signed in as a@acme.test"),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Go to the dashboard" }),
+    ).toHaveAttribute("href", "/");
     expect(calls(spy)).toEqual([ME]);
     await userEvent.click(
       screen.getByRole("button", { name: "Switch account" }),

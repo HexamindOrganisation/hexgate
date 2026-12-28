@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Navigate, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 
 import { AuthShell } from "@/components/auth/AuthShell";
 import { SsoStatus } from "@/components/auth/SsoStatus";
@@ -45,13 +45,19 @@ export function SsoStartPage() {
           logout.isError ? "Could not sign out. Try again." : undefined
         }
       >
-        <Button
-          className="w-full"
-          disabled={logout.isPending}
-          onClick={() => logout.mutate()}
-        >
-          Switch account
-        </Button>
+        <div className="space-y-3">
+          <Button asChild className="w-full">
+            <Link to="/">Go to the dashboard</Link>
+          </Button>
+          <Button
+            variant="outline"
+            className="w-full"
+            disabled={logout.isPending}
+            onClick={() => logout.mutate()}
+          >
+            Switch account
+          </Button>
+        </div>
       </AuthShell>
     );
   }
