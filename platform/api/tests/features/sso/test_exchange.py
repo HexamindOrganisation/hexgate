@@ -33,6 +33,7 @@ from hexgate_api.features.auth.service import (
     get_jwt_strategy,
 )
 from hexgate_api.features.members.service import remove_member
+from hexgate_api.features.orgs import service as orgs_service
 from hexgate_api.features.orgs.service import create_org
 from hexgate_api.features.sso import exchange as exchange_mod
 from hexgate_api.features.sso.jwks import JwksCache, get_jwks
@@ -175,7 +176,7 @@ async def test_exchange_happy_path(sso, factory) -> None:
     assert account.access_token == ""
     memberships = await _memberships(factory, user.id)
     assert memberships[factory.org_id] == "member"
-    # UserManager.create gave them a personal org too, as for every user.
+    # And a personal org, as for every user.
     assert len(memberships) == 2
 
 
@@ -261,7 +262,9 @@ async def test_when_existing_password_user_and_email_verified_then_linked(
     assert response.status_code == 204
     [account] = await _rows(factory, OAuthAccount)
     assert (account.user_id, account.account_id) == ("u-carol", "sub-carol")
-    assert await _memberships(factory, "u-carol") == {factory.org_id: "member"}
+    memberships = await _memberships(factory, "u-carol")
+    assert memberships[factory.org_id] == "member"
+    assert len(memberships) == 2  # and the personal org she did not have
 
 
 async def test_when_existing_user_and_email_not_verified_then_refused(
@@ -573,29 +576,171 @@ async def test_when_removed_password_user_first_sso_sign_in_then_not_readded(
     response = post(sso, handoff(email=member.email, idp_sub="sub-member"))
 
     assert response.status_code == 204  # linked, signed in, but not a member
-    assert await _memberships(factory, MEMBER_ID) == {}
+    assert factory.org_id not in await _memberships(factory, MEMBER_ID)
 
 
-async def test_when_returning_user_left_org_without_removal_then_not_readded(
+async def test_when_removed_member_changes_email_then_new_user_not_added(
     sso, factory
 ) -> None:
-    # Only a new link joins: a returning identity never re-joins on its own.
+    async with factory() as s:
+        member = await s.get(User, MEMBER_ID)
+        address = member.email
+        await remove_member(
+            s, org_id=factory.org_id, user_id=MEMBER_ID, removed_by_user_id=OWNER_ID
+        )
+        member.email = "elsewhere@x.example"
+        await s.commit()
+
+    # Their IdP still vouches for the old address, which no user holds now.
+    assert post(sso, handoff(email=address, idp_sub="sub-m")).status_code == 204
+    again = await _user(factory, address)
+    assert again.id != MEMBER_ID
+    assert factory.org_id not in await _memberships(factory, again.id)
+
+
+async def test_when_another_connection_presents_our_identity_then_refused(
+    sso, factory
+) -> None:
+    # globex's owner names acme's issuer on their own connection, and their
+    # IdP asserts zoe's subject with an address of globex's.
+    assert post(sso, handoff()).status_code == 204
+    zoe = await _user(factory, "zoe@acme.example")
+    globex = await _globex(factory)
+    async with factory() as s:
+        [conn] = await s.exec(
+            select(SsoConnection).where(SsoConnection.org_id == globex)
+        )
+        conn.issuer, conn.issuer_key = ISSUER, issuer_key(ISSUER)
+        await s.commit()
+
+    token = handoff(
+        provider_id=GLOBEX_PROVIDER, idp_iss=ISSUER, email="mallory@globex.example"
+    )
+    sso.cookies.clear()
+    refused(post(sso, token), "sso_invalid_token")
+    assert globex not in await _memberships(factory, zoe.id)
+
+
+async def test_when_the_company_renames_its_domain_then_linked_user_still_gets_in(
+    sso, factory
+) -> None:
     assert post(sso, handoff()).status_code == 204
     user = await _user(factory, "zoe@acme.example")
     async with factory() as s:
-        [row] = (
-            await s.exec(
-                select(OrganizationMember).where(
-                    OrganizationMember.user_id == user.id,
-                    OrganizationMember.org_id == factory.org_id,
-                )
-            )
-        ).all()
-        await s.delete(row)
+        [new] = await s.exec(
+            select(SsoDomain).where(SsoDomain.domain == "pending.example")
+        )
+        new.verified_at = utcnow()
+        await s.commit()
+    renamed = "zoe@pending.example"
+
+    assert post(sso, handoff(email=renamed)).status_code == 204
+
+    [link] = await _rows(factory, OAuthAccount)
+    assert (link.user_id, link.account_email) == (user.id, renamed)
+    async with factory() as s:
+        [old] = await s.exec(
+            select(SsoDomain).where(SsoDomain.domain == "acme.example")
+        )
+        await s.delete(old)
+        await s.commit()
+    assert post(sso, handoff(email=renamed)).status_code == 204
+    assert len(await _rows(factory, OAuthAccount)) == 1
+
+
+async def test_when_the_connection_moved_to_another_org_then_linked_user_joins_it(
+    sso, factory
+) -> None:
+    # Same IdP, so the same identity: without the join they would get a
+    # session, no org and no error.
+    assert post(sso, handoff()).status_code == 204
+    user = await _user(factory, "zoe@acme.example")
+    async with factory() as s:
+        org = await create_org(
+            s,
+            name="acme-new",
+            slug="acme-new",
+            owner_user_id=OWNER_ID,
+            created_by_user_id=OWNER_ID,
+        )
+        [conn] = await s.exec(select(SsoConnection))
+        conn.org_id = org.id
         await s.commit()
 
     assert post(sso, handoff()).status_code == 204
-    assert factory.org_id not in await _memberships(factory, user.id)
+    assert (await _memberships(factory, user.id))[org.id] == "member"
+
+
+# --- the personal org -----------------------------------------------------------
+
+
+async def _personal_orgs(factory, user_id: str) -> list[str]:
+    roles = await _memberships(factory, user_id)
+    return [org_id for org_id, role in roles.items() if role == "owner"]
+
+
+@pytest.mark.parametrize("email_verified", [False, True])
+async def test_when_personal_org_fails_then_signed_in_and_healed_at_the_next(
+    sso, factory, monkeypatch, email_verified
+) -> None:
+    real = orgs_service._generate_unique_org_slug
+
+    async def taken(session, base):
+        return "acme"  # another org's: the insert violates the unique slug
+
+    monkeypatch.setattr(orgs_service, "_generate_unique_org_slug", taken)
+    response = post(sso, handoff(email_verified=email_verified))
+    assert response.status_code == 204, response.text
+    assert _me(sso, _session_of(sso, response)) == 200
+    user = await _user(factory, "zoe@acme.example")
+    assert await _memberships(factory, user.id) == {factory.org_id: "member"}
+
+    monkeypatch.setattr(orgs_service, "_generate_unique_org_slug", real)
+    for _ in range(2):
+        assert post(sso, handoff(email_verified=email_verified)).status_code == 204
+        assert len(await _personal_orgs(factory, user.id)) == 1
+
+
+@pytest.mark.parametrize("org_fails", [False, True])
+async def test_when_reset_during_the_personal_org_then_this_session_stays_ended(
+    sso, factory, monkeypatch, org_fails
+) -> None:
+    # Mallory's sign-in is committed; the CEO's lands before her cookie is
+    # written, and must end it: the cookie may not carry the new epoch.
+    real = orgs_service._generate_unique_org_slug
+    ceos = []
+
+    async def ceo_first(session, base):
+        monkeypatch.setattr(orgs_service, "_generate_unique_org_slug", real)
+        ceo = post(sso, handoff(email="ceo@acme.example", idp_sub="ceo"))
+        ceos.append(_session_of(sso, ceo))
+        return "acme" if org_fails else await real(session, base)
+
+    monkeypatch.setattr(orgs_service, "_generate_unique_org_slug", ceo_first)
+    mallory = handoff(email="ceo@acme.example", idp_sub="m", email_verified=False)
+    response = post(sso, mallory)
+
+    assert _me(sso, ceos[0]) == 200
+    assert response.status_code == 204, response.text
+    assert _me(sso, _session_of(sso, response)) == 401
+
+
+async def test_when_sign_in_stops_before_its_commit_then_no_user_is_left(
+    sso, factory, monkeypatch
+) -> None:
+    # A user left without a link would be refused for good: this IdP does not
+    # say the email is verified.
+    join = exchange_mod.join_unless_removed
+
+    async def stop(*args, **kwargs):
+        raise HTTPException(503)
+
+    monkeypatch.setattr(exchange_mod, "join_unless_removed", stop)
+    assert post(sso, handoff(email_verified=False)).status_code == 503
+    assert await _user(factory, "zoe@acme.example") is None
+
+    monkeypatch.setattr(exchange_mod, "join_unless_removed", join)
+    assert post(sso, handoff(email_verified=False)).status_code == 204
 
 
 # --- identity key ---------------------------------------------------------------
@@ -796,6 +941,27 @@ async def test_when_the_other_tab_linked_first_then_reset_once(
     assert len(await _rows(factory, OAuthAccount)) == 1
 
 
+async def test_when_a_reset_deletes_the_link_mid_lookup_then_refused_not_500(
+    sso, factory, monkeypatch
+) -> None:
+    mallory = {"email": "ceo@acme.example", "idp_sub": "m", "email_verified": False}
+    assert post(sso, handoff(**mallory)).status_code == 204
+    find = SQLAlchemyUserDatabase.get_by_oauth_account
+
+    async def find_then_reset(self, *args):
+        monkeypatch.setattr(SQLAlchemyUserDatabase, "get_by_oauth_account", find)
+        found = await find(self, *args)
+        ceo = handoff(email="ceo@acme.example", idp_sub="ceo")
+        assert post(sso, ceo).status_code == 204
+        await self.session.refresh(found, ["oauth_accounts"])
+        return found
+
+    monkeypatch.setattr(SQLAlchemyUserDatabase, "get_by_oauth_account", find_then_reset)
+    sso.cookies.clear()
+    response = post(sso, handoff(**mallory))
+    refused(response, "sso_link_needs_verified_email")
+
+
 async def test_when_the_other_tab_created_the_user_then_retry_finds_it(
     sso, factory, monkeypatch
 ) -> None:
@@ -821,7 +987,11 @@ async def test_when_user_table_refuses_the_email_then_400(sso, factory) -> None:
     assert await _rows(factory, User, User.email == "a..b@acme.example") == []
 
 
-async def test_when_email_collides_on_every_attempt_then_400(sso, factory) -> None:
+# The mixed-case one passes the unique index, so only the lookup stops a twin.
+@pytest.mark.parametrize("stored", ["a@münchen.example", "A@münchen.example"])
+async def test_when_email_collides_on_every_attempt_then_400(
+    sso, factory, stored
+) -> None:
     # Stored in Unicode; the IdP asserts the punycode form, which the user
     # table normalises back onto the stored user.
     async with factory() as s:
@@ -834,7 +1004,7 @@ async def test_when_email_collides_on_every_attempt_then_400(sso, factory) -> No
                 verified_at=utcnow(),
             )
         )
-        s.add(User(id="u-m", email="a@münchen.example", hashed_password="x"))
+        s.add(User(id="u-m", email=stored, hashed_password="x"))
         await s.commit()
 
     response = post(sso, handoff(email="a@xn--mnchen-3ya.example"))

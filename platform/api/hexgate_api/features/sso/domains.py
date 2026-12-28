@@ -282,6 +282,8 @@ async def has_verified_domain(session: AsyncSession, provider_id: str) -> bool:
     return rows.first() is not None
 
 
-async def admits(session: AsyncSession, conn: SsoConnection, domain: str) -> bool:
-    """``domain`` routes to ``conn``: admission and discover share one rule."""
-    return await route(session, domain) == conn.provider_id
+async def admits(session: AsyncSession, provider_id: str, email: str) -> bool:
+    """The email's domain routes to the connection ``provider_id`` names:
+    admission and discover share one rule."""
+    domain = email_domain(email)
+    return domain is not None and await route(session, domain) == provider_id

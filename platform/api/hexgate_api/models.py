@@ -353,6 +353,9 @@ class OrganizationMemberRemoval(SQLModel, table=True):
             String, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
         )
     )
+    # Lowercase, as at the removal: it outlives a change of the user's email,
+    # after which an SSO sign-in with this address would be a new user's.
+    email: str
     removed_at: datetime = Field(
         default_factory=utcnow, sa_type=DateTime(timezone=True)
     )

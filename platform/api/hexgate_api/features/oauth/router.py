@@ -22,6 +22,7 @@ from hexgate_api.deps.identity import require_user
 from hexgate_api.deps.origin import require_dashboard_origin
 from hexgate_api.features.oauth.authorization import CheckedAuthorization
 from hexgate_api.features.oauth.grants import (
+    SignInsReset,
     issue_code,
     live_grants,
     projects_of,
@@ -122,9 +123,16 @@ async def api_consent(
         raise HTTPException(
             status_code=400, detail="projects must be in your organizations"
         )
-    code = await issue_code(
-        session, user_id=user.id, request=checked, projects=projects
-    )
+    try:
+        code = await issue_code(
+            session,
+            user_id=user.id,
+            session_epoch=user.session_epoch,
+            request=checked,
+            projects=projects,
+        )
+    except SignInsReset:
+        raise HTTPException(status_code=401, detail="sign in again") from None
     response.headers["Cache-Control"] = "no-store"  # it carries a live code
     return ConsentRedirect(
         redirect_to=construct_redirect_uri(

@@ -94,18 +94,36 @@ async def test_when_auth_down_then_key_not_found_and_old_keys_kept() -> None:
     fake = FakeJwks("k1")
     cache = fake.cache()
     await cache.key("k1")
-    cache._fetched_at = None  # let the next unknown kid refetch
+    cache._next_fetch_at = None  # let the next unknown kid refetch
     fake.status = 503
     with pytest.raises(KeyNotFound):
         await cache.key("k2")
     assert (await cache.key("k1")).key_id == "k1"
 
 
+async def test_when_a_fetch_failed_then_retried_after_seconds(monkeypatch) -> None:
+    fake = FakeJwks("k1", status=503)  # auth still starting after a deploy
+    cache = fake.cache()
+    now = [1000.0]
+    monkeypatch.setattr(jwks_mod.time, "monotonic", lambda: now[0])
+    for _ in range(2):  # the second one waits, whatever its key id
+        with pytest.raises(KeyNotFound):
+            await cache.key("k1")
+    assert fake.fetches == 1
+    fake.status = 200
+    now[0] += jwks_mod.RETRY_INTERVAL_SECONDS
+    assert (await cache.key("k1")).key_id == "k1"
+    now[0] += jwks_mod.RETRY_INTERVAL_SECONDS  # a success waits the full minute
+    with pytest.raises(KeyNotFound):
+        await cache.key("nope")
+    assert fake.fetches == 2
+
+
 async def test_when_fetch_slow_then_a_known_kid_does_not_wait() -> None:
     fake = FakeJwks("k1")
     cache = fake.cache()
     await cache.key("k1")
-    cache._fetched_at = None
+    cache._next_fetch_at = None
     fake.delay = 5.0
     slow = asyncio.create_task(cache.key("unknown"))
     await asyncio.sleep(0)  # the slow fetch is now under way

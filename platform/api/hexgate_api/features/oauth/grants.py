@@ -20,6 +20,7 @@ from hexgate_api.features.oauth.authorization import CheckedAuthorization
 from hexgate_api.models import (
     OAuthAuthorizationCode,
     OAuthRefreshToken,
+    User,
     as_utc,
     new_uuid_str,
     utcnow,
@@ -64,14 +65,34 @@ def projects_of(row: OAuthAuthorizationCode | OAuthRefreshToken) -> list[str]:
     return row.projects_csv.split(",")
 
 
+class SignInsReset(Exception):
+    """An SSO link ended the user's sign-ins since this request authenticated."""
+
+
 async def issue_code(
     session: AsyncSession,
     *,
     user_id: str,
+    session_epoch: int,
     request: CheckedAuthorization,
     projects: list[str],
 ) -> str:
-    """Write the code row for a consented request and return the code."""
+    """Write the code row for a consented request and return the code; raises
+    ``SignInsReset`` when ``session_epoch``, the user's as this request
+    authenticated, is no longer theirs.
+
+    A consent waits on the client's own server for its metadata, so whoever
+    lost the account to an SSO link could hold one open across it. The lock
+    makes the two take turns: a code written first is revoked by the link.
+    """
+    result = await session.exec(
+        select(User.session_epoch)
+        .where(User.id == user_id)
+        .with_for_update(key_share=True)
+    )
+    if result.scalar_one() != session_epoch:
+        await session.rollback()
+        raise SignInsReset
     code = secrets.token_urlsafe(32)
     session.add(
         OAuthAuthorizationCode(

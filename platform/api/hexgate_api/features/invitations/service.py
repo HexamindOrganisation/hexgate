@@ -210,7 +210,7 @@ async def accept_invitation(
         member.updated_at = utcnow()
         member.updated_by_user_id = invitation.invited_by_user_id
         session.add(member)
-    await forget_removal(session, org_id=invitation.org_id, user_id=accepting_user.id)
+    await forget_removal(session, org_id=invitation.org_id, user=accepting_user)
     invitation.accepted_at = utcnow()
     session.add(invitation)
     await session.commit()

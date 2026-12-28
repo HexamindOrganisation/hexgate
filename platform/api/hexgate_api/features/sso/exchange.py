@@ -10,11 +10,13 @@ user, link or membership:
 3. it names a connection whose issuer is the token's IdP;
 4. admission: the email's domain is one this connection verified, so one
    company's IdP never signs in another company's users;
-5. a returning identity, keyed by (IdP issuer, IdP subject), is that user;
+5. a returning identity, keyed by (IdP issuer, IdP subject), is that user,
+   if the email of its last sign-in is this connection's too;
 6. a new identity links to the user holding its email only when the IdP
    says the email is verified, and ends every earlier way to sign in to
    it; with no such user, one is created;
-7. only a new link adds a membership, and never back for a removed member.
+7. every sign-in joins the connection's org, unless the user was removed
+   from it. A new user, its link and this membership commit together.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import jwt
 from pydantic import ValidationError
 from fastapi_users.exceptions import UserAlreadyExists
 from fastapi_users.db import SQLAlchemyUserDatabase
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -37,7 +39,8 @@ from hexgate_api.constants import ROLE_MEMBER
 from hexgate_api.core.mailer import _redact_email
 from hexgate_api.features.members.service import join_unless_removed
 from hexgate_api.features.oauth.grants import revoke_user_logins
-from hexgate_api.features.sso.domains import admits, email_domain
+from hexgate_api.features.orgs.service import ensure_personal_default_org
+from hexgate_api.features.sso.domains import admits
 from hexgate_api.features.sso.jwks import JwksCache, KeyNotFound
 from hexgate_api.models import (
     OAuthAccount,
@@ -63,7 +66,7 @@ class ExchangeRefused(Exception):
 
 
 class _UserChanged(Exception):
-    """Before the user's row was locked, their email moved or the other tab linked."""
+    """Since the user was read, their email moved, or a link was added or deleted."""
 
 
 # What a concurrent request can cause; one more pass reads what it wrote.
@@ -86,24 +89,25 @@ async def exchange(session: AsyncSession, jwks: JwksCache, token: str) -> User:
     handoff = await verify_token(jwks, token)
     await _spend(session, handoff)
     conn = await _connection(session, handoff)
-    domain = email_domain(handoff.email)
-    if domain is None or not await admits(session, conn, domain):
+    if not await admits(session, handoff.provider_id, handoff.email):
         raise ExchangeRefused("sso_domain_not_allowed")
     # Plain values: a rollback before the retry expires the ORM row.
     org_id, oauth_name = conn.org_id, f"sso:{conn.issuer_key}"
     # Two tabs exchanging for one identity's first sign-in race on the email, the link or the
     # membership; the loser finds what the winner wrote on its second pass.
     try:
-        return await _sign_in(session, handoff, org_id, oauth_name)
+        user, created = await _sign_in(session, handoff, org_id, oauth_name)
     except _RACES:
         await session.rollback()
-    try:
-        return await _sign_in(session, handoff, org_id, oauth_name)
-    except _RACES:
-        # Not a race any more: an email the user table normalises to another
-        # user's (an IDN domain in punycode) collides on every attempt.
-        await session.rollback()
-        raise ExchangeRefused("sso_invalid_token") from None
+        try:
+            user, created = await _sign_in(session, handoff, org_id, oauth_name)
+        except _RACES:
+            # Not a race any more: an email the user table normalises to another
+            # user's (an IDN domain in punycode) collides on every attempt.
+            await session.rollback()
+            raise ExchangeRefused("sso_invalid_token") from None
+    await _ensure_personal_org(session, user, created=created)
+    return user
 
 
 async def verify_token(jwks: JwksCache, token: str) -> Handoff:
@@ -173,30 +177,73 @@ async def _connection(session: AsyncSession, handoff: Handoff) -> SsoConnection:
 
 async def _sign_in(
     session: AsyncSession, handoff: Handoff, org_id: str, oauth_name: str
-) -> User:
+) -> tuple[User, bool]:
+    """The user, and whether this sign-in created them; all in one commit."""
     user_db = SQLAlchemyUserDatabase(session, User, OAuthAccount)
-    returning = await user_db.get_by_oauth_account(oauth_name, handoff.idp_sub)
-    if returning:
-        # Membership stays as the org left it.
-        return _active(returning)
-    user = await _existing_user(user_db, handoff, oauth_name)
-    if user is None:
-        user = await _create_user(user_db, handoff)
-    else:
-        await _reset_sign_ins(user_db, _active(user))
-    session.add(
-        OAuthAccount(
-            user_id=user.id,
-            oauth_name=oauth_name,
-            account_id=handoff.idp_sub,
-            account_email=handoff.email,
-            # platform-api never holds the IdP's tokens.
-            access_token="",
+    created = False
+    user = await user_db.get_by_oauth_account(oauth_name, handoff.idp_sub)
+    if user is not None:
+        link = await _check_link(session, handoff, oauth_name, user)
+        _active(user)
+        # Kept current, so a company that renames its domain can drop the old
+        # one. By statement: a reset may have deleted the link by now.
+        await session.exec(
+            update(OAuthAccount)
+            .where(col(OAuthAccount.id) == link.id)
+            .values(account_email=handoff.email)
         )
+    else:
+        user = await _existing_user(user_db, handoff, oauth_name)
+        if user is None:
+            user = await _create_user(user_db, handoff)
+            created = True
+        else:
+            await _reset_sign_ins(user_db, _active(user))
+        session.add(
+            OAuthAccount(
+                user_id=user.id,
+                oauth_name=oauth_name,
+                account_id=handoff.idp_sub,
+                account_email=handoff.email,
+                # platform-api never holds the IdP's tokens.
+                access_token="",
+            )
+        )
+    # A returning user too: their connection may have moved to another org.
+    await join_unless_removed(
+        session, org_id=org_id, user=user, email=handoff.email, role=ROLE_MEMBER
     )
-    await join_unless_removed(session, org_id=org_id, user_id=user.id, role=ROLE_MEMBER)
     await session.commit()
-    return user
+    return user, created
+
+
+async def _check_link(
+    session: AsyncSession, handoff: Handoff, oauth_name: str, user: User
+) -> OAuthAccount:
+    """The identity's link to the user; refuses a token pairing one company's
+    identity with another's connection.
+
+    An org owner chooses their IdP's subjects and can name any issuer on their
+    connection, so issuer and subject alone must not reach another org's user.
+    """
+    link = next(
+        (
+            account
+            for account in user.oauth_accounts
+            if (account.oauth_name, account.account_id) == (oauth_name, handoff.idp_sub)
+        ),
+        None,
+    )
+    if link is None:  # a reset deleted it just after it found the user
+        raise _UserChanged
+    if not await admits(session, handoff.provider_id, link.account_email):
+        _log.warning(
+            "sso: refused user %s through connection %s, not their company's",
+            user.id,
+            handoff.provider_id,
+        )
+        raise ExchangeRefused("sso_invalid_token")
+    return link
 
 
 def _active(user: User) -> User:
@@ -218,8 +265,10 @@ async def _existing_user(
     if not handoff.email_verified:
         raise ExchangeRefused("sso_link_needs_verified_email")
     # Locked: a squatter changing the email at this moment would otherwise keep
-    # the account, link and membership included.
-    await user_db.session.refresh(user, with_for_update=True)
+    # the account, link and membership included. key_share: a plain FOR UPDATE
+    # also blocks the foreign key check of an MCP login being issued, which
+    # holds the code row the reset updates next, a deadlock.
+    await user_db.session.refresh(user, with_for_update={"key_share": True})
     # Linked already: the other tab won. A second reset would end its session.
     linked = any(
         (account.oauth_name, account.account_id) == (oauth_name, handoff.idp_sub)
@@ -257,9 +306,11 @@ async def _reset_sign_ins(user_db: SQLAlchemyUserDatabase, user: User) -> None:
 
 
 async def _create_user(user_db: SQLAlchemyUserDatabase, handoff: Handoff) -> User:
-    """Through UserManager, so the user gets a personal org like any other.
+    """What ``UserManager.create`` does, except that it commits the user alone.
 
-    Commits the user before the link: UserManager commits on its own.
+    Left uncommitted for the link: a user without one could be claimed by the
+    address's owner before this identity adds its link, and is refused for
+    good when the IdP does not say the email is verified.
     """
     from hexgate_api.features.auth.service import UserCreate, UserManager
 
@@ -268,14 +319,48 @@ async def _create_user(user_db: SQLAlchemyUserDatabase, handoff: Handoff) -> Use
             "sso: creating %s with an email its IdP did not verify",
             _redact_email(handoff.email),
         )
+    # No one knows this password: the user signs in through the IdP.
+    password = secrets.token_urlsafe(32)
     try:
-        # No one knows this password: the user signs in through the IdP.
-        user_create = UserCreate(
-            email=handoff.email,
-            password=secrets.token_urlsafe(32),
-            is_verified=handoff.email_verified,
-        )
+        user_create = UserCreate(email=handoff.email, password=password)
     except ValidationError:
         # An address the IdP accepts but the user table does not (a..b@corp.com).
         raise ExchangeRefused("sso_invalid_token") from None
-    return await UserManager(user_db).create(user_create, safe=False)
+    if await user_db.get_by_email(user_create.email) is not None:
+        raise UserAlreadyExists
+    user = User(
+        email=user_create.email,
+        hashed_password=UserManager(user_db).password_helper.hash(password),
+        is_verified=handoff.email_verified,
+    )
+    user_db.session.add(user)
+    await user_db.session.flush()
+    return user
+
+
+async def _ensure_personal_org(
+    session: AsyncSession, user: User, *, created: bool
+) -> None:
+    """The org every user owns, once the sign-in is committed.
+
+    On every sign-in, so one that failed here heals at the next.
+    """
+    from hexgate_api.features.auth.service import UserManager
+
+    # Detached: a rollback or reload would give this session the epoch of a
+    # reset that has ended it since.
+    session.expunge(user)
+    # Locked: two tabs would otherwise each create one.
+    await session.exec(
+        select(User.id).where(col(User.id) == user.id).with_for_update(key_share=True)
+    )
+    try:
+        if created:
+            user_db = SQLAlchemyUserDatabase(session, User, OAuthAccount)
+            await UserManager(user_db).on_after_register(user)
+        else:
+            await ensure_personal_default_org(session, user)
+    except IntegrityError:
+        # Someone else's new org took the slug. The user is in all the same.
+        await session.rollback()
+        _log.warning("sso: no personal org for user %s until next sign-in", user.id)
