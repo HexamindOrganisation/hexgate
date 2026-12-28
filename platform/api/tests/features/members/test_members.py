@@ -231,6 +231,7 @@ async def test_when_removed_member_accepts_an_invitation_then_record_is_deleted(
     assert await _removals(session_factory) == []
 
 
+# ---------------------------------------------------------------------------
 # The sweep
 # ---------------------------------------------------------------------------
 

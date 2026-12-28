@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import httpx
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi_users import BaseUserManager, FastAPIUsers, schemas
 from fastapi_users.authentication import (
@@ -35,6 +36,7 @@ from fastapi_users.authentication import (
     JWTStrategy,
 )
 from fastapi_users.db import SQLAlchemyUserDatabase
+from fastapi_users.jwt import generate_jwt
 from httpx_oauth.clients.google import GoogleOAuth2
 from httpx_oauth.exceptions import HTTPXOAuthError
 from httpx_oauth.oauth2 import OAuth2Token
@@ -166,6 +168,22 @@ class UserManager(BaseUserManager[User, str]):
     def parse_id(self, value: Any) -> str:
         """ID is a str. FastAPI Users calls this on path-string IDs."""
         return str(value)
+
+    async def _update(self, user: User, update_dict: dict[str, Any]) -> User:
+        """Every change a user makes to their account: profile, reset, verify.
+
+        Refused when the account changed since this request read it. A risen
+        ``session_epoch``: the SSO exchange gave it to the address's owner, and
+        a late email or password change would take it back. A new email: a
+        verify token for the old address would mark the new one verified, and
+        the exchange trusts ``is_verified``. The row stays locked until the
+        update commits, so neither can slip in between.
+        """
+        read = (user.email, user.session_epoch)
+        await self.user_db.session.refresh(user, with_for_update=True)
+        if (user.email, user.session_epoch) != read:
+            raise HTTPException(status_code=409, detail="account changed, try again")
+        return await super()._update(user, update_dict)
 
     async def on_after_register(
         self, user: User, request: Request | None = None
@@ -300,8 +318,41 @@ _SESSION_COOKIE: dict[str, Any] = {
 cookie_transport = CookieTransport(**_SESSION_COOKIE)
 
 
+class _SessionJWTStrategy(JWTStrategy[User, str]):
+    """The stock strategy, plus the user's ``session_epoch``, so that raising
+    the epoch ends every session issued before.
+
+    ``user`` is the row the sign-in itself read. A password login still
+    hashing while the epoch is raised therefore writes the old epoch, where an
+    issue time would have passed for a newer session.
+    """
+
+    async def write_token(self, user: User) -> str:
+        claims = {
+            "sub": user.id,
+            "aud": self.token_audience,
+            "epoch": user.session_epoch,
+        }
+        return generate_jwt(
+            claims, self.encode_key, self.lifetime_seconds, algorithm=self.algorithm
+        )
+
+    async def read_token(
+        self, token: str | None, user_manager: BaseUserManager[User, str]
+    ) -> User | None:
+        user = await super().read_token(token, user_manager)
+        if token is None or user is None:
+            return None
+        # The signature was checked above. A session issued before this claim
+        # existed carries none, and is of epoch 0.
+        claims = jwt.decode(token, options={"verify_signature": False})
+        return user if claims.get("epoch", 0) == user.session_epoch else None
+
+
 def get_jwt_strategy() -> JWTStrategy:
-    return JWTStrategy(secret=_session_secret(), lifetime_seconds=_SESSION_TTL_SECONDS)
+    return _SessionJWTStrategy(
+        secret=_session_secret(), lifetime_seconds=_SESSION_TTL_SECONDS
+    )
 
 
 def get_sso_jwt_strategy() -> JWTStrategy:
@@ -310,7 +361,7 @@ def get_sso_jwt_strategy() -> JWTStrategy:
     Same secret and audience as :func:`get_jwt_strategy`, so
     ``current_active_user`` reads both.
     """
-    return JWTStrategy(
+    return _SessionJWTStrategy(
         secret=_session_secret(),
         lifetime_seconds=get_settings().sso_session_ttl_seconds,
     )

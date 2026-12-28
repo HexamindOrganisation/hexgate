@@ -12,7 +12,8 @@ user, link or membership:
    company's IdP never signs in another company's users;
 5. a returning identity, keyed by (IdP issuer, IdP subject), is that user;
 6. a new identity links to the user holding its email only when the IdP
-   says the email is verified, else a user is created;
+   says the email is verified, else a user is created; a linked user who
+   never verified that email loses every earlier way to sign in;
 7. only a new link adds a membership, and never back for a removed member.
 """
 
@@ -35,8 +36,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from hexgate_api.constants import ROLE_MEMBER
 from hexgate_api.core.mailer import _redact_email
 from hexgate_api.features.members.service import join_unless_removed
+from hexgate_api.features.oauth.grants import revoke_user_logins
 from hexgate_api.features.sso.domains import admits, email_domain
 from hexgate_api.features.sso.jwks import JwksCache, KeyNotFound
+from hexgate_api.features.tokens.service import revoke_owned_keys
 from hexgate_api.models import (
     OAuthAccount,
     SsoConnection,
@@ -58,6 +61,14 @@ class ExchangeRefused(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+class _EmailMoved(Exception):
+    """The user found by email changed it before the row was locked."""
+
+
+# What a concurrent request can cause; one more pass reads what it wrote.
+_RACES = (IntegrityError, UserAlreadyExists, _EmailMoved)
 
 
 @dataclass(frozen=True)
@@ -85,11 +96,11 @@ async def exchange(session: AsyncSession, jwks: JwksCache, token: str) -> User:
     # membership; the loser finds what the winner wrote on its second pass.
     try:
         return await _sign_in(session, handoff, org_id, oauth_name)
-    except (IntegrityError, UserAlreadyExists):
+    except _RACES:
         await session.rollback()
     try:
         return await _sign_in(session, handoff, org_id, oauth_name)
-    except (IntegrityError, UserAlreadyExists):
+    except _RACES:
         # Not a race any more: an email the user table normalises to another
         # user's (an IDN domain in punycode) collides on every attempt.
         await session.rollback()
@@ -172,6 +183,9 @@ async def _sign_in(
     if returning:
         # Membership stays as the org left it.
         return user
+    # False for the user just created from an unverified email: nothing to evict.
+    if handoff.email_verified and not user.is_verified:
+        await _evict_squatter(user_db, user)
     session.add(
         OAuthAccount(
             user_id=user.id,
@@ -187,6 +201,31 @@ async def _sign_in(
     return user
 
 
+async def _evict_squatter(user_db: SQLAlchemyUserDatabase, user: User) -> None:
+    """End every way into an account whose email was never proven.
+
+    Anyone can register an address, or move their account to it, and stay
+    signed in unverified. Without this they would share the account, and the
+    org membership, with the person the IdP just vouched for. Committed with
+    the link, so neither exists without the other.
+    """
+    from hexgate_api.features.auth.service import UserManager
+
+    session = user_db.session
+    password = secrets.token_urlsafe(32)
+    user.hashed_password = UserManager(user_db).password_helper.hash(password)
+    # A Google account linked before an email change, or a colleague's IdP
+    # identity that claimed this address, still signs in as this user.
+    user.oauth_accounts.clear()
+    user.is_verified = True
+    user.session_epoch += 1
+    await revoke_owned_keys(
+        session, org_id=None, owner_user_id=user.id, revoked_by_user_id=user.id
+    )
+    await revoke_user_logins(session, user.id)
+    _log.info("sso: reset the sign-ins of unverified user %s", user.id)
+
+
 async def _link_target(user_db: SQLAlchemyUserDatabase, handoff: Handoff) -> User:
     """The user a new identity links to: the one with its email, else a new one."""
     user = await user_db.get_by_email(handoff.email)
@@ -195,16 +234,21 @@ async def _link_target(user_db: SQLAlchemyUserDatabase, handoff: Handoff) -> Use
         # anyone in the company take over a colleague's (or the owner's) account.
         if not handoff.email_verified:
             raise ExchangeRefused("sso_link_needs_verified_email")
+        # Locked until the link commits: a squatter changing the email at this
+        # moment would otherwise keep the account, link and membership included.
+        await user_db.session.refresh(user, with_for_update=True)
+        if user.email.lower() != handoff.email:
+            raise _EmailMoved
         return user
     if not handoff.email_verified:
         _log.info(
             "sso: creating %s with an email its IdP did not verify",
             _redact_email(handoff.email),
         )
-    return await _create_user(user_db, handoff.email)
+    return await _create_user(user_db, handoff)
 
 
-async def _create_user(user_db: SQLAlchemyUserDatabase, email: str) -> User:
+async def _create_user(user_db: SQLAlchemyUserDatabase, handoff: Handoff) -> User:
     """Through UserManager, so the user gets a personal org like any other.
 
     Commits the user before the link: UserManager commits on its own.
@@ -214,7 +258,10 @@ async def _create_user(user_db: SQLAlchemyUserDatabase, email: str) -> User:
     try:
         # No one knows this password: the user signs in through the IdP.
         user_create = UserCreate(
-            email=email, password=secrets.token_urlsafe(32), is_verified=True
+            email=handoff.email,
+            password=secrets.token_urlsafe(32),
+            # Unproven, the account is reset when the address's owner links.
+            is_verified=handoff.email_verified,
         )
     except ValidationError:
         # An address the IdP accepts but the user table does not (a..b@corp.com).

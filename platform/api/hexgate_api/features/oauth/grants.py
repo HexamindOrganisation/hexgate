@@ -239,7 +239,31 @@ async def revoke_family(
     where = [OAuthRefreshToken.family_id == family_id]
     if user_id is not None:
         where.append(OAuthRefreshToken.user_id == user_id)
-    return await _revoke_live(session, where, by_user_id=user_id)
+    revoked = await _revoke_live(session, where, by_user_id=user_id)
+    await session.commit()
+    return revoked
+
+
+async def revoke_user_logins(session: AsyncSession, user_id: str) -> int:
+    """Revoke every login of the user, in every client; the tokens revoked.
+
+    In the caller's transaction: never commits. Their codes are marked spent
+    and replayed first, so a login being issued right now is refused too. An
+    access token already issued works until it expires (10 minutes at most).
+    """
+    now = utcnow()
+    await session.exec(
+        update(OAuthAuthorizationCode)
+        .where(OAuthAuthorizationCode.user_id == user_id)
+        .values(
+            used_at=func.coalesce(OAuthAuthorizationCode.used_at, now),
+            replayed_at=func.coalesce(OAuthAuthorizationCode.replayed_at, now),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return await _revoke_live(
+        session, [OAuthRefreshToken.user_id == user_id], by_user_id=user_id
+    )
 
 
 async def revoke_replayed_code(
@@ -265,13 +289,16 @@ async def revoke_replayed_code(
         await session.commit()
         return None, 0
     where = [OAuthRefreshToken.authorization_code_id == row.id]
-    return row, await _revoke_live(session, where)
+    revoked = await _revoke_live(session, where)
+    await session.commit()
+    return row, revoked
 
 
 async def _revoke_live(
     session: AsyncSession, where: list, *, by_user_id: str | None = None
 ) -> int:
     """Revoke the live refresh rows matching ``where``; the number revoked.
+    The caller commits.
 
     Repeated until a fresh statement sees none: on Postgres an UPDATE that
     waited on a row a concurrent refresh was rotating skips that row once
@@ -289,9 +316,7 @@ async def _revoke_live(
         revoked += len(result.all())
         remaining = await session.exec(select(OAuthRefreshToken.id).where(*live))
         if remaining.first() is None:
-            break
-    await session.commit()
-    return revoked
+            return revoked
 
 
 async def live_grants(session: AsyncSession, user_id: str) -> list[OAuthRefreshToken]:

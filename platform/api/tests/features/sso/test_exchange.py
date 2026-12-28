@@ -11,16 +11,27 @@ import hmac
 import json
 import time
 import uuid
+from datetime import timedelta
 
 import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from fastapi_users.db import SQLAlchemyUserDatabase
+from fastapi_users.jwt import generate_jwt
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
+from hexgate_api.features.auth.service import (
+    UserManager,
+    UserUpdate,
+    _session_secret,
+    get_jwt_strategy,
+)
 from hexgate_api.features.members.service import remove_member
 from hexgate_api.features.orgs.service import create_org
 from hexgate_api.features.sso import exchange as exchange_mod
@@ -28,7 +39,10 @@ from hexgate_api.features.sso.jwks import JwksCache, get_jwks
 from hexgate_api.features.sso.service import issuer_key
 from hexgate_api.main import app, create_app
 from hexgate_api.models import (
+    ApiKey,
     OAuthAccount,
+    OAuthAuthorizationCode,
+    OAuthRefreshToken,
     OrganizationMember,
     SsoConnection,
     SsoDomain,
@@ -278,6 +292,223 @@ async def test_when_existing_member_links_then_role_kept(sso, factory) -> None:
     assert (await _memberships(factory, OWNER_ID))[factory.org_id] == "owner"
 
 
+def _squat(sso, email: str = "victim@acme.example") -> dict[str, str]:
+    """Someone registers ``email``, never verifies it, and stays signed in."""
+    account = {"email": email, "password": "squatter-pw-1"}
+    assert sso.post("/v1/auth/register", json=account).status_code == 201
+    return _login(sso, email)
+
+
+def _login(sso, email: str) -> dict[str, str]:
+    form = {"username": email, "password": "squatter-pw-1"}
+    response = sso.post("/v1/auth/cookie/login", data=form)
+    assert response.status_code == 204, response.text
+    return _session_of(sso, response)
+
+
+def _session_of(sso, response) -> dict[str, str]:
+    """The session cookie as a header, out of the client's shared jar."""
+    sso.cookies.clear()
+    return {"Cookie": response.headers["set-cookie"].split(";", 1)[0]}
+
+
+def _me(sso, session: dict[str, str]) -> int:
+    return sso.get("/v1/users/me", headers=session).status_code
+
+
+async def test_when_unverified_user_linked_then_squatter_locked_out(
+    sso, factory
+) -> None:
+    squatter = _squat(sso)
+    user = await _user(factory, "victim@acme.example")
+    no_epoch = generate_jwt(
+        {"sub": user.id, "aud": ["fastapi-users:auth"]}, _session_secret(), 3600
+    )
+    legacy = {"Cookie": f"hexgate_session={no_epoch}"}
+    assert (_me(sso, squatter), _me(sso, legacy)) == (200, 200)
+
+    response = post(sso, handoff(email="victim@acme.example"))
+
+    assert response.status_code == 204, response.text
+    victim = _session_of(sso, response)
+    assert _me(sso, victim) == 200
+    assert (_me(sso, squatter), _me(sso, legacy)) == (401, 401)
+    form = {"username": "victim@acme.example", "password": "squatter-pw-1"}
+    assert sso.post("/v1/auth/cookie/login", data=form).status_code == 400
+    linked = await _user(factory, "victim@acme.example")
+    assert linked.id == user.id and linked.is_verified
+    assert factory.org_id in await _memberships(factory, user.id)
+
+
+async def test_when_login_in_flight_during_link_then_its_session_refused(
+    sso, factory
+) -> None:
+    # The login read the user, then hashes the password while the link commits.
+    _squat(sso)
+    read_before = await _user(factory, "victim@acme.example")
+    assert post(sso, handoff(email="victim@acme.example")).status_code == 204
+    sso.cookies.clear()
+
+    token = await get_jwt_strategy().write_token(read_before)
+
+    assert _me(sso, {"Cookie": f"hexgate_session={token}"}) == 401
+
+
+async def test_when_profile_change_in_flight_during_link_then_refused(
+    sso, factory
+) -> None:
+    # The change authenticated before the link commits, and writes after it.
+    _squat(sso)
+    async with factory() as s:
+        user_db = SQLAlchemyUserDatabase(s, User, OAuthAccount)
+        read_before = await user_db.get_by_email("victim@acme.example")
+        assert post(sso, handoff(email="victim@acme.example")).status_code == 204
+
+        change = UserUpdate(email="evil@x.example", password="squatter-pw-2")
+        with pytest.raises(HTTPException) as refusal:
+            await UserManager(user_db).update(change, read_before, safe=True)
+
+    assert refusal.value.status_code == 409
+    assert await _user(factory, "evil@x.example") is None
+
+
+async def test_when_email_changed_before_link_locks_then_new_user_created(
+    sso, factory, monkeypatch
+) -> None:
+    # The exchange finds the squatter by email; their email change commits
+    # before the exchange locks the row.
+    _squat(sso)
+    squatter = await _user(factory, "victim@acme.example")
+    find = SQLAlchemyUserDatabase.get_by_email
+
+    async def find_then_move(self, email):
+        found = await find(self, email)
+        async with factory() as s:
+            await s.exec(
+                update(User)
+                .where(User.id == squatter.id)
+                .values(email="evil@x.example")
+            )
+            await s.commit()
+        return found
+
+    monkeypatch.setattr(SQLAlchemyUserDatabase, "get_by_email", find_then_move)
+    assert post(sso, handoff(email="victim@acme.example")).status_code == 204
+
+    victim = await _user(factory, "victim@acme.example")
+    assert victim.id != squatter.id
+    assert await _rows(factory, OAuthAccount, OAuthAccount.user_id == squatter.id) == []
+    assert factory.org_id not in await _memberships(factory, squatter.id)
+
+
+async def test_when_unverified_user_linked_then_other_credentials_revoked(
+    sso, factory
+) -> None:
+    # A Google user who then changed their email to the victim's, with an API
+    # key, an MCP login and a consent whose code is not redeemed yet.
+    _squat(sso)
+    user = await _user(factory, "victim@acme.example")
+    grant = {
+        "user_id": user.id,
+        "client_id": "https://client.example/meta.json",
+        "scopes_csv": "policy:read",
+        "projects_csv": "p-1",
+        "resource": "https://mcp.example",
+        "expires_at": utcnow() + timedelta(days=1),
+    }
+    async with factory() as s:
+        s.add(
+            OAuthAccount(
+                user_id=user.id,
+                oauth_name="google",
+                account_id="g-squatter",
+                account_email="squatter@evil.example",
+                access_token="t",
+            )
+        )
+        for key_id, owner in (("k-squatter", user.id), ("k-other", OWNER_ID)):
+            s.add(
+                ApiKey(
+                    id=key_id,
+                    project_id="p-1",
+                    name=key_id,
+                    prefix="fty_live",
+                    secret=f"fty_live_p-1_{key_id}",
+                    scopes_csv="read",
+                    owner_user_id=owner,
+                )
+            )
+        s.add(
+            OAuthRefreshToken(
+                family_id="f-1", token_hash="h-1", client_name="client", **grant
+            )
+        )
+        s.add(
+            OAuthAuthorizationCode(
+                code_hash="c-1",
+                redirect_uri="https://client.example/cb",
+                code_challenge="x",
+                **grant,
+            )
+        )
+        await s.commit()
+
+    assert post(sso, handoff(email="victim@acme.example")).status_code == 204
+
+    [account] = await _rows(factory, OAuthAccount)
+    assert account.oauth_name == f"sso:{issuer_key(ISSUER)}"
+    keys = {key.id: key for key in await _rows(factory, ApiKey)}
+    assert keys["k-squatter"].revoked_at is not None
+    assert keys["k-other"].revoked_at is None
+    [login] = await _rows(factory, OAuthRefreshToken)
+    assert login.revoked_at is not None
+    [code] = await _rows(factory, OAuthAuthorizationCode)
+    assert code.used_at is not None and code.replayed_at is not None
+
+
+async def test_when_user_created_from_unverified_email_then_owner_evicts_them(
+    sso, factory
+) -> None:
+    # Mallory set their address at the IdP to the CEO's, who has no user yet.
+    mallory = handoff(email="ceo@acme.example", idp_sub="m", email_verified=False)
+    response = post(sso, mallory)
+    assert response.status_code == 204
+    session = _session_of(sso, response)
+    created = await _user(factory, "ceo@acme.example")
+    assert not created.is_verified
+    assert _me(sso, session) == 200
+
+    response = post(sso, handoff(email="ceo@acme.example", idp_sub="ceo"))
+
+    assert response.status_code == 204
+    ceo = _session_of(sso, response)
+    assert (_me(sso, ceo), _me(sso, session)) == (200, 401)
+    assert [a.account_id for a in await _rows(factory, OAuthAccount)] == ["ceo"]
+    again = handoff(email="ceo@acme.example", idp_sub="m", email_verified=False)
+    refused(post(sso, again), "sso_link_needs_verified_email")
+
+
+async def test_when_verified_user_linked_then_sessions_and_password_kept(
+    sso, factory
+) -> None:
+    session = _squat(sso, "carol@acme.example")
+    async with factory() as s:
+        user = (
+            await s.exec(select(User).where(User.email == "carol@acme.example"))
+        ).one()
+        user.is_verified = True
+        s.add(user)
+        await s.commit()
+
+    response = post(sso, handoff(email="carol@acme.example"))
+    assert response.status_code == 204
+    sso.cookies.clear()
+
+    assert _me(sso, session) == 200
+    assert _me(sso, _login(sso, "carol@acme.example")) == 200
+    assert (await _user(factory, "carol@acme.example")).session_epoch == 0
+
+
 # --- returning users and removals ---------------------------------------------
 
 
@@ -409,8 +640,8 @@ def _hs256_with_public_key() -> str:
     # The classic confusion: the public key used as an HMAC secret.
     public = _KEY.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     header = {"alg": "HS256", "kid": KID, "typ": "JWT"}
-    now = int(time.time())
-    payload = {"iss": AUTH_ISSUER, "aud": "hexgate-platform-api:sso", "exp": now + 60}
+    # Every claim is right, so only the algorithm check can refuse it.
+    payload = jwt.decode(handoff(), options={"verify_signature": False})
     signing = (
         jwt.utils.base64url_encode(json.dumps(header).encode()).decode()
         + "."
@@ -598,6 +829,41 @@ async def test_when_discover_exact_and_parent_verified_then_exact_wins(
 )
 async def test_when_discover_not_verified_or_unknown_then_404(sso, email) -> None:
     assert sso.get(DISCOVER, params={"email": email}).status_code == 404
+
+
+async def test_when_discover_provider_has_verified_domain_then_200(sso) -> None:
+    response = sso.get(DISCOVER, params={"provider_id": PROVIDER})
+    assert response.status_code == 200
+    assert response.json() == {"provider_id": PROVIDER}
+
+
+async def test_when_discover_provider_has_no_verified_domain_then_404(
+    sso, factory
+) -> None:
+    # A self-registered org pointing at its own IdP, its domain only claimed.
+    async with factory() as s:
+        org = await create_org(
+            s,
+            name="evil",
+            slug="evil",
+            owner_user_id=OWNER_ID,
+            created_by_user_id=OWNER_ID,
+        )
+    evil = "sso_evilevilevil"
+    await add_connection(
+        factory, org.id, evil, "https://idp.evil.example", {"evil.example": False}
+    )
+    for provider_id in (evil, "sso_nonexistent0", ""):
+        response = sso.get(DISCOVER, params={"provider_id": provider_id})
+        assert response.status_code == 404, provider_id
+
+
+@pytest.mark.parametrize(
+    "params", [{}, {"email": "zoe@acme.example", "provider_id": PROVIDER}]
+)
+async def test_when_discover_without_exactly_one_param_then_422(sso, params) -> None:
+    # The dashboard probes the bare route: any answer but 404 means SSO is on.
+    assert sso.get(DISCOVER, params=params).status_code == 422
 
 
 async def test_when_sso_disabled_then_sign_in_routes_404(sso, monkeypatch) -> None:

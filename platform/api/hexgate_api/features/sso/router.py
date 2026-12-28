@@ -37,6 +37,7 @@ from hexgate_api.features.sso.domains import (
     TooManyDomains,
     TxtNotFound,
     email_domain,
+    has_verified_domain,
     route,
     verify_domain,
 )
@@ -210,11 +211,25 @@ async def api_verify_sso_domain(
 
 @sign_in_router.get("/discover")
 async def api_sso_discover(
-    email: str, session: AsyncSession = Depends(get_session)
+    email: str | None = None,
+    provider_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
 ) -> SsoDiscovered:
-    """The provider to sign this email in with: only a verified domain routes."""
-    domain = email_domain(email)
-    provider_id = None if domain is None else await route(session, domain)
+    """The provider to sign in with, by ``email`` or by ``provider_id``.
+
+    Only a verified domain counts, for both: any user can register a
+    connection to their own IdP, and a ``/sso/start/<provider_id>`` link must
+    not redirect to it unless they proved a domain. Neither parameter, or
+    both, is a 422, never a 404: the dashboard reads a 404 on the bare route
+    as "SSO is off".
+    """
+    if (email is None) == (provider_id is None):
+        raise HTTPException(status_code=422, detail="give email or provider_id")
+    if email is not None:
+        domain = email_domain(email)
+        provider_id = None if domain is None else await route(session, domain)
+    elif not await has_verified_domain(session, provider_id):
+        provider_id = None
     if provider_id is None:
         raise HTTPException(status_code=404, detail="Not Found")
     return SsoDiscovered(provider_id=provider_id)

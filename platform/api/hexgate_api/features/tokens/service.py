@@ -217,12 +217,13 @@ async def revoke_api_key(
 async def revoke_owned_keys(
     session: AsyncSession,
     *,
-    org_id: str,
+    org_id: str | None,
     owner_user_id: str,
     revoked_by_user_id: str,
 ) -> int:
     """Soft-revoke every live key owned by ``owner_user_id`` across ``org_id``'s
-    projects. Returns how many this call actually revoked.
+    projects, or in every org when it is None. Returns how many this call
+    actually revoked.
 
     Stamps in the caller's transaction and never commits, so a removal later
     refused (``LastOwnerError``) doesn't kill the keys of someone who stays.
@@ -230,15 +231,15 @@ async def revoke_owned_keys(
     Keys with no recorded owner are untouched: they belong to a system path,
     not to whoever just left.
     """
-    stmt = (
-        select(ApiKey)
-        .join(Project, Project.id == ApiKey.project_id)  # type: ignore[arg-type]
-        .where(
-            Project.org_id == org_id,
-            ApiKey.owner_user_id == owner_user_id,
-            ApiKey.revoked_at.is_(None),  # type: ignore[union-attr]
-        )
+    stmt = select(ApiKey).where(
+        ApiKey.owner_user_id == owner_user_id,
+        ApiKey.revoked_at.is_(None),  # type: ignore[union-attr]
     )
+    if org_id is not None:
+        stmt = stmt.join(
+            Project,
+            Project.id == ApiKey.project_id,  # type: ignore[arg-type]
+        ).where(Project.org_id == org_id)
     revoked = 0
     for token in (await session.exec(stmt)).all():
         result = await session.exec(_revoke_stmt(token, revoked_by_user_id))

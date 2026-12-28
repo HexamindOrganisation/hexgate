@@ -149,6 +149,9 @@ class User(SQLModel, table=True):
     # Email verified via the magic-link flow (Phase 3b). Created users start
     # unverified; production gates destructive actions until verified.
     is_verified: bool = Field(default=False)
+    # Raised to end every session: a cookie carries the value it was issued
+    # under and is refused once this differs.
+    session_epoch: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
     created_at: datetime = Field(
         default_factory=utcnow, sa_type=DateTime(timezone=True)
     )

@@ -268,6 +268,20 @@ async def route(session: AsyncSession, domain: str) -> str | None:
     return next((owners[name] for name in candidates if name in owners), None)
 
 
+async def has_verified_domain(session: AsyncSession, provider_id: str) -> bool:
+    """Whether the connection ``provider_id`` names has verified any domain."""
+    rows = await session.exec(
+        select(SsoDomain.id)
+        .join(SsoConnection, col(SsoConnection.id) == SsoDomain.connection_id)
+        .where(
+            SsoConnection.provider_id == provider_id,
+            col(SsoDomain.verified_at).is_not(None),
+        )
+        .limit(1)
+    )
+    return rows.first() is not None
+
+
 async def admits(session: AsyncSession, conn: SsoConnection, domain: str) -> bool:
     """``domain`` routes to ``conn``: admission and discover share one rule."""
     return await route(session, domain) == conn.provider_id

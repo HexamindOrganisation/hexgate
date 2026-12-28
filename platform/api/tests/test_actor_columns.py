@@ -93,10 +93,12 @@ COLUMNS_NEEDING_A_MIGRATION: set[tuple[str, str]] = {
     # files it wrote; both tables predate them -- 0006.
     ("organization", "assistant_mode"),
     ("policy_file", "updated_via_change_id"),
+    # What the SSO exchange raises on an account it takes back -- 0007.
+    ("user", "session_epoch"),
 }
 
 _ADD_COLUMN = re.compile(
-    r"ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)",
+    r'ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)',
     re.IGNORECASE,
 )
 _CREATE_INDEX = re.compile(
