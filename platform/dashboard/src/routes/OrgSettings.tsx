@@ -9,6 +9,7 @@ import { AlertTriangle, LogOut, Users } from "lucide-react";
 import { BackToOrgs } from "@/components/BackToOrgs";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SsoSettings } from "@/components/sso/SsoSettings";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -292,6 +293,9 @@ export function OrgSettingsPage() {
           Manage members
         </Button>
       </Card>
+
+      {/* Keyed by org, so nothing typed for one org reaches another's form. */}
+      {org.role === "owner" && <SsoSettings key={org.id} orgId={org.id} />}
 
       <Card className="border-deny/40">
         <div className="flex items-start gap-4 p-5">

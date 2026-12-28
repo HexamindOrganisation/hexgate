@@ -40,6 +40,11 @@ interface ConfirmDialogProps {
   /** Pending-state flag from the underlying mutation. When true, the
    * confirm button shows a spinner / "Working…" label and disables. */
   pending?: boolean;
+
+  /** Runs on close, to put the focus somewhere: call ``preventDefault`` and
+   * focus an element. Without it the focus is lost to the page, since this
+   * dialog has no ``DialogTrigger`` for Radix to return to. */
+  onCloseAutoFocus?: (e: Event) => void;
 }
 
 /**
@@ -59,10 +64,11 @@ export function ConfirmDialog({
   confirmVariant = "destructive",
   onConfirm,
   pending = false,
+  onCloseAutoFocus,
 }: ConfirmDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
