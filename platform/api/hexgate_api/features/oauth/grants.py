@@ -20,6 +20,7 @@ from hexgate_api.features.oauth.authorization import CheckedAuthorization
 from hexgate_api.models import (
     OAuthAuthorizationCode,
     OAuthRefreshToken,
+    Project,
     as_utc,
     new_uuid_str,
     utcnow,
@@ -239,7 +240,48 @@ async def revoke_family(
     where = [OAuthRefreshToken.family_id == family_id]
     if user_id is not None:
         where.append(OAuthRefreshToken.user_id == user_id)
-    return await _revoke_live(session, where, by_user_id=user_id)
+    revoked = await _revoke_live(session, where, by_user_id=user_id)
+    await session.commit()
+    return revoked
+
+
+async def end_org_logins(
+    session: AsyncSession, *, user_id: str, org_id: str, ended_by_user_id: str
+) -> int:
+    """End the user's logins that name any project of the org; the number of
+    tokens revoked. For a member leaving; does not commit.
+
+    A login is ended whole, even one that also names another org's projects:
+    a grant is never narrowed.
+    """
+    org_projects = set(
+        (await session.exec(select(Project.id).where(Project.org_id == org_id)))
+        .scalars()
+        .all()
+    )
+
+    async def naming_org(key, model, *where) -> set[str]:
+        """The ``key`` of the user's rows that name a project of the org."""
+        rows = await session.exec(
+            select(key, model.projects_csv).where(model.user_id == user_id, *where)
+        )
+        return {k for k, csv in rows.all() if org_projects & set(csv.split(","))}
+
+    # Codes first: marked replayed, one not yet turned into a login never will
+    # be, and one being redeemed right now holds the row's lock until its
+    # login is visible to the next read. Spent codes too, for that second case.
+    code = OAuthAuthorizationCode
+    codes = await naming_org(code.id, code, code.replayed_at.is_(None))
+    if codes:
+        await session.exec(
+            update(code).where(code.id.in_(codes)).values(replayed_at=utcnow())
+        )
+    token = OAuthRefreshToken
+    logins = await naming_org(token.family_id, token, token.revoked_at.is_(None))
+    if not logins:
+        return 0
+    where = [token.family_id.in_(logins)]
+    return await _revoke_live(session, where, by_user_id=ended_by_user_id)
 
 
 async def revoke_replayed_code(
@@ -265,13 +307,16 @@ async def revoke_replayed_code(
         await session.commit()
         return None, 0
     where = [OAuthRefreshToken.authorization_code_id == row.id]
-    return row, await _revoke_live(session, where)
+    revoked = await _revoke_live(session, where)
+    await session.commit()
+    return row, revoked
 
 
 async def _revoke_live(
     session: AsyncSession, where: list, *, by_user_id: str | None = None
 ) -> int:
     """Revoke the live refresh rows matching ``where``; the number revoked.
+    Does not commit.
 
     Repeated until a fresh statement sees none: on Postgres an UPDATE that
     waited on a row a concurrent refresh was rotating skips that row once
@@ -290,7 +335,6 @@ async def _revoke_live(
         remaining = await session.exec(select(OAuthRefreshToken.id).where(*live))
         if remaining.first() is None:
             break
-    await session.commit()
     return revoked
 
 
