@@ -1,32 +1,69 @@
 import { useQuery } from "@tanstack/react-query";
-import { useParams } from "react-router-dom";
+import { Navigate, useParams } from "react-router-dom";
 
+import { AuthShell } from "@/components/auth/AuthShell";
 import { SsoStatus } from "@/components/auth/SsoStatus";
-import { startSsoSignIn } from "@/lib/auth";
+import { Button } from "@/components/ui/button";
+import {
+  canStartSsoSignIn,
+  startSsoSignIn,
+  useLogout,
+  useUser,
+} from "@/lib/auth";
 import { pendingConsentReturn } from "@/lib/oauth_consent";
 import { ssoSignInErrorMessage } from "@/lib/sso";
 
 /** The identity provider's "initiate login URI" (its app tile): starts the
- * sign-in of the provider the address names. */
+ * sign-in of the provider the address names. An open session is never
+ * replaced without a click. */
 export function SsoStartPage() {
   const { providerId = "" } = useParams();
+  const { user, loading, error: userError } = useUser();
+  const logout = useLogout();
   // A query, so StrictMode's second mount does not start a second sign-in.
   const start = useQuery({
     queryKey: ["sso-start", providerId],
     queryFn: async () => {
+      if (!(await canStartSsoSignIn(providerId))) return "refused";
       // An SSO user's Google or password sign-in is sent here to finish, so a
       // pending MCP consent is this sign-in's too.
       await startSsoSignIn(providerId, pendingConsentReturn() ?? undefined);
-      return true;
+      return "started";
     },
+    enabled: !loading && !user && !userError,
     retry: false,
     staleTime: Infinity,
     gcTime: 0,
     refetchOnReconnect: false,
   });
-  return (
-    <SsoStatus
-      error={start.error ? ssoSignInErrorMessage(start.error) : null}
-    />
-  );
+
+  if (user) {
+    return (
+      <AuthShell
+        title={`Signed in as ${user.email}`}
+        description={
+          logout.isError ? "Could not sign out. Try again." : undefined
+        }
+      >
+        <Button
+          className="w-full"
+          disabled={logout.isPending}
+          onClick={() => logout.mutate()}
+        >
+          Switch account
+        </Button>
+      </AuthShell>
+    );
+  }
+  if (start.data === "refused") {
+    return (
+      <Navigate
+        to="/sign-in"
+        replace
+        state={{ from: pendingConsentReturn() }}
+      />
+    );
+  }
+  const error = userError ?? start.error;
+  return <SsoStatus error={error ? ssoSignInErrorMessage(error) : null} />;
 }

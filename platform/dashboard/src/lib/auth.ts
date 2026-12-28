@@ -365,6 +365,21 @@ async function discoverRequest(email: string): Promise<string | null> {
   }
 }
 
+/** Whether a sign-in may start with no click: only a connection with a
+ * verified domain, so a link cannot send anyone to an unproven company's IdP. */
+export async function canStartSsoSignIn(providerId: string): Promise<boolean> {
+  try {
+    await send(
+      `/v1/auth/sso/discover?provider_id=${encodeURIComponent(providerId)}`,
+      undefined,
+      false,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Leaves the dashboard for the provider's sign-in page. It comes back to
  * /sso/complete, or to /sign-in?error=sso_failed.
