@@ -117,14 +117,13 @@ async def api_consent(
         ) from None
     checked = await _checked(body, provider)
     projects = list(dict.fromkeys(projects))
-    reachable = {project.id for project, _ in await _user_projects(session, user)}
-    if not set(projects) <= reachable:
-        raise HTTPException(
-            status_code=400, detail="projects must be in your organizations"
-        )
     code = await issue_code(
         session, user_id=user.id, request=checked, projects=projects
     )
+    if code is None:
+        raise HTTPException(
+            status_code=400, detail="projects must be in your organizations"
+        )
     response.headers["Cache-Control"] = "no-store"  # it carries a live code
     return ConsentRedirect(
         redirect_to=construct_redirect_uri(
