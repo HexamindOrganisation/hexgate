@@ -44,10 +44,11 @@ export interface SsoConnectionPut {
   domains: string[];
 }
 
-/** Mirror of platform/api schemas.py:SsoConnectionPatch. */
+/** Mirror of platform/api schemas.py:SsoConnectionPatch. An absent field is
+ * kept. */
 export interface SsoConnectionPatch {
   enforced: boolean;
-  break_glass_user_id: string | null;
+  break_glass_user_id?: string | null;
 }
 
 function ssoKey(orgId: string) {
@@ -73,6 +74,12 @@ export function ssoRequiredProvider(err: unknown): string | null {
   return ssoErrorCode(err) === "sso_required"
     ? detailField(err, "provider_id")
     : null;
+}
+
+/** The auth service is down, so the connection cannot be read; the platform
+ * still takes a change to who must use SSO. */
+export function isSsoAuthDown(err: unknown): boolean {
+  return ssoErrorCode(err) === "sso_auth_unavailable";
 }
 
 /** SSO is switched off on the platform: the 404 carries no ``code``. */
@@ -138,7 +145,7 @@ export function ssoErrorMessage(err: unknown): string {
  * request the auth service got but whose answer was lost, so the change may
  * have gone through there. */
 export function ssoWriteErrorMessage(err: unknown): string {
-  if (ssoErrorCode(err) === "sso_auth_unavailable") {
+  if (isSsoAuthDown(err)) {
     return "The sign-in service did not confirm the change, so it may not have been applied. Try again shortly.";
   }
   return ssoErrorMessage(err);

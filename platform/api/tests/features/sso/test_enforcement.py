@@ -138,20 +138,35 @@ def patch(client: TestClient, url: str, user_id=OWNER_ID, **body):
 # --- password login and reset ----------------------------------------------
 
 
-async def test_when_sso_user_then_password_login_and_reset_refused(
+async def test_when_sso_user_then_right_password_refused(sso, factory) -> None:
+    await link(factory, MEMBER_ID)
+
+    for email in (MEMBER, MEMBER.upper()):
+        response = login(sso, email)
+        # The dashboard starts SSO from exactly this body.
+        assert (response.status_code, response.json()) == (400, REQUIRED)
+        assert "set-cookie" not in response.headers
+
+
+async def test_when_not_enforced_then_wrong_password_hides_who_uses_sso(
+    sso, factory
+) -> None:
+    await link(factory, MEMBER_ID)
+
+    known = login(sso, MEMBER, "wrong")
+    unknown = login(sso, "nobody@acme.example", "wrong")
+    assert (known.status_code, known.content) == (400, unknown.content)
+    assert unknown.json() == {"detail": "LOGIN_BAD_CREDENTIALS"}
+
+
+async def test_when_not_enforced_then_reset_hides_who_uses_sso(
     sso, factory, sent
 ) -> None:
     await link(factory, MEMBER_ID)
 
-    # The dashboard starts SSO from exactly this body.
-    for response in (
-        login(sso, MEMBER),
-        login(sso, MEMBER.upper()),
-        login(sso, MEMBER, "wrong"),  # they do not know it
-        forgot(sso, MEMBER),
-    ):
-        assert (response.status_code, response.json()) == (400, REQUIRED)
-        assert "set-cookie" not in response.headers
+    known, unknown = forgot(sso, MEMBER), forgot(sso, "nobody@acme.example")
+    assert (known.status_code, known.content) == (202, unknown.content)
+    assert unknown.status_code == 202
     assert sent == []
 
 
@@ -170,7 +185,10 @@ async def test_when_enforced_then_unlinked_and_unknown_users_refused(
 
     for email in (MEMBER, "nobody@acme.example", "x@eu.acme.example"):
         assert login(sso, email).json() == REQUIRED
-    assert forgot(sso, MEMBER).json() == REQUIRED
+        assert login(sso, email, "wrong").json() == REQUIRED
+        # Alike, or the answer would tell which addresses have an account.
+        reset = forgot(sso, email)
+        assert (reset.status_code, reset.json()) == (400, REQUIRED)
     assert sent == []
 
 
@@ -210,16 +228,18 @@ async def test_when_sso_disabled_then_no_login_refused(
     get_settings.cache_clear()
 
     assert login(sso, MEMBER).status_code == 204
+    assert forgot(sso, MEMBER).status_code == 202
 
 
 # --- the break-glass owner -------------------------------------------------
 
 
+@pytest.mark.parametrize("enforced", [True, False])
 async def test_when_break_glass_owner_then_password_and_reset_allowed(
-    sso, factory, sent
+    sso, factory, sent, enforced
 ) -> None:
     await link(factory, OWNER_ID)
-    await configure(factory, enforced=True, break_glass_user_id=OWNER_ID)
+    await configure(factory, enforced=enforced, break_glass_user_id=OWNER_ID)
 
     assert login(sso, OWNER).status_code == 204
     assert login(sso, OWNER, "wrong").json() == {"detail": "LOGIN_BAD_CREDENTIALS"}

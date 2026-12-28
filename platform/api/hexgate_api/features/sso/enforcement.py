@@ -35,12 +35,29 @@ async def required_provider(
     """The provider this email must sign in with, or None if any login will do.
 
     ``user`` is the account holding the email, None when there is none yet.
+    On a domain that does not enforce SSO, the answer tells an SSO user from
+    everyone else: give it only to a caller who has proven who they are.
     """
+    return await _provider(session, email, user, linked=_sso_linked(user))
+
+
+async def enforcing_provider(
+    session: AsyncSession, email: str, user: User | None
+) -> str | None:
+    """The provider the email's whole domain must use, or None when no
+    connection enforces it. The same for every address but the break-glass
+    owner's, so it tells no one which of them have an account."""
+    return await _provider(session, email, user, linked=False)
+
+
+async def _provider(
+    session: AsyncSession, email: str, user: User | None, *, linked: bool
+) -> str | None:
     if not get_settings().sso_enabled:
         return None
     domain = email_domain(email)
     conn = None if domain is None else await route(session, domain)
-    if conn is None or not (conn.enforced or _sso_linked(user)):
+    if conn is None or not (conn.enforced or linked):
         return None
     if user is not None and await _is_break_glass(session, conn, user.id):
         return None

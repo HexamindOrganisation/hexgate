@@ -25,8 +25,8 @@ export function ForgotPasswordPage() {
   async function onSubmit(values: Values) {
     // The backend returns 202 whether the email exists or not, so we don't
     // leak which addresses are registered, and the UI mirrors that opacity.
-    // Except for a user who must sign in through SSO: they have no password
-    // to reset, so take them there.
+    // An address on a domain that enforces SSO has no password to reset,
+    // registered or not, so take it there.
     await forgot.mutateAsync(values.email).catch((err: unknown) => {
       const provider = ssoRequiredProvider(err);
       if (provider) navigate(`/sso/start/${encodeURIComponent(provider)}`);

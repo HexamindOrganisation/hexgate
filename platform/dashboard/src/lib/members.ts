@@ -3,10 +3,9 @@
  * /v1/orgs/{org_id}/members/* — list, change role, remove,
  * self-leave.
  *
- * The "always at least one owner" invariant lives on the backend
- * (services.LastOwnerError → 409); these hooks surface it as
- * ApiError instances with the message attached, and the consuming
- * UI translates to a sonner toast.
+ * The backend refuses with a 409 to lose the last owner, or the owner who can
+ * still sign in without SSO; ``memberErrorMessage`` turns either into the
+ * sentence the consuming UI shows.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";

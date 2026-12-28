@@ -37,7 +37,7 @@ from fastapi_users.authentication import (
     JWTStrategy,
 )
 from fastapi_users.db import SQLAlchemyUserDatabase
-from fastapi_users.exceptions import UserNotExists
+from fastapi_users.exceptions import UserInactive, UserNotExists
 from fastapi_users.jwt import generate_jwt
 from httpx_oauth.clients.google import GoogleOAuth2
 from httpx_oauth.exceptions import HTTPXOAuthError
@@ -46,7 +46,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.core.db import get_session
 from hexgate_api.core.mailer import _redact_email, get_email_sender
-from hexgate_api.features.sso.enforcement import required_provider
+from hexgate_api.features.sso.enforcement import enforcing_provider, required_provider
 from hexgate_api.models import OAuthAccount, User
 from hexgate_api.settings import get_settings
 
@@ -194,7 +194,10 @@ class UserManager(BaseUserManager[User, str]):
 
     async def _refuse_if_sso_required(self, email: str, user: User | None) -> None:
         """400 ``sso_required`` with the provider, for the page to start SSO."""
-        provider_id = await required_provider(self.user_db.session, email, user)
+        self._refuse(await required_provider(self.user_db.session, email, user))
+
+    @staticmethod
+    def _refuse(provider_id: str | None) -> None:
         if provider_id is not None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -202,17 +205,34 @@ class UserManager(BaseUserManager[User, str]):
             )
 
     async def authenticate(self, credentials: OAuth2PasswordRequestForm) -> User | None:
-        """Password login. Refused before the password is checked: an SSO user
-        does not know theirs, and must be sent to the IdP all the same."""
+        """Password login. On an enforced domain, refused before the password is
+        checked. Elsewhere an SSO user is told so only once it is right: before,
+        the answer would tell anyone which addresses use SSO."""
         # While SSO is off, spare every login the extra lookup.
         if get_settings().sso_enabled:
-            user = await self._find(self.get_by_email(credentials.username))
-            await self._refuse_if_sso_required(credentials.username, user)
-        return await super().authenticate(credentials)
+            email = credentials.username
+            holder = await self._find(self.get_by_email(email))
+            self._refuse(await enforcing_provider(self.user_db.session, email, holder))
+        user = await super().authenticate(credentials)
+        if user is not None:
+            await self._refuse_if_sso_required(user.email, user)
+        return user
 
-    async def forgot_password(self, user: User, request: Request | None = None) -> None:
-        await self._refuse_if_sso_required(user.email, user)
-        await super().forgot_password(user, request)
+    async def request_password_reset(self, email: str, request: Request) -> None:
+        """Mail a reset link if this email has an account that may use one.
+
+        The answer never tells which addresses have an account, nor which of
+        them use SSO. On an enforced domain every address is refused alike, but
+        for the break-glass owner's; elsewhere an SSO user gets no mail and the answer of an unknown address.
+        """
+        user = await self._find(self.get_by_email(email))
+        self._refuse(await enforcing_provider(self.user_db.session, email, user))
+        if user is None or await required_provider(self.user_db.session, email, user):
+            return
+        try:
+            await self.forgot_password(user, request)
+        except UserInactive:
+            pass
 
     async def update(
         self,

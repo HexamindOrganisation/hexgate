@@ -6,16 +6,41 @@ The identity implementation (UserManager, backend, schemas) lives in
 
 import sys
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Body, Depends, FastAPI, Request
+from pydantic import EmailStr
 
 from hexgate_api.features.auth.service import (
     UserCreate,
+    UserManager,
     UserRead,
     UserUpdate,
     auth_backend,
     build_google_oauth_router,
     fastapi_users,
+    get_user_manager,
 )
+
+
+async def api_forgot_password(
+    request: Request,
+    email: EmailStr = Body(..., embed=True),
+    user_manager: UserManager = Depends(get_user_manager),
+) -> None:
+    """Ask for a password reset link; 202 whether or not the email has an
+    account. 400 ``sso_required`` on a domain that enforces SSO, again for any
+    address, where the library's own route would refuse only a known one."""
+    await user_manager.request_password_reset(email, request)
+
+
+def _reset_password_router() -> APIRouter:
+    """The library's, with its forgot-password route replaced by ours."""
+    router = fastapi_users.get_reset_password_router()
+    path = "/forgot-password"
+    router.routes = [r for r in router.routes if r.path != path]
+    router.post(path, status_code=202, name="reset:forgot_password")(
+        api_forgot_password
+    )
+    return router
 
 
 def include_auth_routers(v1: APIRouter) -> None:
@@ -44,7 +69,7 @@ def include_auth_routers(v1: APIRouter) -> None:
         tags=["auth"],
     )
     v1.include_router(
-        fastapi_users.get_reset_password_router(),
+        _reset_password_router(),
         prefix="/auth",
         tags=["auth"],
     )

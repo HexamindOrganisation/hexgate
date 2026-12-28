@@ -178,7 +178,7 @@ async def api_patch_sso(
 ) -> Response:
     """Require SSO on the verified domains, and name the owner exempt from it.
 
-    Never calls auth, unlike the other routes: with auth down, the
+    Never calls auth: with auth down, the
     break-glass owner must still be able to turn enforcement off.
     """
     user, _ = membership
