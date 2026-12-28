@@ -32,32 +32,43 @@ async def resolve_mint_owner(
 ) -> str:
     """Decide whose key a mint creates, refusing a delegation the caller can't make.
 
-    No owner requested, or your own id: not delegation, so any member passes.
-    Minting for someone else needs both (else :class:`MintDelegationError`):
+    The caller must still be a member of the project's org. No owner requested,
+    or your own id: not delegation, so any member passes. Minting for someone
+    else needs both (else :class:`MintDelegationError`):
 
       * the caller is ``owner``/``admin`` of the project's org. Checked here,
         not in the dep — the route must stay open to plain members minting for
         themselves.
       * the requested owner is a member of that org, or the key would be parked
         beyond the reach of the offboarding sweep.
-    """
-    if requested_owner_user_id is None or requested_owner_user_id == caller.id:
-        return caller.id
 
+    The memberships stay locked until the transaction ends. Insert and commit
+    the key in this same transaction (:func:`mint_api_key` does), or a removal
+    can slip in between and miss it (see ``remove_member``).
+    """
     from hexgate_api.features.members.service import find_member
 
     project = await session.get(Project, project_id)
     # require_org_member has already 404'd an unknown project before this runs.
     assert project is not None, "resolve_mint_owner called for an unknown project"
 
-    caller_member = await find_member(session, org_id=project.org_id, user_id=caller.id)
-    if caller_member is None or caller_member.role not in {ROLE_OWNER, ROLE_ADMIN}:
+    caller_member = await find_member(
+        session, org_id=project.org_id, user_id=caller.id, lock="share"
+    )
+    if caller_member is None:
+        raise MintDelegationError("not a member of this org")
+    if requested_owner_user_id is None or requested_owner_user_id == caller.id:
+        return caller.id
+    if caller_member.role not in {ROLE_OWNER, ROLE_ADMIN}:
         raise MintDelegationError(
             "only admins / owners can mint an API key for another member"
         )
     if (
         await find_member(
-            session, org_id=project.org_id, user_id=requested_owner_user_id
+            session,
+            org_id=project.org_id,
+            user_id=requested_owner_user_id,
+            lock="share",
         )
         is None
     ):

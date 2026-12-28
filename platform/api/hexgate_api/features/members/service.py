@@ -8,6 +8,7 @@ keys never expire, so otherwise a leaver's credentials outlive their access.
 """
 
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -33,13 +34,25 @@ async def emails_for_user_ids(
 
 
 async def find_member(
-    session: AsyncSession, *, org_id: str, user_id: str
+    session: AsyncSession,
+    *,
+    org_id: str,
+    user_id: str,
+    lock: Literal["share", "update"] | None = None,
 ) -> OrganizationMember | None:
-    """Return the OrganizationMember row for (org, user), or None."""
+    """Return the OrganizationMember row for (org, user), or None.
+
+    ``lock`` holds the row until the transaction ends (a no-op on SQLite) and
+    re-reads it, even if this session has loaded it before.
+    """
     stmt = select(OrganizationMember).where(
         OrganizationMember.org_id == org_id,
         OrganizationMember.user_id == user_id,
     )
+    if lock is not None:
+        stmt = stmt.with_for_update(read=lock == "share").execution_options(
+            populate_existing=True
+        )
     return (await session.exec(stmt)).first()
 
 
@@ -95,8 +108,11 @@ async def remove_member(
     first, so a refused removal revokes nothing, and the sweep stamps without
     committing so both halves land in one commit. Half an offboarding is worse
     than either outcome alone.
+
+    The membership is locked before the sweep, so a key mint under way either
+    commits its key first, to be swept, or is refused (``resolve_mint_owner``).
     """
-    member = await find_member(session, org_id=org_id, user_id=user_id)
+    member = await find_member(session, org_id=org_id, user_id=user_id, lock="update")
     if member is None:
         return MemberRemoval(removed=False, revoked_key_count=0)
     if member.role == ROLE_OWNER and await _count_owners(session, org_id) <= 1:
