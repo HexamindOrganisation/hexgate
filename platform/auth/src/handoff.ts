@@ -1,8 +1,9 @@
 // The hand-off token: who the current Better Auth session signed in as, signed
 // with the JWT plugin's EdDSA key, for platform-api's exchange. platform-api
-// believes provider_id, idp_sub and email without asking again, so each is read
-// from the one place that holds it for this sign-in. email and email_verified
-// come from the session, which took both from this sign-in's ID token.
+// believes these claims without asking again. idp_iss, idp_sub, email and
+// email_verified all come from the session, which took them from this sign-in's
+// ID token. The provider row is never read: its issuer can change between the
+// session read and the signature, which would pair this sub with another IdP.
 import { randomUUID } from "node:crypto";
 import type { Auth } from "./auth.ts";
 
@@ -18,17 +19,15 @@ export async function mintHandoffToken(auth: Auth, issuer: string, headers: Head
   const found = await auth.api.getSession({ headers });
   if (!found) return { status: 401 };
   const { user, session } = found;
-  const { adapter, internalAdapter } = await auth.$context;
+  const { internalAdapter } = await auth.$context;
   // The user has no provider; its single account does (account linking is off).
   const accounts = await internalAdapter.findAccounts(user.id);
   if (accounts.length !== 1) return { status: 500, reason: `user ${user.id} has ${accounts.length} accounts` };
   const [account] = accounts;
   if (typeof session.idpEmail !== "string") return { status: 500, reason: `provider ${account.providerId}: ID token has no email claim` };
-  const provider = await adapter.findOne<{ issuer: string }>({
-    model: "ssoProvider",
-    where: [{ field: "providerId", value: account.providerId }],
-  });
-  if (!provider) return { status: 500, reason: `no provider ${account.providerId}` };
+  if (typeof session.idpIss !== "string" || typeof session.idpSub !== "string") {
+    return { status: 500, reason: `provider ${account.providerId}: session has no ID token iss or sub` };
+  }
   const now = Math.floor(Date.now() / 1000);
   const { token } = await auth.api.signJWT({
     body: {
@@ -39,8 +38,8 @@ export async function mintHandoffToken(auth: Auth, issuer: string, headers: Head
         exp: now + LIFETIME_SECONDS,
         jti: randomUUID(),
         provider_id: account.providerId,
-        idp_iss: provider.issuer,
-        idp_sub: account.accountId,
+        idp_iss: session.idpIss,
+        idp_sub: session.idpSub,
         email: session.idpEmail,
         email_verified: session.idpEmailVerified === true,
       },
