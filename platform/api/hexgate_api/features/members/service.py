@@ -35,13 +35,18 @@ async def emails_for_user_ids(
 
 
 async def find_member(
-    session: AsyncSession, *, org_id: str, user_id: str
+    session: AsyncSession, *, org_id: str, user_id: str, for_update: bool = False
 ) -> OrganizationMember | None:
-    """Return the OrganizationMember row for (org, user), or None."""
+    """Return the OrganizationMember row for (org, user), or None.
+
+    ``for_update`` locks it until the transaction ends (a no-op on SQLite).
+    """
     stmt = select(OrganizationMember).where(
         OrganizationMember.org_id == org_id,
         OrganizationMember.user_id == user_id,
     )
+    if for_update:
+        stmt = stmt.with_for_update()
     return (await session.exec(stmt)).first()
 
 
@@ -100,8 +105,11 @@ async def remove_member(
     first, so a refused removal revokes nothing, and the sweeps stamp without
     committing so everything lands in one commit. Half an offboarding is worse
     than either outcome alone.
+
+    The membership is locked before the sweeps, so a consent under way either
+    commits its code first, to be swept, or is refused (see ``issue_code``).
     """
-    member = await find_member(session, org_id=org_id, user_id=user_id)
+    member = await find_member(session, org_id=org_id, user_id=user_id, for_update=True)
     if member is None:
         return MemberRemoval(removed=False, revoked_key_count=0, ended_login_count=0)
     if member.role == ROLE_OWNER and await _count_owners(session, org_id) <= 1:

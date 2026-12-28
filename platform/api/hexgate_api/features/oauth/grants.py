@@ -20,6 +20,7 @@ from hexgate_api.features.oauth.authorization import CheckedAuthorization
 from hexgate_api.models import (
     OAuthAuthorizationCode,
     OAuthRefreshToken,
+    OrganizationMember,
     Project,
     as_utc,
     new_uuid_str,
@@ -65,14 +66,36 @@ def projects_of(row: OAuthAuthorizationCode | OAuthRefreshToken) -> list[str]:
     return row.projects_csv.split(",")
 
 
+async def _hold_reachable(
+    session: AsyncSession, user_id: str, projects: list[str]
+) -> set[str]:
+    """Which of the projects are in an org the user is a member of. Those
+    memberships stay locked until the transaction ends (a no-op on SQLite)."""
+    rows = await session.exec(
+        select(Project.id)
+        .join(OrganizationMember, OrganizationMember.org_id == Project.org_id)
+        .where(OrganizationMember.user_id == user_id, Project.id.in_(projects))
+        .with_for_update(read=True, of=OrganizationMember)
+    )
+    return set(rows.scalars().all())
+
+
 async def issue_code(
     session: AsyncSession,
     *,
     user_id: str,
     request: CheckedAuthorization,
     projects: list[str],
-) -> str:
-    """Write the code row for a consented request and return the code."""
+) -> str | None:
+    """Write the code row for a consented request and return the code; None if
+    a project is not in an org the user is a member of.
+
+    The check locks the memberships, in the transaction that inserts the code:
+    a removal from the org waits for this commit, and then sees the code to
+    end; one that came first leaves no membership to find.
+    """
+    if set(projects) != await _hold_reachable(session, user_id, projects):
+        return None
     code = secrets.token_urlsafe(32)
     session.add(
         OAuthAuthorizationCode(
