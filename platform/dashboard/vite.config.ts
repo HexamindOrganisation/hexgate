@@ -20,6 +20,11 @@ export default defineConfig({
         target: 'http://localhost:8090',
         changeOrigin: true,
       },
+      // The auth service (`make auth-run`), which nginx routes on the box.
+      '/api/auth': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+      },
       '/v1': {
         target: 'http://localhost:8000',
         ws: true,

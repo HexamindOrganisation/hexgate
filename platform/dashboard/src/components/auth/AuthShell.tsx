@@ -118,9 +118,17 @@ export function AuthLink({
   );
 }
 
-/** The "or / Continue with Google" block, inside the form card; nothing
- * while the backend has Google sign-in off (HEXGATE_GOOGLE_CLIENT_ID unset). */
-export function GoogleContinue({ returnTo }: { returnTo?: string }) {
+/** The "or / Continue with Google" block, inside the form card. The Google
+ * button is left out while the backend has Google sign-in off
+ * (HEXGATE_GOOGLE_CLIENT_ID unset); ``children`` are the page's other ways in,
+ * listed under it. Nothing when there is neither. */
+export function GoogleContinue({
+  returnTo,
+  children,
+}: {
+  returnTo?: string;
+  children?: React.ReactNode;
+}) {
   const [available, setAvailable] = useState(false);
   useEffect(() => {
     let live = true;
@@ -129,7 +137,7 @@ export function GoogleContinue({ returnTo }: { returnTo?: string }) {
       live = false;
     };
   }, []);
-  if (!available) return null;
+  if (!available && !children) return null;
   return (
     <>
       <div className="relative">
@@ -140,14 +148,17 @@ export function GoogleContinue({ returnTo }: { returnTo?: string }) {
           <span className="bg-card px-2 text-muted-foreground">or</span>
         </div>
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        className="w-full"
-        onClick={() => startGoogleSignIn(returnTo).catch(() => undefined)}
-      >
-        Continue with Google
-      </Button>
+      {available && (
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full"
+          onClick={() => startGoogleSignIn(returnTo).catch(() => undefined)}
+        >
+          Continue with Google
+        </Button>
+      )}
+      {children}
     </>
   );
 }

@@ -127,6 +127,41 @@ function detailField(err: unknown, key: "domain" | "message"): string | null {
   return typeof value === "string" ? value : null;
 }
 
+/** The provider a password login names when this user must use SSO. */
+export function ssoRequiredProvider(err: unknown): string | null {
+  if (ssoErrorCode(err) !== "sso_required") return null;
+  const body = (err as ApiError).detail as {
+    detail: { provider_id?: unknown };
+  };
+  const id = body.detail.provider_id;
+  return typeof id === "string" ? id : null;
+}
+
+const SIGN_IN_MESSAGES: Record<string, string> = {
+  sso_invalid_token: "This sign-in expired or was already used. Try again.",
+  sso_domain_not_allowed:
+    "Your email domain is not allowed to sign in here. Ask your organization owner to verify it in Hexgate.",
+  sso_user_inactive:
+    "Your Hexgate account is deactivated. Contact your organization owner.",
+  sso_link_needs_verified_email:
+    "A Hexgate account already uses this email, and your identity provider did not mark it as verified. Ask your IT administrator to verify it.",
+  sso_auth_unavailable:
+    "The sign-in service is unreachable right now. Try again shortly.",
+};
+
+/** One sentence for someone signing in, from a failed SSO request. */
+export function ssoSignInErrorMessage(err: unknown): string {
+  const code = ssoErrorCode(err);
+  if (code && SIGN_IN_MESSAGES[code]) return SIGN_IN_MESSAGES[code];
+  const status = err instanceof ApiError ? err.status : null;
+  if (status === 429) return "Too many attempts. Wait a minute and try again.";
+  // The auth service is down: nginx answers for it, with no code.
+  if (status === 502 || status === 503 || status === 504) {
+    return SIGN_IN_MESSAGES.sso_auth_unavailable;
+  }
+  return "Single sign-on failed. Try again, or ask your organization owner.";
+}
+
 /** The org's connection, ``null`` when it has none. A feature-off 404 and a
  * 503 stay errors: see ``isSsoOff``. */
 export function useSsoConnection(orgId: string) {

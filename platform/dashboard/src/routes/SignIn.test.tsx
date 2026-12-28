@@ -4,9 +4,13 @@
  */
 
 import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { GOOGLE_SIGNIN_FAILED, SignInPage } from "@/routes/SignIn";
+import { pendingConsentReturn } from "@/lib/oauth_consent";
+import { GOOGLE_SIGNIN_FAILED, SignInPage, SSO_FAILED } from "@/routes/SignIn";
+import { json, stubRoutes } from "@/test/fetch";
+import { stubLocation } from "@/test/location";
 import { renderWithProviders } from "@/test/render";
 
 const MESSAGE = "Google sign-in failed. Try again.";
@@ -43,5 +47,114 @@ describe("SignInPage", () => {
   ])("shows no Google message with %s", async (_, route) => {
     await renderAt(route);
     expect(screen.queryByText(MESSAGE)).toBeNull();
+  });
+});
+
+const DISCOVER = "/v1/auth/sso/discover";
+const SIGN_IN_SSO = "/api/auth/sign-in/sso";
+const LOGIN = "/v1/auth/cookie/login";
+const IDP = "https://idp.test/authorize";
+const CONSENT = "/oauth/consent?client_id=x";
+
+/** SSO on: the probe is a 422, a known email's domain answers ``found``. */
+function discover(found: () => Response) {
+  return {
+    [`${DISCOVER}?`]: found,
+    [DISCOVER]: () => json({ detail: [] }, 422),
+  };
+}
+
+async function typeEmail(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText("Email"), "a+b@acme.test");
+}
+
+describe("SignInPage single sign-on", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  });
+
+  it.each([
+    "/sign-in?error=sso_failed",
+    `/sign-in?error=${SSO_FAILED}&error_description=Call+555+to+unlock`,
+    `/sign-in?error=${SSO_FAILED}&error=invalid_client&error_description=x`,
+  ])("test_when_callback_failed_then_one_fixed_message: %s", async (route) => {
+    stubSignedOut();
+    renderWithProviders(<SignInPage />, { initialRoute: route });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^Single sign-on failed\. Try again, or ask your organization owner\.$/,
+    );
+  });
+
+  it("test_when_sso_is_off_then_no_button", async () => {
+    const spy = stubRoutes({ [DISCOVER]: () => json({}, 404) });
+    renderWithProviders(<SignInPage />);
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(DISCOVER));
+    expect(screen.queryByRole("button", { name: /SSO/ })).toBeNull();
+  });
+
+  it("test_continue_with_sso_happy_path", async () => {
+    const location = stubLocation();
+    const spy = stubRoutes({
+      ...discover(() => json({ provider_id: "sso_abc" })),
+      [SIGN_IN_SSO]: () => json({ url: IDP }),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<SignInPage />, {
+      initialRoute: { pathname: "/sign-in", state: { from: CONSENT } } as never,
+    });
+    const button = await screen.findByRole("button", {
+      name: "Continue with SSO",
+    });
+    await typeEmail(user);
+    await user.click(button);
+    await waitFor(() => expect(location.href).toBe(IDP));
+    expect(spy).toHaveBeenCalledWith(`${DISCOVER}?email=a%2Bb%40acme.test`);
+    expect(pendingConsentReturn()).toBe(CONSENT);
+  });
+
+  it("test_when_no_email_then_focuses_the_field", async () => {
+    const spy = stubRoutes(discover(() => json({}, 404)));
+    const user = userEvent.setup();
+    renderWithProviders(<SignInPage />);
+    await user.click(
+      await screen.findByRole("button", { name: "Continue with SSO" }),
+    );
+    expect(screen.getByLabelText("Email")).toHaveFocus();
+    expect(screen.getByText("Enter a valid email")).toBeInTheDocument();
+    expect(String(spy.mock.calls.at(-1)?.[0])).not.toContain("?email=");
+  });
+
+  it.each([
+    [404, "Your company has not set up SSO."],
+    [429, "Too many attempts. Wait a minute and try again."],
+  ])("test_when_discover_answers_%i_then_says_so", async (status, message) => {
+    stubRoutes(discover(() => json({}, status)));
+    const user = userEvent.setup();
+    renderWithProviders(<SignInPage />);
+    const button = await screen.findByRole("button", {
+      name: "Continue with SSO",
+    });
+    await typeEmail(user);
+    await user.click(button);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  it("test_when_password_login_answers_sso_required_then_starts_sso", async () => {
+    const location = stubLocation();
+    stubRoutes({
+      [LOGIN]: () =>
+        json({ detail: { code: "sso_required", provider_id: "sso_abc" } }, 400),
+      [SIGN_IN_SSO]: () => json({ url: IDP }),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<SignInPage />);
+    await screen.findByRole("button", { name: "Sign in" });
+    await typeEmail(user);
+    await user.type(screen.getByLabelText("Password"), "pw");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(location.href).toBe(IDP));
+    expect(screen.queryByText(/Incorrect email or password/)).toBeNull();
   });
 });
