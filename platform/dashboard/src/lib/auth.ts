@@ -17,7 +17,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { ApiError, UnauthenticatedError } from "./api";
+import { ApiError, send, UnauthenticatedError } from "./api";
 import { stashConsentReturn } from "./oauth_consent";
 import { resetAssistant } from "./assistant";
 import { resetPlayground } from "./playground";
@@ -320,6 +320,16 @@ export async function googleOAuthAvailable(): Promise<boolean> {
 // Single sign-on
 // ---------------------------------------------------------------------------
 
+/** The ``?error=`` every failed SSO callback lands on the sign-in page with:
+ * we ask for it, and platform/auth rewrites each callback error to it. */
+export const SSO_FAILED = "sso_failed";
+
+/** The SSO calls' POST. A 401 must not redirect: the pages show their own
+ * error. */
+function postSso(path: string, body: unknown): Promise<Response> {
+  return send(path, { method: "POST", body: JSON.stringify(body) }, false);
+}
+
 /**
  * Whether the platform has SSO on: discover without an email is a 404 while
  * it is off, a 422 once it is on.
@@ -342,12 +352,17 @@ export function useSsoAvailable(): boolean {
 
 /** The provider this email signs in with, ``null`` when its domain has none. */
 async function discoverRequest(email: string): Promise<string | null> {
-  const res = await fetch(
-    `/v1/auth/sso/discover?email=${encodeURIComponent(email)}`,
-  );
-  if (res.status === 404) return null;
-  if (!res.ok) throw await apiError(res);
-  return ((await res.json()) as { provider_id: string }).provider_id;
+  try {
+    const res = await send(
+      `/v1/auth/sso/discover?email=${encodeURIComponent(email)}`,
+      undefined,
+      false,
+    );
+    return ((await res.json()) as { provider_id: string }).provider_id;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
 }
 
 /**
@@ -361,17 +376,11 @@ export async function startSsoSignIn(
   // Before leaving: router state does not survive the round trip.
   stashConsentReturn(returnTo);
   const origin = window.location.origin;
-  const res = await fetch("/api/auth/sign-in/sso", {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      providerId,
-      callbackURL: `${origin}/sso/complete`,
-      errorCallbackURL: `${origin}/sign-in?error=sso_failed`,
-    }),
+  const res = await postSso("/api/auth/sign-in/sso", {
+    providerId,
+    callbackURL: `${origin}/sso/complete`,
+    errorCallbackURL: `${origin}/sign-in?error=${SSO_FAILED}`,
   });
-  if (!res.ok) throw await apiError(res);
   const { url } = (await res.json()) as { url: string };
   window.location.href = url;
 }
@@ -393,27 +402,17 @@ export function useSsoDiscover() {
  * session cookie. */
 async function exchangeRequest(): Promise<void> {
   try {
-    const handoff = await fetch("/api/auth/hexgate/handoff-token", {
-      credentials: "include",
-    });
-    if (!handoff.ok) throw await apiError(handoff);
+    const handoff = await send(
+      "/api/auth/hexgate/handoff-token",
+      undefined,
+      false,
+    );
     const { token } = (await handoff.json()) as { token: string };
-    const res = await fetch("/v1/auth/sso/exchange", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-    });
-    if (!res.ok) throw await apiError(res);
+    await postSso("/v1/auth/sso/exchange", { token });
   } finally {
-    // The auth service's session has done its job, whatever the outcome. It
-    // expires by itself in 5 minutes if this fails.
-    await fetch("/api/auth/sign-out", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    }).catch(() => undefined);
+    // The auth service's session has done its job, whatever the outcome. Not
+    // awaited: it expires by itself in 5 minutes if this fails.
+    void postSso("/api/auth/sign-out", {}).catch(() => undefined);
   }
 }
 
@@ -433,7 +432,6 @@ export function useSsoExchange() {
     },
     retry: false,
     staleTime: Infinity,
-    refetchOnMount: false,
     refetchOnReconnect: false,
   });
 }

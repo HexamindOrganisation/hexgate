@@ -7,7 +7,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AuthLink,
   AuthShell,
-  GoogleContinue,
+  AlternativeSignIns,
 } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -146,7 +146,7 @@ export function SignUpPage() {
           {pending ? "Creating…" : "Create account"}
         </Button>
 
-        <GoogleContinue returnTo={from} />
+        <AlternativeSignIns returnTo={from} />
       </form>
     </AuthShell>
   );

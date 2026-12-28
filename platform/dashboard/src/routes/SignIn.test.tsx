@@ -8,7 +8,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { pendingConsentReturn } from "@/lib/oauth_consent";
-import { GOOGLE_SIGNIN_FAILED, SignInPage, SSO_FAILED } from "@/routes/SignIn";
+import { SSO_FAILED } from "@/lib/auth";
+import { GOOGLE_SIGNIN_FAILED, SignInPage } from "@/routes/SignIn";
 import { json, stubRoutes } from "@/test/fetch";
 import { stubLocation } from "@/test/location";
 import { renderWithProviders } from "@/test/render";
@@ -110,7 +111,9 @@ describe("SignInPage single sign-on", () => {
     await typeEmail(user);
     await user.click(button);
     await waitFor(() => expect(location.href).toBe(IDP));
-    expect(spy).toHaveBeenCalledWith(`${DISCOVER}?email=a%2Bb%40acme.test`);
+    expect(spy.mock.calls.map(([url]) => url)).toContain(
+      `${DISCOVER}?email=a%2Bb%40acme.test`,
+    );
     expect(pendingConsentReturn()).toBe(CONSENT);
   });
 

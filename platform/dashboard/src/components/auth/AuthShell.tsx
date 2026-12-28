@@ -122,7 +122,7 @@ export function AuthLink({
  * button is left out while the backend has Google sign-in off
  * (HEXGATE_GOOGLE_CLIENT_ID unset); ``children`` are the page's other ways in,
  * listed under it. Nothing when there is neither. */
-export function GoogleContinue({
+export function AlternativeSignIns({
   returnTo,
   children,
 }: {

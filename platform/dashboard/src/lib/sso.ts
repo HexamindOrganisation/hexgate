@@ -121,7 +121,10 @@ export function ssoWriteErrorMessage(err: unknown): string {
   return ssoErrorMessage(err);
 }
 
-function detailField(err: unknown, key: "domain" | "message"): string | null {
+function detailField(
+  err: unknown,
+  key: "domain" | "message" | "provider_id",
+): string | null {
   const d = (err as ApiError).detail as { detail?: Record<string, unknown> };
   const value = d?.detail?.[key];
   return typeof value === "string" ? value : null;
@@ -130,11 +133,7 @@ function detailField(err: unknown, key: "domain" | "message"): string | null {
 /** The provider a password login names when this user must use SSO. */
 export function ssoRequiredProvider(err: unknown): string | null {
   if (ssoErrorCode(err) !== "sso_required") return null;
-  const body = (err as ApiError).detail as {
-    detail: { provider_id?: unknown };
-  };
-  const id = body.detail.provider_id;
-  return typeof id === "string" ? id : null;
+  return detailField(err, "provider_id");
 }
 
 const SIGN_IN_MESSAGES: Record<string, string> = {
@@ -145,8 +144,7 @@ const SIGN_IN_MESSAGES: Record<string, string> = {
     "Your Hexgate account is deactivated. Contact your organization owner.",
   sso_link_needs_verified_email:
     "A Hexgate account already uses this email, and your identity provider did not mark it as verified. Ask your IT administrator to verify it.",
-  sso_auth_unavailable:
-    "The sign-in service is unreachable right now. Try again shortly.",
+  sso_auth_unavailable: MESSAGES.sso_auth_unavailable,
 };
 
 /** One sentence for someone signing in, from a failed SSO request. */

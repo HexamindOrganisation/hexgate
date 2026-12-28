@@ -13,12 +13,13 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AuthLink,
   AuthShell,
-  GoogleContinue,
+  AlternativeSignIns,
 } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  SSO_FAILED,
   startSsoSignIn,
   useLogin,
   useSsoAvailable,
@@ -39,10 +40,6 @@ type SignInValues = z.infer<typeof SignInSchema>;
  * Google's token or profile call fails (``GOOGLE_SIGNIN_FAILED`` in
  * platform/api/hexgate_api/features/auth/service.py). */
 export const GOOGLE_SIGNIN_FAILED = "google_signin_failed";
-
-/** The ``?error=`` every failed SSO callback lands here with (platform/auth).
- * Any other parameter beside it is ignored: the link may be anyone's. */
-export const SSO_FAILED = "sso_failed";
 
 export function SignInPage() {
   const { user, loading } = useUser();
@@ -114,6 +111,7 @@ export function SignInPage() {
   } else if (errorParam === GOOGLE_SIGNIN_FAILED) {
     error = "Google sign-in failed. Try again.";
   } else if (errorParam === SSO_FAILED) {
+    // Any other parameter is ignored: the link may be anyone's.
     error = ssoSignInErrorMessage(null);
   }
 
@@ -181,7 +179,7 @@ export function SignInPage() {
           {login.isPending ? "Signing in…" : "Sign in"}
         </Button>
 
-        <GoogleContinue returnTo={from}>
+        <AlternativeSignIns returnTo={from}>
           {ssoAvailable && (
             <Button
               type="button"
@@ -193,7 +191,7 @@ export function SignInPage() {
               {sso.isPending ? "Redirecting…" : "Continue with SSO"}
             </Button>
           )}
-        </GoogleContinue>
+        </AlternativeSignIns>
       </form>
     </AuthShell>
   );
