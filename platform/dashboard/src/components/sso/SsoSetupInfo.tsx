@@ -28,8 +28,10 @@ export function SsoSetupInfo({ redirectUri }: { redirectUri: string | null }) {
       )}
       <CopyField label="Scopes" value="openid email profile" />
       <p className="text-xs text-muted-foreground">
-        The ID token must carry the <code>email</code> claim (Entra: add it as
-        an optional claim), and the IdP must mark the address verified.
+        The ID token must carry the <code>email</code> claim, and the IdP must
+        mark the address verified. On Entra, add both <code>email</code> and{" "}
+        <code>xms_edov</code> as optional ID token claims: Entra marks a
+        verified address with <code>xms_edov</code>.
       </p>
     </div>
   );

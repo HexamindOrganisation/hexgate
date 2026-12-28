@@ -4,7 +4,12 @@
  * on, so a 404 without a ``code`` means "feature off", not "no connection".
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 
 import { ApiError, send } from "./api";
 
@@ -70,12 +75,13 @@ const MESSAGES: Record<string, string> = {
     "That domain is not part of this connection. Save it with the form, then verify.",
   sso_too_many_domains: "Too many domains: a connection holds at most 50.",
   sso_auth_unavailable:
-    "The sign-in service is unreachable right now. Nothing was changed; try again shortly.",
+    "The sign-in service is unreachable right now. Try again shortly.",
   sso_secret_required:
     "Enter the client secret: it is required for a new connection or when the issuer or client ID changes.",
   sso_discovery_failed:
-    "Could not read the identity provider's discovery document at that issuer.",
-  sso_issuer_not_public: "The issuer must be a public https address.",
+    "The issuer was refused. It must match the one in your IdP's discovery document exactly, including any trailing slash.",
+  sso_issuer_not_public:
+    "The issuer and its endpoints must be public https addresses.",
   sso_txt_not_found:
     "The TXT record was not found yet. DNS changes can take a while; try again.",
 };
@@ -84,24 +90,41 @@ const MESSAGES: Record<string, string> = {
 export function ssoErrorMessage(err: unknown): string {
   const code = ssoErrorCode(err);
   if (code === "sso_domain_not_allowed") {
-    const domain = domainOf(err);
+    const domain = detailField(err, "domain");
     return domain
       ? `${domain} cannot be claimed (public suffixes and hexgate.ai are refused).`
       : "That domain cannot be claimed (public suffixes and hexgate.ai are refused).";
   }
   if (code === "sso_domain_taken") {
-    const domain = domainOf(err);
+    const domain = detailField(err, "domain");
     return domain
       ? `Another organization has already verified ${domain}, a parent or a child of it.`
       : "Another organization has already verified that domain, a parent or a child of it.";
   }
-  return (code && MESSAGES[code]) || "Something went wrong. Try again.";
+  const message =
+    (code && MESSAGES[code]) || "Something went wrong. Try again.";
+  // The API's own reason: which check failed. It is written to be shown.
+  if (code === "sso_discovery_failed" || code === "sso_issuer_not_public") {
+    const reason = detailField(err, "message");
+    if (reason) return `${message} Reason: ${reason}.`;
+  }
+  return message;
 }
 
-function domainOf(err: unknown): string | null {
-  const d = (err as ApiError).detail as { detail?: { domain?: unknown } };
-  const domain = d?.detail?.domain;
-  return typeof domain === "string" ? domain : null;
+/** ``ssoErrorMessage`` for a failed save or delete. The 503 also covers a
+ * request the auth service got but whose answer was lost, so the change may
+ * have gone through there. */
+export function ssoWriteErrorMessage(err: unknown): string {
+  if (ssoErrorCode(err) === "sso_auth_unavailable") {
+    return "The sign-in service did not confirm the change, so it may not have been applied. Try again shortly.";
+  }
+  return ssoErrorMessage(err);
+}
+
+function detailField(err: unknown, key: "domain" | "message"): string | null {
+  const d = (err as ApiError).detail as { detail?: Record<string, unknown> };
+  const value = d?.detail?.[key];
+  return typeof value === "string" ? value : null;
 }
 
 /** The org's connection, ``null`` when it has none. A feature-off 404 and a
@@ -127,6 +150,14 @@ export function useSsoConnection(orgId: string) {
   });
 }
 
+/** After a failed write that may have gone through, read what is stored. A 4xx
+ * changed nothing, and a refetch there could re-key the form and drop its
+ * error. Not awaited, so the error shows without waiting for the read. */
+function refetchIfUnsure(qc: QueryClient, orgId: string, err: unknown): void {
+  if (err instanceof ApiError && err.status < 500) return;
+  void qc.invalidateQueries({ queryKey: ssoKey(orgId) });
+}
+
 export function usePutSso(orgId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -138,6 +169,7 @@ export function usePutSso(orgId: string) {
       return (await res.json()) as SsoConnection;
     },
     onSuccess: (conn) => qc.setQueryData(ssoKey(orgId), conn),
+    onError: (err) => refetchIfUnsure(qc, orgId, err),
   });
 }
 
@@ -148,6 +180,7 @@ export function useDeleteSso(orgId: string) {
       await send(`/v1/orgs/${orgId}/sso`, { method: "DELETE" });
     },
     onSuccess: () => qc.setQueryData(ssoKey(orgId), null),
+    onError: (err) => refetchIfUnsure(qc, orgId, err),
   });
 }
 

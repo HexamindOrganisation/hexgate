@@ -1,22 +1,13 @@
-import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { useCopy } from "@/lib/use-copy";
 
 /** A read-only value with a Copy button. A refused clipboard write is said
  * out loud: the owner pastes this into their IdP and must not assume it
  * worked. */
 export function CopyField({ label, value }: { label: string; value: string }) {
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-
-  async function copy(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(value);
-      setState("copied");
-    } catch {
-      setState("failed");
-    }
-  }
+  const [status, copy] = useCopy();
 
   return (
     <div className="space-y-1">
@@ -31,17 +22,17 @@ export function CopyField({ label, value }: { label: string; value: string }) {
           size="sm"
           className="shrink-0 gap-1.5"
           aria-label={`Copy ${label}`}
-          onClick={copy}
+          onClick={() => copy(value)}
         >
-          {state === "copied" ? (
+          {status === "copied" ? (
             <Check className="size-3.5" />
           ) : (
             <Copy className="size-3.5" />
           )}
-          {state === "copied" ? "Copied" : "Copy"}
+          {status === "copied" ? "Copied" : "Copy"}
         </Button>
       </div>
-      {state === "failed" && (
+      {status === "failed" && (
         <p role="alert" className="text-xs text-deny">
           Couldn't copy to the clipboard. Select the value and copy it by hand.
         </p>

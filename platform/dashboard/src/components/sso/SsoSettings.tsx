@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { KeyRound, Trash2 } from "lucide-react";
 
@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   isSsoOff,
   ssoErrorMessage,
+  ssoWriteErrorMessage,
   useDeleteSso,
   useSsoConnection,
   type SsoConnection,
@@ -30,6 +31,9 @@ function formKey(conn: SsoConnection | null): string {
 export function SsoSettings({ orgId }: { orgId: string }) {
   const query = useSsoConnection(orgId);
   const del = useDeleteSso(orgId);
+  // Takes the focus when a save or delete removes the control just used.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   if (query.isLoading || isSsoOff(query.error)) return null;
@@ -40,7 +44,9 @@ export function SsoSettings({ orgId }: { orgId: string }) {
         <KeyRound className="size-4" />
       </span>
       <div className="min-w-0">
-        <h2 className="text-sm font-medium">Single sign-on</h2>
+        <h2 ref={heading} tabIndex={-1} className="text-sm font-medium">
+          Single sign-on
+        </h2>
         <p className="text-xs text-muted-foreground">
           Let your team sign in with your company's OIDC identity provider.
         </p>
@@ -48,7 +54,9 @@ export function SsoSettings({ orgId }: { orgId: string }) {
     </div>
   );
 
-  if (query.error) {
+  // Only when nothing has loaded: a failed refetch keeps the loaded data, and
+  // swapping the form out would lose what the owner has typed.
+  if (query.error && query.data === undefined) {
     return (
       <Card className="space-y-4 p-5">
         {header}
@@ -66,7 +74,7 @@ export function SsoSettings({ orgId }: { orgId: string }) {
       await del.mutateAsync();
       toast.success("Single sign-on removed");
     } catch (err) {
-      toast.error(ssoErrorMessage(err));
+      toast.error(ssoWriteErrorMessage(err));
     } finally {
       setConfirmOpen(false);
     }
@@ -75,6 +83,13 @@ export function SsoSettings({ orgId }: { orgId: string }) {
   return (
     <Card className="space-y-5 p-5">
       {header}
+      {query.error && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            Could not refresh these settings. {ssoErrorMessage(query.error)}
+          </AlertDescription>
+        </Alert>
+      )}
       {conn?.needs_secret && (
         <Alert variant="destructive">
           <AlertDescription>
@@ -85,11 +100,17 @@ export function SsoSettings({ orgId }: { orgId: string }) {
       )}
       <SsoSetupInfo redirectUri={conn?.redirect_uri ?? null} />
       {/* Re-keyed so a saved or reloaded connection refills the fields. */}
-      <SsoForm key={formKey(conn)} orgId={orgId} conn={conn} />
+      <SsoForm
+        key={formKey(conn)}
+        orgId={orgId}
+        conn={conn}
+        onSaved={() => heading.current?.focus()}
+      />
       {conn && <SsoDomains orgId={orgId} domains={conn.domains} />}
       {conn && (
         <div className="flex justify-end border-t pt-4">
           <Button
+            ref={deleteButton}
             variant="outline"
             className="gap-1.5 border-deny/40 text-deny hover:bg-deny/10 hover:text-deny"
             disabled={del.isPending}
@@ -109,6 +130,11 @@ export function SsoSettings({ orgId }: { orgId: string }) {
         confirmVariant="destructive"
         pending={del.isPending}
         onConfirm={onDelete}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          // The Delete button is gone once the connection is.
+          (deleteButton.current ?? heading.current)?.focus();
+        }}
       />
     </Card>
   );

@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import {
   buildPut,
   isRealDomain,
-  ssoErrorMessage,
+  ssoWriteErrorMessage,
   usePutSso,
   type SsoConnection,
 } from "@/lib/sso";
@@ -17,9 +17,12 @@ import {
 export function SsoForm({
   orgId,
   conn,
+  onSaved,
 }: {
   orgId: string;
   conn: SsoConnection | null;
+  /** A save can remount this form, so the parent takes the focus. */
+  onSaved: () => void;
 }) {
   const put = usePutSso(orgId);
   const [issuer, setIssuer] = useState(conn?.issuer ?? "");
@@ -45,8 +48,9 @@ export function SsoForm({
       await put.mutateAsync(body);
       setSecret("");
       toast.success("Single sign-on saved");
+      onSaved();
     } catch (err) {
-      setError(ssoErrorMessage(err));
+      setError(ssoWriteErrorMessage(err));
     }
   }
 

@@ -294,7 +294,8 @@ export function OrgSettingsPage() {
         </Button>
       </Card>
 
-      {org.role === "owner" && <SsoSettings orgId={org.id} />}
+      {/* Keyed by org, so nothing typed for one org reaches another's form. */}
+      {org.role === "owner" && <SsoSettings key={org.id} orgId={org.id} />}
 
       <Card className="border-deny/40">
         <div className="flex items-start gap-4 p-5">

@@ -8,6 +8,7 @@ import {
   parseDomains,
   ssoErrorCode,
   ssoErrorMessage,
+  ssoWriteErrorMessage,
   type SsoConnection,
 } from "./sso";
 
@@ -63,10 +64,31 @@ describe("ssoErrorMessage", () => {
     ).toContain("acme.com");
   });
 
+  it.each(["sso_discovery_failed", "sso_issuer_not_public"])(
+    "test_when_%s_then_shows_the_api_reason",
+    (code) => {
+      const message = "discovery document names a different issuer";
+      expect(ssoErrorMessage(err(422, { code, message }))).toContain(message);
+    },
+  );
+
   it("test_when_unknown_then_generic", () => {
     expect(ssoErrorMessage(new Error("x"))).toBe(
       "Something went wrong. Try again.",
     );
+  });
+});
+
+describe("ssoWriteErrorMessage", () => {
+  it("test_ssoWriteErrorMessage_happy_path", () => {
+    const e = err(422, { code: "sso_too_many_domains" });
+    expect(ssoWriteErrorMessage(e)).toBe(ssoErrorMessage(e));
+  });
+
+  it("test_when_auth_unavailable_then_may_not_have_been_applied", () => {
+    expect(
+      ssoWriteErrorMessage(err(503, { code: "sso_auth_unavailable" })),
+    ).toMatch(/may not have been applied/);
   });
 });
 
