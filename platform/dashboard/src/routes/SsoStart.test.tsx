@@ -126,4 +126,17 @@ describe("SsoStartPage", () => {
     ).toBeInTheDocument();
     expect(calls(spy)).toEqual([ME]);
   });
+
+  it("test_when_the_session_check_cannot_reach_the_api_then_does_not_start", async () => {
+    const spy = stubStart({
+      [ME]: () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    renderPage();
+    expect(
+      await screen.findByText(/Single sign-on failed/),
+    ).toBeInTheDocument();
+    expect(calls(spy)).toEqual([ME]);
+  });
 });

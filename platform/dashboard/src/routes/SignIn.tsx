@@ -127,7 +127,10 @@ export function SignInPage() {
       description="Authorization infrastructure for AI agents."
       footer={
         <>
-          No account? <AuthLink to="/sign-up">Create one</AuthLink>
+          No account?{" "}
+          <AuthLink to="/sign-up" state={from ? { from } : undefined}>
+            Create one
+          </AuthLink>
         </>
       }
     >

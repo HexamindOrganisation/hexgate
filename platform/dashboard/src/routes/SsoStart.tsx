@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import {
   canStartSsoSignIn,
   startSsoSignIn,
+  useConfirmedUser,
   useLogout,
-  useUser,
 } from "@/lib/auth";
 import { pendingConsentReturn } from "@/lib/oauth_consent";
 import { ssoSignInErrorMessage } from "@/lib/sso";
@@ -18,7 +18,7 @@ import { ssoSignInErrorMessage } from "@/lib/sso";
  * replaced without a click. */
 export function SsoStartPage() {
   const { providerId = "" } = useParams();
-  const { user, loading, error: userError } = useUser();
+  const { user, loading, error: userError } = useConfirmedUser();
   const logout = useLogout();
   // A query, so StrictMode's second mount does not start a second sign-in.
   const start = useQuery({

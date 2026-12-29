@@ -5,6 +5,7 @@
 
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { pendingConsentReturn, stashConsentReturn } from "@/lib/oauth_consent";
@@ -145,6 +146,26 @@ describe("SignInPage single sign-on", () => {
       expect(pendingConsentReturn()).toBe(CONSENT);
     },
   );
+
+  it("test_when_creating_an_account_after_sso_failed_then_keeps_the_consent", async () => {
+    stubSignedOut();
+    stashConsentReturn(CONSENT);
+    function SignUpProbe() {
+      const state = useLocation().state as { from?: string } | null;
+      return <p>return to {state?.from}</p>;
+    }
+    renderWithProviders(
+      <Routes>
+        <Route path="/sign-in" element={<SignInPage />} />
+        <Route path="/sign-up" element={<SignUpProbe />} />
+      </Routes>,
+      { initialRoute: `/sign-in?error=${SSO_FAILED}` },
+    );
+    await userEvent.click(
+      await screen.findByRole("link", { name: "Create one" }),
+    );
+    expect(screen.getByText(`return to ${CONSENT}`)).toBeInTheDocument();
+  });
 
   it("test_when_a_fresh_password_sign_in_then_drops_an_old_consent", async () => {
     stubRoutes({ [LOGIN]: () => json({ detail: "x" }, 400) });

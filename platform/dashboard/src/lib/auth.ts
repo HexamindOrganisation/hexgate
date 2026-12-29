@@ -40,12 +40,17 @@ export const USER_QUERY_KEY = ["user", "me"] as const;
 // Reads
 // ---------------------------------------------------------------------------
 
+/** ``null`` only on a 401: every other failure throws. */
+async function requestMe(): Promise<UserRead | null> {
+  const res = await fetch("/v1/users/me", { credentials: "include" });
+  if (res.status === 401) return null;
+  if (!res.ok) throw new Error(`/users/me ${res.status}`);
+  return (await res.json()) as UserRead;
+}
+
 async function fetchMe(): Promise<UserRead | null> {
   try {
-    const res = await fetch("/v1/users/me", { credentials: "include" });
-    if (res.status === 401) return null;
-    if (!res.ok) throw new Error(`/users/me ${res.status}`);
-    return (await res.json()) as UserRead;
+    return await requestMe();
   } catch (err) {
     // Network-level errors surface as null so the UI can render the
     // "loading … then signed-out" path without a noisy console.
@@ -69,6 +74,23 @@ export function useUser() {
     // staleness is the longest a stale "logged in" view should linger
     // after a logout from another tab.
     staleTime: 30_000,
+  });
+  return {
+    user: query.data ?? null,
+    loading: query.isLoading,
+    error: query.error,
+  };
+}
+
+/** ``useUser`` for a page that acts on being signed out: ``user`` is null
+ * with no ``error`` only when the API answered 401, never on a network
+ * failure. */
+export function useConfirmedUser() {
+  const query = useQuery({
+    // Under USER_QUERY_KEY, so login and logout invalidate it too.
+    queryKey: [...USER_QUERY_KEY, "confirmed"],
+    queryFn: requestMe,
+    retry: false,
   });
   return {
     user: query.data ?? null,
