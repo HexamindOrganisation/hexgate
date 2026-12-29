@@ -1,0 +1,10 @@
+# On top of test/compose.yml (same images), for `npm run e2e`: other ports, so
+# it runs beside `npm test`, and one realm per company.
+name: hexgate-sso-e2e
+services:
+  postgres:
+    ports: !override ["127.0.0.1:35433:5432"]
+  keycloak:
+    command: ["start-dev", "--import-realm", "--hostname=http://localhost:38081", "--health-enabled=true"]
+    ports: !override ["127.0.0.1:38081:8080"]
+    volumes: !override ["../e2e/realms:/opt/keycloak/data/import:ro"]

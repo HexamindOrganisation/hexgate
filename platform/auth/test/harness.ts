@@ -6,6 +6,9 @@ import pg from "pg";
 import { createAuth, type Auth } from "../src/auth.ts";
 import { ensureOwnerUser } from "../src/internal.ts";
 import { createHandler, migrate } from "../src/server.ts";
+import { keycloakAdmin, PASSWORD, unique } from "./keycloak.ts";
+
+export { unique };
 
 export const APP = "http://localhost:39100";
 export const ISSUER = `${APP}/api/auth`;
@@ -43,8 +46,6 @@ export async function startApp(trusted: string[] = []): Promise<App> {
   };
 }
 
-export const unique = (prefix: string) => `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
-
 /** The internal PUT body for the acme realm with explicit endpoints, as platform-api sends it. */
 export function acmeProvider(overrides: Record<string, unknown> = {}) {
   return {
@@ -72,44 +73,7 @@ export function signInBody(providerId: string) {
   return { providerId, callbackURL: `${APP}/sso/complete`, errorCallbackURL: `${APP}/sign-in?error=sso_failed` };
 }
 
-// ---- Keycloak admin (bootstrap admin, local fixture credentials) ----
-
-let adminToken: { value: string; until: number } | null = null;
-
-async function admin(path: string, method = "GET", body?: unknown) {
-  if (!adminToken || Date.now() > adminToken.until) {
-    const res = await fetch(`${KEYCLOAK}/realms/master/protocol/openid-connect/token`, {
-      method: "POST",
-      body: new URLSearchParams({ client_id: "admin-cli", username: "local-admin", password: "local-admin-password", grant_type: "password" }),
-    });
-    const token = (await res.json()) as { access_token: string; expires_in: number };
-    adminToken = { value: token.access_token, until: Date.now() + (token.expires_in - 10) * 1000 };
-  }
-  const res = await fetch(`${KEYCLOAK}/admin/realms/acme${path}`, {
-    method,
-    headers: { authorization: `Bearer ${adminToken.value}`, "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`keycloak ${method} ${path}: ${res.status} ${await res.text()}`);
-  return res;
-}
-
-/** Creates a Keycloak user (password "fixture-password") and returns its id, the IdP `sub`. */
-export async function createIdpUser(username: string, email: string, emailVerified = true): Promise<string> {
-  const res = await admin("/users", "POST", {
-    username, email, emailVerified, enabled: true, firstName: username, lastName: "Fixture",
-    credentials: [{ type: "password", value: "fixture-password", temporary: false }],
-  });
-  return res.headers.get("location")!.split("/").pop()!;
-}
-
-export async function updateIdpUser(id: string, changes: Record<string, unknown>) {
-  await admin(`/users/${id}`, "PUT", changes);
-}
-
-export async function deleteIdpUser(id: string) {
-  await admin(`/users/${id}`, "DELETE");
-}
+export const { createUser: createIdpUser, updateUser: updateIdpUser, deleteUser: deleteIdpUser } = keycloakAdmin(KEYCLOAK, "acme");
 
 // ---- Scripted browser ----
 
@@ -143,7 +107,7 @@ export async function signIn(browser: Browser, providerId: string, username: str
   const login = await browser.fetch(action, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ username, password: "fixture-password" }),
+    body: new URLSearchParams({ username, password: PASSWORD }),
   });
   const callback = await browser.fetch(login.headers.get("location") ?? "");
   return callback.headers.get("location") ?? "";

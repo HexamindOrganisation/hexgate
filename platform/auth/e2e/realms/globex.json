@@ -1,0 +1,20 @@
+{
+  "realm": "globex",
+  "enabled": true,
+  "sslRequired": "none",
+  "clients": [
+    {
+      "clientId": "hexgate",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "globex-e2e-secret",
+      "standardFlowEnabled": true,
+      "redirectUris": [
+        "http://localhost:39200/api/auth/sso/callback/*"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ]
+}

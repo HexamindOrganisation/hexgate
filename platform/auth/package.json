@@ -8,7 +8,8 @@
   "scripts": {
     "start": "node src/server.ts",
     "check": "tsc --noEmit",
-    "test": "docker compose -f test/compose.yml up -d --wait && vitest run"
+    "test": "docker compose -f test/compose.yml up -d --wait && vitest run",
+    "e2e": "docker compose -f test/compose.yml -f e2e/compose.yml up -d --wait --force-recreate && vitest run --config e2e/vitest.config.ts && docker compose -f test/compose.yml -f e2e/compose.yml down"
   },
   "dependencies": {
     "@better-auth/sso": "1.7.30",
@@ -19,6 +20,7 @@
   "devDependencies": {
     "@types/node": "22.20.8",
     "@types/pg": "8.23.1",
+    "playwright-core": "1.63.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
