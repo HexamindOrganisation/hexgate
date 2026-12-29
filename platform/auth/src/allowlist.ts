@@ -2,11 +2,12 @@
 // the SSO plugin's provider management (register, update, delete) and every
 // other built-in endpoint stay unreachable over HTTP.
 
-import { CALLBACK_ROUTE } from "./callback.ts";
+import { ACS_ROUTE, CALLBACK_ROUTE } from "./callback.ts";
 
 const ALLOWED = new Set([
   "POST /sign-in/sso",
   `GET ${CALLBACK_ROUTE}`,
+  `POST ${ACS_ROUTE}`,
   "POST /sign-out",
   "GET /jwks",
 ]);

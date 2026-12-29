@@ -15,7 +15,7 @@ afterEach(() => vi.restoreAllMocks());
 async function storeProvider(providerId: string, idp: string, withEndpoints: boolean) {
   const { adapter } = await app.auth.$context;
   const endpoints = { authorizationEndpoint: `${idp}/authorize`, tokenEndpoint: `${idp}/token`, jwksEndpoint: `${idp}/jwks` };
-  await upsertProvider(adapter, providerId, { issuer: idp, clientId: "c", clientSecret: "s", ...endpoints, domain: "x.example" });
+  await upsertProvider(adapter, ISSUER, providerId, { issuer: idp, clientId: "c", clientSecret: "s", ...endpoints, domain: "x.example" });
   if (withEndpoints) return;
   const config = { issuer: idp, clientId: "c", clientSecret: "s", pkce: true };
   await adapter.update({ model: "ssoProvider", where: [{ field: "providerId", value: providerId }], update: { oidcConfig: JSON.stringify(config) } });

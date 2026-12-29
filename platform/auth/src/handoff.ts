@@ -2,7 +2,7 @@
 // with the JWT plugin's EdDSA key, for platform-api's exchange. platform-api
 // believes these claims without asking again. idp_iss, idp_sub, email and
 // email_verified all come from the session, which took them from this sign-in's
-// ID token. The provider row is never read: its issuer can change between the
+// ID token or SAML assertion. The provider row is never read: its issuer can change between the
 // session read and the signature, which would pair this sub with another IdP.
 import { randomUUID } from "node:crypto";
 import type { Auth } from "./auth.ts";

@@ -15,11 +15,14 @@ afterAll(() => app.close());
 
 const CLOSED = [
   "/sso/register", "/sso/update-provider", "/sso/delete-provider", "/sso/providers", "/organization/list",
-  "/error", "/get-session", "/token", "/ok", "/sign-in/email", "/sign-up/email",
+  "/error", "/get-session", "/token", "/ok",
+  "/sso/saml2/sp/metadata?providerId=sso_allow", "/sso/saml2/sp/metadata/sso_allow", "/sso/saml2/sp/slo/sso_allow", "/sso/saml2/logout/sso_allow", "/sign-in/email", "/sign-up/email",
 ];
 const cases = [
   ...CLOSED.flatMap(path => ["GET", "HEAD", "POST"].map(method => [method, path])),
   ["POST", "/hexgate/handoff-token"],
+  ["GET", "/sso/saml2/sp/acs/sso_allow"],
+  ["HEAD", "/sso/saml2/sp/acs/sso_allow"],
 ];
 
 test.each(cases)("test_when_%s_%s_then_404", async (method, path) => {

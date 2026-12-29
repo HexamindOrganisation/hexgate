@@ -1,4 +1,4 @@
-// Every failed IdP callback lands on the same dashboard URL. Better Auth puts
+// Every failed IdP callback, OIDC or SAML, lands on the same dashboard URL. Better Auth puts
 // its own error code and description in the redirect (an unreachable token
 // endpoint, a bad ID token, a refused fetch), and those tell whoever started the
 // sign-in how the IdP's endpoints and the network behind them answered. The
@@ -6,6 +6,8 @@
 import { isAPIError } from "better-auth/api";
 
 export const CALLBACK_ROUTE = "/sso/callback/:providerId";
+/** Where a SAML IdP makes the browser post its signed answer. */
+export const ACS_ROUTE = "/sso/saml2/sp/acs/:providerId";
 
 /** The one error code the dashboard's sign-in page receives. */
 const SSO_FAILED = "sso_failed";
@@ -24,6 +26,13 @@ export function errorRedirectQuery(returned: unknown): URLSearchParams | null {
   // A base, so a relative Location is read too.
   const url = location ? URL.parse(location, "http://callback") : null;
   return url?.searchParams.has("error") ? url.searchParams : null;
+}
+
+/** Any refusal of a SAML answer, for the log, or null for the redirect after a sign-in. Better Auth redirects only some. */
+export function samlFailure(returned: unknown): URLSearchParams | null {
+  const query = errorRedirectQuery(returned);
+  if (query || !isAPIError(returned) || new Headers(returned.headers).has("location")) return query;
+  return new URLSearchParams({ error: String(returned.body?.code ?? returned.status), error_description: returned.message });
 }
 
 // The caller who starts a sign-in chooses `error` and `error_description`
