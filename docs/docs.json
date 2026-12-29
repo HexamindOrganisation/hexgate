@@ -90,6 +90,7 @@
               "platform/workflow",
               "platform/hosted",
               "platform/mcp",
+              "platform/sso",
               "platform/live-demo"
             ]
           },
