@@ -47,7 +47,7 @@ const NO_TOKENS = { idToken: null, accessToken: null, refreshToken: null, access
  * them afterwards, so the service keeps none.
  */
 export async function stampSessionClaims(session: { userId: string }, ctx: GenericEndpointContext | null) {
-  if (ctx?.path === ACS_ROUTE) return { data: samlSessionClaims(ctx) };
+  if (ctx?.path === ACS_ROUTE) return { data: samlSessionClaims() };
   if (ctx?.path !== CALLBACK_ROUTE) return;
   const providerId = ctx.params?.providerId;
   const accounts = await ctx.context.internalAdapter.findAccounts(session.userId);

@@ -63,7 +63,7 @@ export function createAuth(options: AuthOptions) {
       cookies: { relay_state: { attributes: { sameSite: "none", secure: true, httpOnly: true } } },
     },
     user: {
-      validateUserInfo: async ({ source }, ctx) => (source.method === "sso-saml" ? readAssertion(source.sso?.profile, ctx) : undefined),
+      validateUserInfo: async ({ source }) => (source.method === "sso-saml" ? readAssertion(source.sso?.profile) : undefined),
     },
     // One account per user, so the hand-off's provider and sub are unambiguous.
     account: { accountLinking: { enabled: false } },

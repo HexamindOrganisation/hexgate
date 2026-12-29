@@ -8,6 +8,7 @@ import { createAuth, type Auth } from "./auth.ts";
 import { loadConfig, type AuthConfig } from "./config.ts";
 import { mintHandoffToken } from "./handoff.ts";
 import { bearerMatches, deleteProvider, ensureOwnerUser, parseProviderInput, providerExists, upsertProvider } from "./internal.ts";
+import { withSamlRequest } from "./saml.ts";
 
 type RouteConfig = Pick<AuthConfig, "issuer" | "internalToken">;
 
@@ -56,7 +57,7 @@ export function createHandler(auth: Auth, config: RouteConfig) {
       if (!URL.canParse(path, "http://auth") || new URL(path, "http://auth").pathname !== path) return send(res, 404);
       if (path === "/healthz" && req.method === "GET") return send(res, 200, { ok: true });
       if (path === "/api/auth/hexgate/handoff-token" && req.method === "GET") return await handoff(auth, config.issuer, req, res);
-      if (path === "/api/auth" || path.startsWith("/api/auth/")) return await authHandler(req, res);
+      if (path === "/api/auth" || path.startsWith("/api/auth/")) return await withSamlRequest(() => authHandler(req, res));
       const provider = path.match(/^\/internal\/providers\/([A-Za-z0-9_-]+)$/);
       if (provider) {
         if (!bearerMatches(req.headers.authorization, config.internalToken)) return send(res, 401);

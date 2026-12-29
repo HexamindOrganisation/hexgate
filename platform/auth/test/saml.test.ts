@@ -52,14 +52,23 @@ test("test_saml_sign_in_happy_path", async () => {
   });
 });
 
+/** The local Keycloak speaks http only, which the PUT refuses: change the stored row instead. */
+async function useHttpEntryPoint(providerId: string, entryPoint: string) {
+  const { adapter } = await app.auth.$context;
+  const where = [{ field: "providerId", value: providerId }];
+  const row = await adapter.findOne<{ samlConfig: string }>({ model: "ssoProvider", where });
+  const samlConfig = JSON.stringify({ ...JSON.parse(row!.samlConfig), entryPoint });
+  await adapter.update({ model: "ssoProvider", where, update: { samlConfig } });
+}
+
 // A real IdP's own request parsing, metadata and response, not this suite's idea of them.
 test("test_when_idp_is_keycloak_then_signs_in", async () => {
   const providerId = "sso_kcsaml";
   const descriptor = await (await fetch(`${IDP_ISSUER}/protocol/saml/descriptor`)).text();
   const body = descriptor.match(/X509Certificate>([^<]+)</)![1];
   const certificate = new X509Certificate(Buffer.from(body, "base64")).toString();
-  const entryPoint = `${IDP_ISSUER}/protocol/saml`;
-  expect((await internal("PUT", providerId, samlProvider([certificate], { issuer: IDP_ISSUER, entryPoint }))).status).toBe(204);
+  expect((await internal("PUT", providerId, samlProvider([certificate], { issuer: IDP_ISSUER }))).status).toBe(204);
+  await useHttpEntryPoint(providerId, `${IDP_ISSUER}/protocol/saml`);
   await deleteIdpClient(spEntity(providerId)); // a run that stopped halfway left it
   await createIdpClient({
     clientId: spEntity(providerId), protocol: "saml", redirectUris: [acsUrl(providerId)], frontchannelLogout: true,
@@ -142,6 +151,38 @@ test("test_when_assertion_changed_after_signing_then_refused", async () => {
   await expectRefused(browser, res.headers.get("location"), logged, "Invalid SAML response");
 });
 
+// Better Auth strips U+202F before it verifies; Node's base64 decoder reads it
+// as "/". The hand-off must name the person in the document that was verified.
+test("test_when_body_decodes_two_ways_then_claims_are_the_verified_ones", async () => {
+  const browser = new Browser();
+  const { requestId, relayState } = await startSaml(browser, ID);
+  const answer = samlResponse(ID, { signer: idp, inResponseTo: requestId, nameId: "p-signed", email: "signed@acme.example" });
+  const SAMLResponse = `${answer.slice(0, 400)}\u202f${answer.slice(400)}`;
+  expect(Buffer.from(SAMLResponse, "base64")).not.toEqual(Buffer.from(answer, "base64"));
+  const res = await postAnswer(browser, ID, { SAMLResponse, RelayState: relayState });
+  expect(res.headers.get("location")).toBe(COMPLETE);
+  expect(await handoffClaims(browser)).toMatchObject({ idp_iss: SAML_ISSUER, idp_sub: "p-signed", email: "signed@acme.example" });
+});
+
+// A forged assertion beside the signed one, or around it.
+test.each<[string, (signed: string, forged: string) => string]>([
+  ["before_the_signed_one", (signed, forged) => signed.replace("<saml:Assertion", `${forged}<saml:Assertion`)],
+  ["after_the_signed_one", (signed, forged) => signed.replace("</samlp:Response>", `${forged}</samlp:Response>`)],
+  ["around_the_signed_one", (signed, forged) =>
+    signed.replace(/<saml:Assertion.*<\/saml:Assertion>/s, genuine => forged.replace("</saml:Assertion>", `<saml:Advice>${genuine}</saml:Advice></saml:Assertion>`))],
+])("test_when_forged_assertion_%s_then_refused", async (_, wrap) => {
+  const logged = silenced();
+  const browser = new Browser();
+  const { requestId, relayState } = await startSaml(browser, ID);
+  const xml = (answer: Answer) => Buffer.from(samlResponse(ID, answer), "base64").toString();
+  const signed = xml({ signer: idp, inResponseTo: requestId });
+  const forged = xml({ signer: idp, inResponseTo: requestId, nameId: "p-forged", sign: "none" }).match(/<saml:Assertion.*<\/saml:Assertion>/s)![0];
+  const wrapped = wrap(signed, forged);
+  expect(wrapped.match(/<saml:Assertion /g)).toHaveLength(2);
+  const res = await postAnswer(browser, ID, { SAMLResponse: Buffer.from(wrapped).toString("base64"), RelayState: relayState });
+  await expectRefused(browser, res.headers.get("location"), logged, "contains 2 assertions");
+});
+
 // ---- The answer belongs to the browser that asked ----
 
 test.each<[string, (relayState: string) => Record<string, string>]>([
@@ -214,6 +255,9 @@ test.each<[string, Record<string, unknown>]>([
   ["a_certificate_that_is_not_one", { certificates: ["nope"] }],
   ["certificates_as_a_string", { certificates: "nope" }],
   ["no_entry_point", { entryPoint: undefined }],
+  ["a_javascript_entry_point", { entryPoint: "javascript:alert(1)//https://idp.saml.example/sso" }],
+  ["an_http_entry_point", { entryPoint: "http://idp.saml.example/sso" }],
+  ["an_entry_point_that_is_no_url", { entryPoint: "idp.saml.example/sso" }],
   ["no_issuer", { issuer: "" }],
   ["an_unknown_protocol", { protocol: "ldap" }],
 ])("test_when_saml_put_has_%s_then_400", async (_, overrides) => {

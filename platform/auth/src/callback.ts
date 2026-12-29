@@ -1,4 +1,4 @@
-// Every failed IdP callback, OIDC or SAML, lands on the same dashboard URL. Better Auth puts
+// Every IdP callback the handler refuses, OIDC or SAML, lands on the same dashboard URL. Better Auth puts
 // its own error code and description in the redirect (an unreachable token
 // endpoint, a bad ID token, a refused fetch), and those tell whoever started the
 // sign-in how the IdP's endpoints and the network behind them answered. The
