@@ -210,6 +210,38 @@ jobs:
       - name: Typecheck and tests
         run: make auth-test
 
+  sso-e2e:
+    name: SSO end to end
+    runs-on: ubuntu-latest
+    # A hung browser or container must not hold the runner for six hours.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "platform/api/uv.lock"
+
+      - name: Set up Python 3.13
+        run: uv python install 3.13
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: platform/dashboard/package.json
+
+      - name: Set up Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      # Installs the three projects' deps and Chromium, then starts its own
+      # Postgres and Keycloak (platform/auth/e2e/compose.yml).
+      - name: Company sign-in in a real browser
+        run: make sso-e2e
+
   images:
     name: Platform images (${{ matrix.arch }})
     # Natively on each architecture the publish workflow ships: a broken
