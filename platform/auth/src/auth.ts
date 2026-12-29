@@ -44,6 +44,8 @@ export function createAuth(options: AuthOptions) {
     session: {
       expiresIn: 300,
       additionalFields: {
+        idpIss: { type: "string", required: false, input: false },
+        idpSub: { type: "string", required: false, input: false },
         idpEmail: { type: "string", required: false, input: false },
         idpEmailVerified: { type: "boolean", required: false, input: false },
       },

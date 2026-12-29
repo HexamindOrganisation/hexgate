@@ -8,13 +8,17 @@ import { decodeJwt } from "jose";
 import { CALLBACK_ROUTE } from "./callback.ts";
 
 export interface SessionClaims {
+  /** The token's `iss` and `sub`: a sub names a person only together with its issuer. */
+  idpIss?: string;
+  idpSub?: string;
   /** Absent when the ID token has no email claim; the hand-off then refuses. */
   idpEmail?: string;
   idpEmailVerified: boolean;
 }
 
 /**
- * The email and whether it is verified, both from the one ID token.
+ * The issuer, the sub, the email and whether it is verified, all from the one
+ * ID token, which Better Auth validated against the provider at the callback.
  * `email_verified` decides when present; Entra sends none, so then its
  * `xms_edov` (a boolean) does. Anything else counts as unverified.
  */
@@ -26,7 +30,12 @@ export function claimsFromIdToken(idToken: string | null | undefined): SessionCl
       ? claims.email_verified === true || claims.email_verified === "true"
       : claims.xms_edov === true;
   const email = typeof claims.email === "string" && claims.email ? claims.email.toLowerCase() : undefined;
-  return { ...(email && { idpEmail: email }), idpEmailVerified: verified };
+  return {
+    ...(claims.iss && { idpIss: claims.iss }),
+    ...(claims.sub && { idpSub: claims.sub }),
+    ...(email && { idpEmail: email }),
+    idpEmailVerified: verified,
+  };
 }
 
 const NO_TOKENS = { idToken: null, accessToken: null, refreshToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null };
