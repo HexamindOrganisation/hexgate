@@ -125,6 +125,7 @@ async def mint_token(
         )
     except MintDelegationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    # No commit in between: it would release the membership locks taken above.
     token, full = await mint_api_key(
         session,
         project_id=project_id,
