@@ -37,7 +37,8 @@ CLICKHOUSE_BACKFILLS = _PLATFORM / "clickhouse" / "backfills"
 # Same patterns test_postgres_smoke.py uses, so the two tests cannot disagree
 # about what the migrations claim to add.
 ADD_COLUMN_RE = re.compile(
-    r"ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.IGNORECASE
+    r'ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)',
+    re.IGNORECASE,
 )
 CREATE_INDEX_RE = re.compile(
     r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+ON\s+(\w+)", re.IGNORECASE

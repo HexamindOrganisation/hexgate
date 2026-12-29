@@ -14,14 +14,17 @@ from __future__ import annotations
 
 import pytest_asyncio
 from fastapi.testclient import TestClient
+from fastapi_users.db import SQLAlchemyUserDatabase
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.core import keystore as keystore_mod
 from hexgate_api.core import mailer
 from hexgate_api.main import app
+from hexgate_api.models import User
 from hexgate_api.seeds.defaults import ensure_default_project
 from hexgate_api.constants import (
     DEFAULT_PROJECT_ID,
@@ -515,6 +518,37 @@ def test_verify_with_valid_token_marks_user_verified(
     body = r.json()
     assert body["email"] == "newuser@example.com"
     assert body["is_verified"] is True
+
+
+async def test_when_email_changes_during_verify_then_not_verified(
+    client: TestClient, session_factory, outbox, monkeypatch
+) -> None:
+    """A token mailed to one address never verifies the address that replaced it."""
+    account = {"email": "evil@example.com", "password": "correct-horse"}
+    assert client.post("/v1/auth/register", json=account).status_code == 201
+    client.post("/v1/auth/request-verify-token", json={"email": account["email"]})
+    token = _extract_token(outbox[-1]["body"])
+    find = SQLAlchemyUserDatabase.get_by_email
+
+    async def find_then_move(self, email):
+        # The change commits right after verify() read the user.
+        found = await find(self, email)
+        async with session_factory() as s:
+            await s.exec(
+                update(User)
+                .where(User.id == found.id)
+                .values(email="victim@example.com")
+            )
+            await s.commit()
+        return found
+
+    monkeypatch.setattr(SQLAlchemyUserDatabase, "get_by_email", find_then_move)
+
+    assert client.post("/v1/auth/verify", json={"token": token}).status_code == 409
+
+    async with session_factory() as s:
+        moved = select(User).where(User.email == "victim@example.com")
+        assert not (await s.exec(moved)).one().is_verified
 
 
 def test_verify_with_invalid_token_rejects(client: TestClient) -> None:

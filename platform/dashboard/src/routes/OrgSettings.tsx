@@ -305,9 +305,10 @@ export function OrgSettingsPage() {
           <div className="min-w-0">
             <h2 className="text-sm font-medium">Danger zone</h2>
             <p className="text-xs text-muted-foreground">
-              Leaving revokes every API key you own in this organization and
-              removes your access to its projects. You can't undo this —
-              re-joining requires an invite, and revoked keys can't be restored.
+              Leaving revokes every API key you own in this organization, logs
+              out the AI clients you connected to it and removes your access to
+              its projects. You can't undo this — re-joining requires an invite,
+              and revoked keys can't be restored.
             </p>
           </div>
         </div>
@@ -328,7 +329,7 @@ export function OrgSettingsPage() {
         open={confirmLeaveOpen}
         onOpenChange={setConfirmLeaveOpen}
         title={`Leave ${org.name}?`}
-        description={`Any API keys you own in ${org.name} are revoked immediately — services still using them will start failing. You'll also lose access to its projects and audit logs. An admin can re-invite you later, but revoked keys can't be restored.`}
+        description={`Any API keys you own in ${org.name} are revoked and your AI clients logged out immediately — services still using them will start failing. You'll also lose access to its projects and audit logs. An admin can re-invite you later, but revoked keys can't be restored.`}
         confirmLabel="Leave organization"
         confirmVariant="destructive"
         pending={leaveOrg.isPending}
