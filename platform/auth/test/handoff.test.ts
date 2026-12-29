@@ -83,20 +83,58 @@ test.each([
   ["only_xms_edov_false", { email: "a@acme.example", xms_edov: false }, { idpEmail: "a@acme.example", idpEmailVerified: false }],
   ["only_xms_edov_string_true", { email: "a@acme.example", xms_edov: "true" }, { idpEmail: "a@acme.example", idpEmailVerified: false }],
   ["no_email", { email_verified: true }, { idpEmailVerified: true }],
+  ["iss_and_sub", { iss: IDP_ISSUER, sub: "s-1" }, { idpIss: IDP_ISSUER, idpSub: "s-1", idpEmailVerified: false }],
 ])("test_when_id_token_%s_then_claims_as_expected", (_, claims, expected) => {
   expect(claimsFromIdToken(idToken(claims))).toEqual(expected);
 });
 
-// The callback refuses a token without email first (the profile is read from
-// it); this is the hand-off's own backstop, and its log line names the provider.
-test("test_when_session_has_no_idp_email_then_handoff_refused_and_logged", async () => {
-  const { browser, sub } = await signedIn("sso_handoff", "noem");
+// An owner points the connection at another org's issuer while the hand-off is
+// being minted: the token must keep the issuer that vouched for its sub, so
+// platform-api sees it differs from the connection's and refuses it.
+test("test_when_issuer_changes_during_handoff_then_token_keeps_sign_in_issuer", async () => {
+  expect((await internal("PUT", "sso_swap", acmeProvider())).status).toBe(204);
+  const { browser, sub } = await signedIn("sso_swap", "swap");
+  const { adapter, internalAdapter } = await app.auth.$context;
+  const victimIssuer = "https://idp.victim.example";
+  const findAccounts = internalAdapter.findAccounts.bind(internalAdapter);
+  const spy = vi.spyOn(internalAdapter, "findAccounts").mockImplementationOnce(async userId => {
+    const accounts = await findAccounts(userId);
+    expect((await internal("PUT", "sso_swap", acmeProvider({ issuer: victimIssuer }))).status).toBe(204);
+    return accounts;
+  });
+  try {
+    expect(await claimsOf(browser)).toMatchObject({ provider_id: "sso_swap", idp_iss: IDP_ISSUER, idp_sub: sub });
+    expect(spy).toHaveBeenCalledTimes(1);
+  } finally {
+    spy.mockRestore();
+  }
+  const provider = await adapter.findOne<{ issuer: string }>({ model: "ssoProvider", where: [{ field: "providerId", value: "sso_swap" }] });
+  expect(provider?.issuer).toBe(victimIssuer);
+});
+
+// The provider row alone changes, so the session outlives it.
+test("test_when_issuer_changes_while_session_live_then_token_keeps_sign_in_issuer", async () => {
+  expect((await internal("PUT", "sso_live", acmeProvider())).status).toBe(204);
+  const { browser, sub } = await signedIn("sso_live", "live");
+  const { adapter } = await app.auth.$context;
+  await adapter.update({ model: "ssoProvider", where: [{ field: "providerId", value: "sso_live" }], update: { issuer: "https://idp.victim.example" } });
+  expect(await claimsOf(browser)).toMatchObject({ idp_iss: IDP_ISSUER, idp_sub: sub });
+});
+
+// The callback refuses a token without email, iss or sub first; this is the
+// hand-off's own backstop, and its log line names the provider.
+test.each([
+  ["idpEmail", "ID token has no email claim"],
+  ["idpIss", "session has no ID token iss or sub"],
+  ["idpSub", "session has no ID token iss or sub"],
+])("test_when_session_has_no_%s_then_handoff_refused_and_logged", async (field, reason) => {
+  const { browser, sub } = await signedIn("sso_handoff", "noid");
   const { adapter } = await app.auth.$context;
   const userId = await userIdFor(app, "sso_handoff", sub);
-  await adapter.updateMany({ model: "session", where: [{ field: "userId", value: userId! }], update: { idpEmail: null } });
+  await adapter.updateMany({ model: "session", where: [{ field: "userId", value: userId! }], update: { [field]: null } });
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   expect((await handoffToken(browser)).status).toBe(500);
-  expect(logged).toHaveBeenCalledWith("hand-off refused:", "provider sso_handoff: ID token has no email claim");
+  expect(logged).toHaveBeenCalledWith("hand-off refused:", `provider sso_handoff: ${reason}`);
   logged.mockRestore();
 });
 
