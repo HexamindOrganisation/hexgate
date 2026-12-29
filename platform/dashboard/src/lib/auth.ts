@@ -9,14 +9,15 @@
  * change.
  *
  * The dashboard authenticates by carrying the ``hexgate_session``
- * cookie set by /v1/auth/cookie/login or /v1/auth/google/callback.
+ * cookie set by /v1/auth/cookie/login, /v1/auth/google/callback or
+ * /v1/auth/sso/exchange.
  * There's no explicit token to thread through — ``credentials:
  * 'include'`` in lib/api.ts handles it.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { ApiError, UnauthenticatedError } from "./api";
+import { ApiError, send, UnauthenticatedError } from "./api";
 import { stashConsentReturn } from "./oauth_consent";
 import { resetAssistant } from "./assistant";
 import { resetPlayground } from "./playground";
@@ -39,12 +40,17 @@ export const USER_QUERY_KEY = ["user", "me"] as const;
 // Reads
 // ---------------------------------------------------------------------------
 
+/** ``null`` only on a 401: every other failure throws. */
+async function requestMe(): Promise<UserRead | null> {
+  const res = await fetch("/v1/users/me", { credentials: "include" });
+  if (res.status === 401) return null;
+  if (!res.ok) throw new Error(`/users/me ${res.status}`);
+  return (await res.json()) as UserRead;
+}
+
 async function fetchMe(): Promise<UserRead | null> {
   try {
-    const res = await fetch("/v1/users/me", { credentials: "include" });
-    if (res.status === 401) return null;
-    if (!res.ok) throw new Error(`/users/me ${res.status}`);
-    return (await res.json()) as UserRead;
+    return await requestMe();
   } catch (err) {
     // Network-level errors surface as null so the UI can render the
     // "loading … then signed-out" path without a noisy console.
@@ -76,6 +82,23 @@ export function useUser() {
   };
 }
 
+/** ``useUser`` for a page that acts on being signed out: ``user`` is null
+ * with no ``error`` only when the API answered 401, never on a network
+ * failure. */
+export function useConfirmedUser() {
+  const query = useQuery({
+    // Under USER_QUERY_KEY, so login and logout invalidate it too.
+    queryKey: [...USER_QUERY_KEY, "confirmed"],
+    queryFn: requestMe,
+    retry: false,
+  });
+  return {
+    user: query.data ?? null,
+    loading: query.isLoading,
+    error: query.error,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Mutations
 // ---------------------------------------------------------------------------
@@ -98,10 +121,13 @@ async function loginRequest(creds: {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
   });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new ApiError(res.status, detail, `${res.status} ${res.statusText}`);
-  }
+  if (!res.ok) throw await apiError(res);
+}
+
+/** The ApiError for a failed response, with its JSON body when it has one. */
+async function apiError(res: Response): Promise<ApiError> {
+  const detail: unknown = await res.json().catch(() => null);
+  return new ApiError(res.status, detail, `${res.status} ${res.statusText}`);
 }
 
 export function useLogin() {
@@ -150,15 +176,7 @@ async function registerRequest(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    let detail: unknown;
-    try {
-      detail = await res.json();
-    } catch {
-      detail = null;
-    }
-    throw new ApiError(res.status, detail, `${res.status} ${res.statusText}`);
-  }
+  if (!res.ok) throw await apiError(res);
   return (await res.json()) as UserRead;
 }
 
@@ -194,15 +212,7 @@ async function resetPasswordRequest(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    let detail: unknown;
-    try {
-      detail = await res.json();
-    } catch {
-      detail = null;
-    }
-    throw new ApiError(res.status, detail, `${res.status} ${res.statusText}`);
-  }
+  if (!res.ok) throw await apiError(res);
 }
 
 export function useResetPassword() {
@@ -216,15 +226,7 @@ async function verifyEmailRequest(token: string): Promise<UserRead> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token }),
   });
-  if (!res.ok) {
-    let detail: unknown;
-    try {
-      detail = await res.json();
-    } catch {
-      detail = null;
-    }
-    throw new ApiError(res.status, detail, `${res.status} ${res.statusText}`);
-  }
+  if (!res.ok) throw await apiError(res);
   return (await res.json()) as UserRead;
 }
 
@@ -334,6 +336,141 @@ export async function googleOAuthAvailable(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Single sign-on
+// ---------------------------------------------------------------------------
+
+/** The ``?error=`` every failed SSO callback lands on the sign-in page with:
+ * we ask for it, and platform/auth rewrites each callback error to it. */
+export const SSO_FAILED = "sso_failed";
+
+/** The SSO calls' POST. A 401 must not redirect: the pages show their own
+ * error. */
+function postSso(path: string, body: unknown): Promise<Response> {
+  return send(path, { method: "POST", body: JSON.stringify(body) }, false);
+}
+
+/**
+ * Whether the platform has SSO on: discover without an email is a 404 while
+ * it is off, a 422 once it is on.
+ */
+export function useSsoAvailable(): boolean {
+  const query = useQuery({
+    queryKey: ["sso-available"],
+    queryFn: async () => {
+      try {
+        const res = await fetch("/v1/auth/sso/discover");
+        return res.status !== 404;
+      } catch {
+        return false;
+      }
+    },
+    staleTime: Infinity,
+  });
+  return query.data ?? false;
+}
+
+/** The provider this email signs in with, ``null`` when its domain has none. */
+async function discoverRequest(email: string): Promise<string | null> {
+  try {
+    const res = await send(
+      `/v1/auth/sso/discover?email=${encodeURIComponent(email)}`,
+      undefined,
+      false,
+    );
+    return ((await res.json()) as { provider_id: string }).provider_id;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** Whether a sign-in may start with no click: only a connection with a
+ * verified domain, so a link cannot send anyone to an unproven company's IdP. */
+export async function canStartSsoSignIn(providerId: string): Promise<boolean> {
+  try {
+    await send(
+      `/v1/auth/sso/discover?provider_id=${encodeURIComponent(providerId)}`,
+      undefined,
+      false,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Leaves the dashboard for the provider's sign-in page. It comes back to
+ * /sso/complete, or to /sign-in?error=sso_failed.
+ */
+export async function startSsoSignIn(
+  providerId: string,
+  returnTo?: string,
+): Promise<void> {
+  // Before leaving: router state does not survive the round trip.
+  stashConsentReturn(returnTo);
+  const origin = window.location.origin;
+  const res = await postSso("/api/auth/sign-in/sso", {
+    providerId,
+    callbackURL: `${origin}/sso/complete`,
+    errorCallbackURL: `${origin}/sign-in?error=${SSO_FAILED}`,
+  });
+  const { url } = (await res.json()) as { url: string };
+  window.location.href = url;
+}
+
+/** From an email to the provider's sign-in page; ``false`` when the email's
+ * company has no SSO. */
+export function useSsoDiscover() {
+  return useMutation({
+    mutationFn: async (v: { email: string; returnTo?: string }) => {
+      const providerId = await discoverRequest(v.email);
+      if (providerId === null) return false;
+      await startSsoSignIn(providerId, v.returnTo);
+      return true;
+    },
+  });
+}
+
+/** The hand-off token of the sign-in that just finished, for a Hexgate
+ * session cookie. */
+async function exchangeRequest(): Promise<void> {
+  try {
+    const handoff = await send(
+      "/api/auth/hexgate/handoff-token",
+      undefined,
+      false,
+    );
+    const { token } = (await handoff.json()) as { token: string };
+    await postSso("/v1/auth/sso/exchange", { token });
+  } finally {
+    // The auth service's session has done its job, whatever the outcome. Not
+    // awaited: it expires by itself in 5 minutes if this fails.
+    void postSso("/api/auth/sign-out", {}).catch(() => undefined);
+  }
+}
+
+/**
+ * Runs the exchange once. A query rather than a mutation fired from an effect,
+ * for the reason ``useVerifyEmail`` gives: StrictMode mounts twice.
+ */
+export function useSsoExchange() {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: ["sso-exchange"],
+    queryFn: async () => {
+      await exchangeRequest();
+      // A cached "signed out" would bounce the next page back to sign-in.
+      qc.removeQueries({ queryKey: USER_QUERY_KEY });
+      return true;
+    },
+    retry: false,
+    staleTime: Infinity,
+    refetchOnReconnect: false,
+  });
 }
 
 // Re-export so callers don't need a second import.

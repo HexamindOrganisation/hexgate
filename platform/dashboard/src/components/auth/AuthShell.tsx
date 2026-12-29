@@ -98,19 +98,22 @@ export function AuthShell({
 
 /** A cross-link in an auth footer (sign-in ↔ sign-up ↔ reset). Carries the
  * page's router state along, so where the user was headed (an invite, an
- * MCP consent request) survives a detour through sign-up. */
+ * MCP consent request) survives a detour through sign-up. A page that holds
+ * it elsewhere passes ``state`` itself. */
 export function AuthLink({
   to,
+  state,
   children,
 }: {
   to: string;
+  state?: unknown;
   children: React.ReactNode;
 }) {
-  const { state } = useLocation();
+  const location = useLocation();
   return (
     <Link
       to={to}
-      state={state}
+      state={state ?? location.state}
       className="font-medium text-primary underline-offset-2 hover:underline"
     >
       {children}
@@ -118,9 +121,17 @@ export function AuthLink({
   );
 }
 
-/** The "or / Continue with Google" block, inside the form card; nothing
- * while the backend has Google sign-in off (HEXGATE_GOOGLE_CLIENT_ID unset). */
-export function GoogleContinue({ returnTo }: { returnTo?: string }) {
+/** The "or / Continue with Google" block, inside the form card. The Google
+ * button is left out while the backend has Google sign-in off
+ * (HEXGATE_GOOGLE_CLIENT_ID unset); ``children`` are the page's other ways in,
+ * listed under it. Nothing when there is neither. */
+export function AlternativeSignIns({
+  returnTo,
+  children,
+}: {
+  returnTo?: string;
+  children?: React.ReactNode;
+}) {
   const [available, setAvailable] = useState(false);
   useEffect(() => {
     let live = true;
@@ -129,7 +140,7 @@ export function GoogleContinue({ returnTo }: { returnTo?: string }) {
       live = false;
     };
   }, []);
-  if (!available) return null;
+  if (!available && !children) return null;
   return (
     <>
       <div className="relative">
@@ -140,14 +151,17 @@ export function GoogleContinue({ returnTo }: { returnTo?: string }) {
           <span className="bg-card px-2 text-muted-foreground">or</span>
         </div>
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        className="w-full"
-        onClick={() => startGoogleSignIn(returnTo).catch(() => undefined)}
-      >
-        Continue with Google
-      </Button>
+      {available && (
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full"
+          onClick={() => startGoogleSignIn(returnTo).catch(() => undefined)}
+        >
+          Continue with Google
+        </Button>
+      )}
+      {children}
     </>
   );
 }

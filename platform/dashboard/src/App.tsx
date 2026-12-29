@@ -22,6 +22,8 @@ import { ResetPasswordPage } from "@/routes/ResetPassword";
 import { SettingsPage } from "@/routes/Settings";
 import { SignInPage } from "@/routes/SignIn";
 import { SignUpPage } from "@/routes/SignUp";
+import { SsoCompletePage } from "@/routes/SsoComplete";
+import { SsoStartPage } from "@/routes/SsoStart";
 import { TokensPage } from "@/routes/Tokens";
 import { UsagePage } from "@/routes/Usage";
 import { VerifyEmailPage } from "@/routes/VerifyEmail";
@@ -38,6 +40,10 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
         <Route path="/verify-email/:token" element={<VerifyEmailPage />} />
+        {/* Where the identity provider's sign-in returns, and where its app
+            tile (the "initiate login URI") starts one. */}
+        <Route path="/sso/complete" element={<SsoCompletePage />} />
+        <Route path="/sso/start/:providerId" element={<SsoStartPage />} />
 
         {/* Public-but-auth-aware. The emailed magic-link lands here.
             The page itself handles the "you need to sign in" branch
