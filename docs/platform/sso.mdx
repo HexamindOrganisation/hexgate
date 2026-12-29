@@ -27,7 +27,9 @@ page.
    Note the application's client ID and client secret.
 2. **Fill in the form and click Create connection.** Enter:
    - **Issuer:** an `https` URL equal to the issuer in your IdP's discovery
-     document.
+     document. Changing it makes every linked user sign in again as a new link,
+     with the reset described in
+     [What changes for existing users](#what-changes-for-existing-users).
    - **Client ID** and **Client secret.** The secret is write-only. When you edit
      the connection later, leave it blank to keep the current secret, unless you
      change the issuer or client ID; then the secret is required again.
@@ -43,7 +45,9 @@ page.
    click **Verify**. A domain another organization has already verified cannot
    be verified here.
 
-SSO sign-in starts for an email address only once its domain is verified.
+SSO sign-in starts for an email address only once its domain is verified. A
+verified domain also covers its subdomains, so verifying `example.com` requires
+SSO for `user@eu.example.com` too.
 
 ## Sign in with SSO
 
@@ -73,9 +77,10 @@ domains. In the **Require single sign-on** section:
 
 1. Pick an owner in **Owner who can sign in without SSO**. That owner can sign in
    with a password, its reset and Google, so they can get in when the IdP is
-   down. If you have ever signed in to this account with SSO, its password was
-   replaced then. After saving, use **Forgot?** on the sign-in page to set a new
-   password, and check that it works before you rely on it.
+   down. Their first SSO sign-in replaces their password, so the owner should
+   sign in with SSO once before setting a password. After saving, use
+   **Forgot?** on the sign-in page to set a new password, and check that it works
+   before you rely on it.
 2. Turn on **Require SSO for everyone on the verified domains**. Everyone else on
    those domains can no longer use a password or Google. Sessions already open
    are not ended.
@@ -91,14 +96,22 @@ If the sign-in service is unreachable, the section shows **Stop requiring single
 sign-on** instead. Clicking it stops the requirement without that save.
 
 To remove the connection, click **Delete connection**. Deleting it keeps the
-existing linked accounts and memberships.
+existing linked accounts and memberships, but ends enforcement for everyone:
+users linked to SSO can use **Forgot?** and Google again. Remove anyone who has
+left in Hexgate before you delete the connection.
 
 ## Remove someone who leaves
 
+If the person is the break-glass owner, first choose another owner under
+**Owner who can sign in without SSO** and click **Save sign-in rules**. Hexgate
+refuses to remove the break-glass owner.
+
 Offboarding takes two steps, and both are needed:
 
-1. **Disable the user at your IdP.** They can no longer sign in with SSO. A
-   session they already have lasts up to 8 hours.
+1. **Disable the user at your IdP.** They can no longer sign in with SSO. An SSO
+   session they already have lasts up to 8 hours. A session opened with a
+   password or Google lasts up to 7 days, and turning on Require SSO does not end
+   it.
 2. **Remove the member in Hexgate.** Removing them ends the API keys they own
    and their AI client logins for the organization's projects. They are not
    added back on a later SSO sign-in.
