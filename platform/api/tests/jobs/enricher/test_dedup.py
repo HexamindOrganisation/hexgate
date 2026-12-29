@@ -7,13 +7,14 @@ import uuid
 
 import pytest
 
+from hexgate_api.schemas import DecisionEvent
 from hexgate_api.jobs.enricher.dedup import DedupKey, RecentEventIds
 
 WINDOW_MS = 1_000
 
 
 def _key(project_id: str = "proj_1") -> DedupKey:
-    return (project_id, uuid.uuid4().int)
+    return (project_id, DecisionEvent, uuid.uuid4().int)
 
 
 def test_a_key_is_seen_only_once_remembered() -> None:

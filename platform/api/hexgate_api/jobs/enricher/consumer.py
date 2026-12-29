@@ -105,7 +105,7 @@ def _project_id(key: bytes | None) -> str | None:
     key at all — both fall through to the missing_key parking path rather
     than crash the poll.
     """
-    if key is None:
+    if not key:
         return None
     try:
         # Interned: the dedup cache holds one per entry, and tenants are few.
@@ -266,7 +266,8 @@ class EnricherJob:
         # first (see insert_decisions_batch). First copy wins. Scoped by
         # project: event_id is client-set, project_id is auth-derived, and the
         # tables' own identity is (project_id, ..., event_id) — one tenant
-        # reusing another's id must never suppress the other's event. The
+        # reusing another's id must never suppress the other's event. Scoped
+        # by event type too: each type has its own table. The
         # cross-poll cache extends this check past the poll (see dedup.py).
         fresh: dict[DedupKey, int] = {}  # key → record timestamp ms
         dlq_messages: list[tuple[bytes | None, bytes]] = []  # (key, envelope)
@@ -336,7 +337,7 @@ class EnricherJob:
                         )
                     )
                     continue
-                key = (project_id, event.event_id.int)
+                key = (project_id, type(event), event.event_id.int)
                 if key in fresh or key in self._recent:
                     continue
                 fresh[key] = record.timestamp
