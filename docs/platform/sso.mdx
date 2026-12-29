@@ -1,0 +1,104 @@
+---
+title: "Single sign-on"
+description: "Let your company's identity provider sign people in to your Hexgate organization."
+---
+
+Organization owners connect one OpenID Connect identity provider (IdP) to a
+Hexgate organization. People on your verified email domains then sign in
+through your IdP instead of a Hexgate password.
+
+<Note>
+On a self-hosted platform, the operator enables this with
+`HEXGATE_SSO_ENABLED=1`, which also needs `HEXGATE_AUTH_INTERNAL_TOKEN` set. See
+[environment variables](/reference/environment). Until then the **Single sign-on**
+section does not appear on the organization settings page.
+</Note>
+
+## Set up the connection
+
+Only an owner sees the **Single sign-on** section of the organization settings
+page.
+
+1. **Register Hexgate at your IdP.** Create an OpenID Connect application for
+   Hexgate. Request the scopes `openid email profile`. The ID token must carry
+   the `email` claim, and the IdP must mark that address as verified.
+   - **Entra:** add `email` and `xms_edov` as optional ID token claims. Entra
+     marks a verified address with `xms_edov`.
+   Note the application's client ID and client secret.
+2. **Fill in the form and click Create connection.** Enter:
+   - **Issuer:** an `https` URL equal to the issuer in your IdP's discovery
+     document.
+   - **Client ID** and **Client secret.** The secret is write-only. When you edit
+     the connection later, leave it blank to keep the current secret, unless you
+     change the issuer or client ID; then the secret is required again.
+   - **Domains:** one per line, at most 50. Removing a domain here drops its
+     claim.
+3. **Copy the two URIs into your IdP application.** The **Redirect URI** and the
+   **Initiate login URI** appear on the settings page once the connection is
+   saved. The initiate login URI is the one your IdP uses for its app launcher,
+   if it has one.
+4. **Verify each domain.** The Domains list shows a TXT record for each domain:
+   its name is `_hexgate-verification.<domain>` and its value is
+   `hexgate-verification=<token>`. Add that record at your DNS provider, then
+   click **Verify**. A domain another organization has already verified cannot
+   be verified here.
+
+SSO sign-in starts for an email address only once its domain is verified.
+
+## Sign in with SSO
+
+On the sign-in page, enter your work email and choose **Continue with SSO**.
+Hexgate sends you to your IdP and back. If the sign-in page says your company
+has not set up SSO, your domain is not verified yet.
+
+An SSO session lasts 8 hours, then you sign in again.
+
+## What changes for existing users
+
+- **A user who already has a Hexgate password account** is linked to SSO only
+  when the IdP marks the email address as verified. Otherwise the sign-in is
+  refused.
+- **The first SSO sign-in of that user** replaces their password with an unusable
+  one, unlinks their Google account, ends their other sessions, and revokes their
+  MCP logins. Their API keys stay. They can no longer sign in with a password, a
+  password reset or Google. The only exception is the break-glass owner under
+  [Require SSO](#require-sso), who gets password sign-in, reset and Google back.
+- **A user who is removed from the organization** is not added back when they
+  sign in with SSO again.
+
+## Require SSO
+
+Once a domain is verified, you can require SSO for everyone on your verified
+domains. In the **Require single sign-on** section:
+
+1. Pick an owner in **Owner who can sign in without SSO**. That owner can sign in
+   with a password, its reset and Google, so they can get in when the IdP is
+   down. If you have ever signed in to this account with SSO, its password was
+   replaced then. After saving, use **Forgot?** on the sign-in page to set a new
+   password, and check that it works before you rely on it.
+2. Turn on **Require SSO for everyone on the verified domains**. Everyone else on
+   those domains can no longer use a password or Google. Sessions already open
+   are not ended.
+3. Click **Save sign-in rules**. Nothing takes effect until you save.
+
+If no domain is verified yet, the requirement applies to no one.
+
+To stop requiring SSO, clear **Require SSO for everyone on the verified
+domains** and click **Save sign-in rules**. People who already signed in with SSO
+still need it.
+
+If the sign-in service is unreachable, the section shows **Stop requiring single
+sign-on** instead. Clicking it stops the requirement without that save.
+
+To remove the connection, click **Delete connection**. Deleting it keeps the
+existing linked accounts and memberships.
+
+## Remove someone who leaves
+
+Offboarding takes two steps, and both are needed:
+
+1. **Disable the user at your IdP.** They can no longer sign in with SSO. A
+   session they already have lasts up to 8 hours.
+2. **Remove the member in Hexgate.** Removing them ends the API keys they own
+   and their AI client logins for the organization's projects. They are not
+   added back on a later SSO sign-in.
