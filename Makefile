@@ -194,6 +194,13 @@ auth-test: $(AUTH_DEPS) ## Typecheck + test the auth service (vitest on a real P
 	cd platform/auth && npm run check
 	cd platform/auth && npm test
 
+.PHONY: sso-e2e
+sso-e2e: $(AUTH_DEPS) ## Company sign-in end to end in a real browser: the built dashboard, platform-api, the auth service and two Keycloak realms (needs Docker, uv, pnpm); must pass before HEXGATE_SSO_ENABLED is set on a stage
+	cd platform/dashboard && pnpm install --frozen-lockfile --silent && pnpm build
+	cd platform/api && uv sync --frozen --group dev
+	cd platform/auth && npx playwright-core install --only-shell chromium
+	cd platform/auth && npm run e2e
+
 # -------- TypeScript SDK (sdks/typescript, its own pnpm project) --------
 #
 # pnpm is pinned by the package's packageManager field (corepack picks it).
