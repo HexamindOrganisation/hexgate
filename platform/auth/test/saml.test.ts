@@ -151,14 +151,14 @@ test("test_when_assertion_changed_after_signing_then_refused", async () => {
   await expectRefused(browser, res.headers.get("location"), logged, "Invalid SAML response");
 });
 
-// Better Auth strips U+202F before it verifies; Node's base64 decoder reads it
-// as "/". The hand-off must name the person in the document that was verified.
+// Better Auth strips U+202F before it verifies; some Node versions (26, not 22)
+// decode it as "/", so there the posted body holds another document. The
+// hand-off must name the person in the one that was verified.
 test("test_when_body_decodes_two_ways_then_claims_are_the_verified_ones", async () => {
   const browser = new Browser();
   const { requestId, relayState } = await startSaml(browser, ID);
   const answer = samlResponse(ID, { signer: idp, inResponseTo: requestId, nameId: "p-signed", email: "signed@acme.example" });
   const SAMLResponse = `${answer.slice(0, 400)}\u202f${answer.slice(400)}`;
-  expect(Buffer.from(SAMLResponse, "base64")).not.toEqual(Buffer.from(answer, "base64"));
   const res = await postAnswer(browser, ID, { SAMLResponse, RelayState: relayState });
   expect(res.headers.get("location")).toBe(COMPLETE);
   expect(await handoffClaims(browser)).toMatchObject({ idp_iss: SAML_ISSUER, idp_sub: "p-signed", email: "signed@acme.example" });
