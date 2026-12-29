@@ -127,6 +127,44 @@ describe("SsoSettings", () => {
     expect(screen.queryByLabelText("Issuer")).not.toBeInTheDocument();
   });
 
+  it("test_when_auth_down_on_first_load_then_enforcement_can_be_turned_off", async () => {
+    const calls = stub({
+      [GET]: UNAVAILABLE,
+      "PATCH /v1/orgs/o1/sso": { status: 204 },
+    });
+    render();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Stop requiring single sign-on",
+      }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "no longer required",
+    );
+    const patch = calls.find((c) => c.key.startsWith("PATCH"));
+    expect(JSON.parse(patch!.body!)).toEqual({ enforced: false });
+  });
+
+  it("test_when_stop_requiring_fails_then_error_shown", async () => {
+    stub({ [GET]: UNAVAILABLE, "PATCH /v1/orgs/o1/sso": { status: 500 } });
+    render();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Stop requiring single sign-on",
+      }),
+    );
+    expect(await screen.findByText(/Something went wrong/)).toBeVisible();
+  });
+
+  it("test_when_other_read_error_then_no_stop_button", async () => {
+    stub({ [GET]: { status: 500 } });
+    render();
+    expect(await screen.findByText(/Something went wrong/)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Stop requiring single sign-on" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("test_when_create_then_put_body_sent_and_uris_appear", async () => {
     const calls = stub({
       [GET]: { status: 404, body: { detail: { code: "sso_not_configured" } } },

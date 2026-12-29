@@ -1,4 +1,5 @@
 import { useForm } from "react-hook-form";
+import { useNavigate } from "react-router-dom";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { MailCheck } from "lucide-react";
@@ -8,22 +9,28 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useForgotPassword } from "@/lib/auth";
+import { ssoRequiredProvider } from "@/lib/sso";
 
 const Schema = z.object({ email: z.string().email("Enter a valid email") });
 type Values = z.infer<typeof Schema>;
 
 export function ForgotPasswordPage() {
   const forgot = useForgotPassword();
+  const navigate = useNavigate();
   const form = useForm<Values>({
     resolver: zodResolver(Schema),
     defaultValues: { email: "" },
   });
 
   async function onSubmit(values: Values) {
-    // The backend always returns 202 — same status whether the email
-    // exists or not, so we don't leak which addresses are registered.
-    // The UI mirrors that opacity: success message regardless.
-    await forgot.mutateAsync(values.email).catch(() => undefined);
+    // The backend returns 202 whether the email exists or not, so we don't
+    // leak which addresses are registered, and the UI mirrors that opacity.
+    // An address on a domain that enforces SSO has no password to reset,
+    // registered or not, so take it there.
+    await forgot.mutateAsync(values.email).catch((err: unknown) => {
+      const provider = ssoRequiredProvider(err);
+      if (provider) navigate(`/sso/start/${encodeURIComponent(provider)}`);
+    });
   }
 
   if (forgot.isSuccess) {

@@ -236,9 +236,7 @@ class SsoConnection(SQLModel, table=True):
     """An org's company IdP (OIDC), one per org.
 
     The client secret is not here: the ``auth`` service holds the only copy.
-    Every column ships with the table, including ones no route reads yet
-    (``enforced``, ``break_glass_user_id``), because ``create_all`` never adds
-    a column to a table that already exists.
+    Deleting the break-glass user leaves ``enforced`` on with no one exempt.
     """
 
     __tablename__ = "sso_connection"

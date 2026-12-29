@@ -22,13 +22,14 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_users import BaseUserManager, FastAPIUsers, schemas
 from fastapi_users.authentication import (
     AuthenticationBackend,
@@ -36,6 +37,7 @@ from fastapi_users.authentication import (
     JWTStrategy,
 )
 from fastapi_users.db import SQLAlchemyUserDatabase
+from fastapi_users.exceptions import UserInactive, UserNotExists
 from fastapi_users.jwt import generate_jwt
 from httpx_oauth.clients.google import GoogleOAuth2
 from httpx_oauth.exceptions import HTTPXOAuthError
@@ -44,6 +46,11 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.core.db import get_session
 from hexgate_api.core.mailer import _redact_email, get_email_sender
+from hexgate_api.features.sso.enforcement import (
+    domain_provider,
+    enforcing_provider,
+    required_provider,
+)
 from hexgate_api.models import OAuthAccount, User
 from hexgate_api.settings import get_settings
 
@@ -184,6 +191,103 @@ class UserManager(BaseUserManager[User, str]):
         if (user.email, user.session_epoch) != read:
             raise HTTPException(status_code=409, detail="account changed, try again")
         return await super()._update(user, update_dict)
+
+    # --- Users who must sign in through their company's IdP -----------------
+    # Every way to a session, or to an account that could get one, that is not
+    # the IdP refuses them. Existing sessions are left to expire.
+
+    async def _refuse_if_sso_required(self, email: str, user: User | None) -> None:
+        """400 ``sso_required`` with the provider, for the page to start SSO."""
+        self._refuse(await required_provider(self.user_db.session, email, user))
+
+    @staticmethod
+    def _refuse(provider_id: str | None) -> None:
+        if provider_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"code": "sso_required", "provider_id": provider_id},
+            )
+
+    async def authenticate(self, credentials: OAuth2PasswordRequestForm) -> User | None:
+        """Password login. On an enforced domain, refused before the password is
+        checked. Elsewhere an SSO user is told so only once it is right: before,
+        the answer would tell anyone which addresses use SSO."""
+        # While SSO is off, spare every login the extra lookup.
+        if get_settings().sso_enabled:
+            email = credentials.username
+            holder = await self._find(self.get_by_email(email))
+            self._refuse(await enforcing_provider(self.user_db.session, email, holder))
+        user = await super().authenticate(credentials)
+        if user is not None:
+            await self._refuse_if_sso_required(user.email, user)
+        return user
+
+    async def request_password_reset(self, email: str, request: Request) -> None:
+        """Mail a reset link if this email has an account that may use one.
+
+        The answer never tells which addresses have an account, nor which of
+        them use SSO. On an enforced domain every address is refused alike, but
+        for the break-glass owner's; elsewhere an SSO user gets no mail and the answer of an unknown address.
+        """
+        user = await self._find(self.get_by_email(email))
+        self._refuse(await enforcing_provider(self.user_db.session, email, user))
+        if user is None or await required_provider(self.user_db.session, email, user):
+            return
+        try:
+            await self.forgot_password(user, request)
+        except UserInactive:
+            pass
+
+    async def update(
+        self,
+        user_update: schemas.BaseUserUpdate,
+        user: User,
+        safe: bool = False,
+        request: Request | None = None,
+    ) -> User:
+        """Nobody leaves an email on a verified domain. An SSO user moved to a
+        personal one would pass every check here and outlive a disable at the
+        IdP; anyone about to be removed from the org could take the record of
+        it to the new address, and join again by SSO with the old one."""
+        if user_update.email is not None and user_update.email != user.email:
+            self._refuse(await domain_provider(self.user_db.session, user))
+        return await super().update(user_update, user, safe=safe, request=request)
+
+    async def oauth_callback(
+        self,
+        oauth_name: str,
+        access_token: str,
+        account_id: str,
+        account_email: str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> User:
+        """Google sign-in, refused before it links or creates anything.
+
+        The browser is here by navigation, so it is sent on to the page that
+        starts SSO rather than shown a JSON error.
+        """
+        # The user fastapi-users is about to pick, looked up in its order.
+        user = await self._find(
+            self.get_by_oauth_account(oauth_name, account_id)
+        ) or await self._find(self.get_by_email(account_email))
+        email = account_email if user is None else user.email
+        provider_id = await required_provider(self.user_db.session, email, user)
+        if provider_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_303_SEE_OTHER,
+                headers={"location": f"{_dashboard_url()}/sso/start/{provider_id}"},
+            )
+        return await super().oauth_callback(
+            oauth_name, access_token, account_id, account_email, *args, **kwargs
+        )
+
+    @staticmethod
+    async def _find(lookup: Awaitable[User]) -> User | None:
+        try:
+            return await lookup
+        except UserNotExists:
+            return None
 
     async def on_after_register(
         self, user: User, request: Request | None = None

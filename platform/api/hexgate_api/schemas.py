@@ -159,6 +159,15 @@ class SsoConnectionPut(BaseModel):
     domains: list[str]
 
 
+class SsoConnectionPatch(BaseModel):
+    """``PATCH /v1/orgs/{org_id}/sso``: who must use SSO. An absent field is kept."""
+
+    enforced: Optional[bool] = None
+    # The owner still allowed a password login; null clears it and ends
+    # enforcement.
+    break_glass_user_id: Optional[str] = None
+
+
 class SsoDiscovered(BaseModel):
     """``GET /v1/auth/sso/discover``: the provider to start the sign-in with."""
 

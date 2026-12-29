@@ -20,7 +20,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ApiError } from "@/lib/api";
 import { useUser } from "@/lib/auth";
 import {
   useInvitations,
@@ -28,6 +27,7 @@ import {
   type InvitationRead,
 } from "@/lib/invites";
 import {
+  memberErrorMessage,
   useMembers,
   useRemoveMember,
   useUpdateMemberRole,
@@ -100,12 +100,12 @@ export function OrgMembersPage() {
       });
       toast.success(`${member.email} is now ${role}`);
     } catch (err) {
-      const detail = err instanceof ApiError ? String(err.message) : "";
-      const lastOwner = detail.toLowerCase().includes("last owner");
       toast.error(
-        lastOwner
-          ? "Can't demote the only owner — promote someone else first."
-          : `Could not update ${member.email}'s role.`,
+        memberErrorMessage(err, {
+          lastOwner:
+            "Can't demote the only owner — promote someone else first.",
+          fallback: `Could not update ${member.email}'s role.`,
+        }),
       );
     }
   }
@@ -119,12 +119,12 @@ export function OrgMembersPage() {
       });
       toast.success(`Removed ${member.email}`);
     } catch (err) {
-      const detail = err instanceof ApiError ? String(err.message) : "";
-      const lastOwner = detail.toLowerCase().includes("last owner");
       toast.error(
-        lastOwner
-          ? "Can't remove the only owner — promote someone else first."
-          : `Could not remove ${member.email}.`,
+        memberErrorMessage(err, {
+          lastOwner:
+            "Can't remove the only owner — promote someone else first.",
+          fallback: `Could not remove ${member.email}.`,
+        }),
       );
     } finally {
       setConfirmRemove(null);

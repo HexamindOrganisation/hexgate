@@ -44,6 +44,13 @@ export interface SsoConnectionPut {
   domains: string[];
 }
 
+/** Mirror of platform/api schemas.py:SsoConnectionPatch. An absent field is
+ * kept. */
+export interface SsoConnectionPatch {
+  enforced: boolean;
+  break_glass_user_id?: string | null;
+}
+
 function ssoKey(orgId: string) {
   return ["org-sso", orgId] as const;
 }
@@ -61,12 +68,22 @@ export function ssoErrorCode(err: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+/** The auth service is down, so the connection cannot be read; the platform
+ * still takes a change to who must use SSO. */
+export function isSsoAuthDown(err: unknown): boolean {
+  return ssoErrorCode(err) === "sso_auth_unavailable";
+}
+
 /** SSO is switched off on the platform: the 404 carries no ``code``. */
 export function isSsoOff(err: unknown): boolean {
   return (
     err instanceof ApiError && err.status === 404 && ssoErrorCode(err) === null
   );
 }
+
+/** Also shown by the form, before the server is asked. */
+export const BREAK_GLASS_REQUIRED =
+  "Choose the owner who can still sign in without SSO first.";
 
 const MESSAGES: Record<string, string> = {
   sso_not_configured:
@@ -82,6 +99,11 @@ const MESSAGES: Record<string, string> = {
     "The issuer was refused. It must match the one in your IdP's discovery document exactly, including any trailing slash.",
   sso_issuer_not_public:
     "The issuer and its endpoints must be public https addresses.",
+  sso_break_glass_required: BREAK_GLASS_REQUIRED,
+  sso_break_glass_not_owner:
+    "That person is no longer an owner. Choose another one.",
+  sso_break_glass_in_use:
+    "This owner can still sign in without SSO. Choose another one in the organization's single sign-on settings first.",
   sso_txt_not_found:
     "The TXT record was not found yet. DNS changes can take a while; try again.",
 };
@@ -115,7 +137,7 @@ export function ssoErrorMessage(err: unknown): string {
  * request the auth service got but whose answer was lost, so the change may
  * have gone through there. */
 export function ssoWriteErrorMessage(err: unknown): string {
-  if (ssoErrorCode(err) === "sso_auth_unavailable") {
+  if (isSsoAuthDown(err)) {
     return "The sign-in service did not confirm the change, so it may not have been applied. Try again shortly.";
   }
   return ssoErrorMessage(err);
@@ -130,7 +152,7 @@ function detailField(
   return typeof value === "string" ? value : null;
 }
 
-/** The provider a password login names when this user must use SSO. */
+/** The provider a password login or reset names when this user must use SSO. */
 export function ssoRequiredProvider(err: unknown): string | null {
   if (ssoErrorCode(err) !== "sso_required") return null;
   return detailField(err, "provider_id");
@@ -202,6 +224,26 @@ export function usePutSso(orgId: string) {
       return (await res.json()) as SsoConnection;
     },
     onSuccess: (conn) => qc.setQueryData(ssoKey(orgId), conn),
+    onError: (err) => refetchIfUnsure(qc, orgId, err),
+  });
+}
+
+/** Who must use SSO, and the owner exempt from it. The 204 has no body, and
+ * reading the connection back needs the auth service, which this must not. */
+export function usePatchSso(orgId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: SsoConnectionPatch): Promise<void> => {
+      await send(`/v1/orgs/${orgId}/sso`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+    },
+    onSuccess: (_, body) =>
+      qc.setQueryData<SsoConnection | null>(
+        ssoKey(orgId),
+        (conn) => conn && { ...conn, ...body },
+      ),
     onError: (err) => refetchIfUnsure(qc, orgId, err),
   });
 }

@@ -41,6 +41,11 @@ from hexgate_api.features.sso.domains import (
     route,
     verify_domain,
 )
+from hexgate_api.features.sso.enforcement import (
+    BreakGlassNotOwner,
+    BreakGlassRequired,
+    set_enforcement,
+)
 from hexgate_api.features.sso.exchange import ExchangeRefused, exchange
 from hexgate_api.features.sso.jwks import JwksCache, get_jwks
 from hexgate_api.features.sso.service import (
@@ -52,6 +57,7 @@ from hexgate_api.features.sso.service import (
 )
 from hexgate_api.models import OrganizationMember, User
 from hexgate_api.schemas import (
+    SsoConnectionPatch,
     SsoConnectionPut,
     SsoConnectionRead,
     SsoDiscovered,
@@ -159,6 +165,39 @@ async def api_put_sso(
     return await read_connection(session, conn, needs_secret=False)
 
 
+@router.patch(
+    "",
+    status_code=204,
+    dependencies=[Depends(require_org_owner), Depends(require_dashboard_origin)],
+)
+async def api_patch_sso(
+    org_id: str,
+    body: SsoConnectionPatch,
+    membership: tuple[User, OrganizationMember] = Depends(require_org_owner),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    """Require SSO on the verified domains, and name the owner exempt from it.
+
+    Never calls auth: with auth down, the
+    break-glass owner must still be able to turn enforcement off.
+    """
+    user, _ = membership
+    conn = await find_connection(session, org_id)
+    if conn is None:
+        raise _NO_CONNECTION
+    try:
+        await set_enforcement(session, conn, body, user.id)
+    except BreakGlassRequired:
+        raise HTTPException(
+            status_code=422, detail={"code": "sso_break_glass_required"}
+        ) from None
+    except BreakGlassNotOwner:
+        raise HTTPException(
+            status_code=422, detail={"code": "sso_break_glass_not_owner"}
+        ) from None
+    return Response(status_code=204)
+
+
 @router.delete(
     "",
     status_code=204,
@@ -227,7 +266,8 @@ async def api_sso_discover(
         raise HTTPException(status_code=422, detail="give email or provider_id")
     if email is not None:
         domain = email_domain(email)
-        provider_id = None if domain is None else await route(session, domain)
+        conn = None if domain is None else await route(session, domain)
+        provider_id = None if conn is None else conn.provider_id
     elif not await has_verified_domain(session, provider_id):
         provider_id = None
     if provider_id is None:

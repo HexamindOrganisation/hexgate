@@ -18,6 +18,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
+import { toast } from "sonner";
 
 import { OrgMembersPage } from "@/routes/OrgMembers";
 import { renderWithProviders } from "@/test/render";
@@ -149,6 +150,33 @@ describe("OrgMembersPage", () => {
     expect(screen.queryByText(/Pending invitations/i)).not.toBeInTheDocument();
     // Members table still renders so the user can see who's around.
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
+  });
+
+  it.each([
+    [{ code: "sso_break_glass_in_use" }, /can still sign in without SSO/],
+    ["cannot remove the last owner; promote another", /the only owner/],
+    ["something else", /Could not remove/],
+  ])("test_when_removal_refused_with_%j_then_says_why", async (detail, re) => {
+    stubFetch({
+      "/v1/orgs": [ORG_OWNER],
+      "/v1/users/me": OWNER_USER,
+      "/v1/orgs/org-1/members": MEMBERS,
+      "/v1/orgs/org-1/invites": [],
+    });
+    const base = vi.mocked(window.fetch).getMockImplementation()!;
+    vi.mocked(window.fetch).mockImplementation(async (input, init) =>
+      init?.method === "DELETE"
+        ? new Response(JSON.stringify({ detail }), { status: 409 })
+        : base(input, init),
+    );
+    const error = vi.spyOn(toast, "error");
+    renderPage("org-1");
+    const user = userEvent.setup();
+    await user.click(await screen.findByText("Remove"));
+    await user.click(screen.getByRole("button", { name: "Remove member" }));
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(re)),
+    );
   });
 
   it('"Invite member" opens the invite dialog with email + role fields', async () => {

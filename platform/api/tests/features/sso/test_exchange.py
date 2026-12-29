@@ -22,6 +22,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from fastapi_users.db import SQLAlchemyUserDatabase
 from fastapi_users.jwt import generate_jwt
+from fastapi_users.password import PasswordHelper
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
@@ -387,12 +388,16 @@ async def test_when_profile_change_in_flight_during_link_then_refused(
         read_before = await user_db.get_by_email("victim@acme.example")
         assert post(sso, handoff(email="victim@acme.example")).status_code == 204
 
-        change = UserUpdate(email="evil@x.example", password="squatter-pw-2")
+        # The password only: an email on a verified domain never changes.
+        change = UserUpdate(password="squatter-pw-2")
         with pytest.raises(HTTPException) as refusal:
             await UserManager(user_db).update(change, read_before, safe=True)
 
     assert refusal.value.status_code == 409
-    assert await _user(factory, "evil@x.example") is None
+    user = await _user(factory, "victim@acme.example")
+    assert not PasswordHelper().verify_and_update(
+        "squatter-pw-2", user.hashed_password
+    )[0]
 
 
 async def test_when_email_changed_before_link_locks_then_new_user_created(

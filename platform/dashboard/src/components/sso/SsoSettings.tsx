@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
+  isSsoAuthDown,
   isSsoOff,
   ssoErrorMessage,
   ssoWriteErrorMessage,
@@ -15,8 +16,10 @@ import {
   type SsoConnection,
 } from "@/lib/sso";
 import { SsoDomains } from "./SsoDomains";
+import { SsoEnforcement } from "./SsoEnforcement";
 import { SsoForm } from "./SsoForm";
 import { SsoSetupInfo } from "./SsoSetupInfo";
+import { SsoStopRequiring } from "./SsoStopRequiring";
 
 /** Changes when a save changes what the form shows, so it refills; a verify
  * refetch leaves it alone and keeps any edit in progress. */
@@ -63,6 +66,7 @@ export function SsoSettings({ orgId }: { orgId: string }) {
         <Alert variant="destructive">
           <AlertDescription>{ssoErrorMessage(query.error)}</AlertDescription>
         </Alert>
+        {isSsoAuthDown(query.error) && <SsoStopRequiring orgId={orgId} />}
       </Card>
     );
   }
@@ -107,6 +111,7 @@ export function SsoSettings({ orgId }: { orgId: string }) {
         onSaved={() => heading.current?.focus()}
       />
       {conn && <SsoDomains orgId={orgId} domains={conn.domains} />}
+      {conn && <SsoEnforcement orgId={orgId} conn={conn} />}
       {conn && (
         <div className="flex justify-end border-t pt-4">
           <Button

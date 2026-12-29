@@ -35,7 +35,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from hexgate_api.constants import ROLE_MEMBER
+from hexgate_api.constants import ROLE_MEMBER, SSO_ACCOUNT_PREFIX
 from hexgate_api.core.mailer import _redact_email
 from hexgate_api.features.members.service import join_unless_removed
 from hexgate_api.features.oauth.grants import revoke_user_logins
@@ -92,7 +92,7 @@ async def exchange(session: AsyncSession, jwks: JwksCache, token: str) -> User:
     if not await admits(session, handoff.provider_id, handoff.email):
         raise ExchangeRefused("sso_domain_not_allowed")
     # Plain values: a rollback before the retry expires the ORM row.
-    org_id, oauth_name = conn.org_id, f"sso:{conn.issuer_key}"
+    org_id, oauth_name = conn.org_id, SSO_ACCOUNT_PREFIX + conn.issuer_key
     # Two tabs exchanging for one identity's first sign-in race on the email, the link or the
     # membership; the loser finds what the winner wrote on its second pass.
     try:

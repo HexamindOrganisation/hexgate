@@ -25,7 +25,7 @@ import {
 import { ApiError } from "@/lib/api";
 import { useActive } from "@/lib/active";
 import { useUser } from "@/lib/auth";
-import { useLeaveOrg } from "@/lib/members";
+import { memberErrorMessage, useLeaveOrg } from "@/lib/members";
 import { ASSISTANT_MODES, useOrgs, useUpdateOrg } from "@/lib/orgs";
 
 const ASSISTANT_MODE_LABELS = {
@@ -153,12 +153,12 @@ export function OrgSettingsPage() {
       setActiveOrg(null);
       navigate("/orgs", { replace: true });
     } catch (err) {
-      const detail = err instanceof ApiError ? String(err.message) : "";
-      const lastOwner = detail.toLowerCase().includes("last owner");
       toast.error(
-        lastOwner
-          ? "You're the only owner — promote someone to owner before leaving."
-          : "Could not leave the organization.",
+        memberErrorMessage(err, {
+          lastOwner:
+            "You're the only owner — promote someone to owner before leaving.",
+          fallback: "Could not leave the organization.",
+        }),
       );
     } finally {
       setConfirmLeaveOpen(false);

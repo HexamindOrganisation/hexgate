@@ -251,12 +251,12 @@ def email_domain(email: str) -> str | None:
         return None
 
 
-async def route(session: AsyncSession, domain: str) -> str | None:
-    """The provider id of the connection that verified ``domain``, exactly
-    or else its longest verified parent; None when none has."""
+async def route(session: AsyncSession, domain: str) -> SsoConnection | None:
+    """The connection that verified ``domain``, exactly or else its longest
+    verified parent; None when none has."""
     candidates = _self_and_parents(domain)
     rows = await session.exec(
-        select(SsoDomain.domain, SsoConnection.provider_id)
+        select(SsoDomain.domain, SsoConnection)
         .join(SsoConnection, col(SsoConnection.id) == SsoDomain.connection_id)
         .where(
             col(SsoDomain.domain).in_(candidates),
@@ -286,4 +286,5 @@ async def admits(session: AsyncSession, provider_id: str, email: str) -> bool:
     """The email's domain routes to the connection ``provider_id`` names:
     admission and discover share one rule."""
     domain = email_domain(email)
-    return domain is not None and await route(session, domain) == provider_id
+    conn = None if domain is None else await route(session, domain)
+    return conn is not None and conn.provider_id == provider_id

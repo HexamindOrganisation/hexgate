@@ -18,6 +18,10 @@ router = APIRouter()
 
 logger = logging.getLogger("hexgate.platform.members")
 
+_BREAK_GLASS_IN_USE = HTTPException(
+    status_code=409, detail={"code": "sso_break_glass_in_use"}
+)
+
 
 def _member_read(member: OrganizationMember, user: User) -> MemberRead:
     """Shape the (membership, user) join into the wire row."""
@@ -56,7 +60,7 @@ async def api_update_member_role(
 ) -> MemberRead:
     """Promote / demote a member. Admin or owner role required.
 
-    Two service-layer refusals surface here as HTTP errors:
+    Three service-layer refusals surface here as HTTP errors:
 
       * ``RoleEscalationError`` → 403 — the caller (admin or owner)
         tried to assign a role above their own rank. Admins can't
@@ -65,11 +69,14 @@ async def api_update_member_role(
         on :func:`_can_invite_role`.
       * ``LastOwnerError`` → 409 — demoting the only owner would
         orphan the org. Catches self-demotion too via the owner count.
+      * ``BreakGlassInUseError`` → 409 ``sso_break_glass_in_use`` — the SSO
+        connection still names this owner as its break-glass user.
 
     Returns the updated row so the dashboard can re-render the badge
     without a follow-up GET.
     """
     from hexgate_api.features.members.service import (
+        BreakGlassInUseError,
         LastOwnerError,
         RoleEscalationError,
         change_member_role,
@@ -89,6 +96,8 @@ async def api_update_member_role(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except LastOwnerError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except BreakGlassInUseError:
+        raise _BREAK_GLASS_IN_USE from None
     if updated is None:
         raise HTTPException(status_code=404, detail="member not found")
 
@@ -112,11 +121,16 @@ async def api_remove_member(
     services still using them start failing at once — hence the log line and
     the dashboard's warning.
 
-    Refuses with 409 when the removal would leave the org with zero owners; a
+    Refuses with 409 when the removal would leave the org with zero owners, or
+    remove the SSO connection's break-glass owner; a
     refused removal revokes nothing. Returns 204 on success — the revoked
     count stays off the wire, since the audit trail lives on the rows.
     """
-    from hexgate_api.features.members.service import LastOwnerError, remove_member
+    from hexgate_api.features.members.service import (
+        BreakGlassInUseError,
+        LastOwnerError,
+        remove_member,
+    )
 
     caller, caller_member = membership
     try:
@@ -128,6 +142,8 @@ async def api_remove_member(
         )
     except LastOwnerError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except BreakGlassInUseError:
+        raise _BREAK_GLASS_IN_USE from None
     if not result.removed:
         raise HTTPException(status_code=404, detail="member not found")
     if result.revoked_key_count or result.ended_login_count:

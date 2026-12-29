@@ -236,7 +236,7 @@ async def revoke_owned_keys(
     projects. Returns how many this call actually revoked.
 
     Stamps in the caller's transaction and never commits, so a removal later
-    refused (``LastOwnerError``) doesn't kill the keys of someone who stays.
+    refused (last owner, break-glass owner) doesn't kill the keys of someone who stays.
 
     Keys with no recorded owner are untouched: they belong to a system path,
     not to whoever just left.
