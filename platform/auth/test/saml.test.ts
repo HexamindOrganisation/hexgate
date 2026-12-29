@@ -27,12 +27,18 @@ beforeAll(async () => {
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => app.close());
 
+/** Where a browser goes next. Only a real redirect takes it there: with any other status it shows a blank page. */
+function landing(res: Response) {
+  expect(res.status).toBe(302);
+  return res.headers.get("location");
+}
+
 /** One sign-in at the test IdP; returns the browser and where it landed. */
 async function samlSignIn(answer: Partial<Answer> = {}, providerId = ID, browser = new Browser()) {
   const { requestId, relayState } = await startSaml(browser, providerId);
   const SAMLResponse = samlResponse(providerId, { signer: idp, inResponseTo: requestId, ...answer });
   const res = await postAnswer(browser, providerId, { SAMLResponse, RelayState: relayState });
-  return { browser, SAMLResponse, relayState, landed: res.headers.get("location") };
+  return { browser, SAMLResponse, relayState, landed: landing(res) };
 }
 
 /** Refused: the one failure URL, no session, and one log line with the reason. */
@@ -87,7 +93,7 @@ test("test_when_idp_is_keycloak_then_signs_in", async () => {
       const page = await (await logInAtIdp(browser, providerId, name)).text();
       const field = (n: string) => page.match(new RegExp(`name="${n}" value="([^"]*)"`, "i"))![1].replaceAll("&#xa;", "").replaceAll("&#xd;", "");
       const res = await postAnswer(browser, providerId, { SAMLResponse: field("SAMLResponse"), RelayState: field("RelayState") });
-      expect(res.headers.get("location")).toBe(COMPLETE);
+      expect(landing(res)).toBe(COMPLETE);
       const claims = await handoffClaims(browser);
       expect(claims).toMatchObject({ idp_iss: IDP_ISSUER, email: `${name}@acme.example`, email_verified: false });
       subs.push(claims.idp_sub);
@@ -96,6 +102,18 @@ test("test_when_idp_is_keycloak_then_signs_in", async () => {
   } finally {
     await deleteIdpClient(spEntity(providerId));
   }
+});
+
+test("test_when_email_has_several_values_then_first_non_empty_one_used", async () => {
+  const { browser, landed } = await samlSignIn({ nameId: "p-many", email: ["", "First@Acme.example", "second@acme.example"] });
+  expect(landed).toBe(COMPLETE);
+  expect(await handoffClaims(browser)).toMatchObject({ idp_sub: "p-many", email: "first@acme.example" });
+});
+
+// platform-api refuses a domain the company has not verified, so a later value must not stand in for the first.
+test("test_when_first_email_is_on_another_domain_then_handoff_still_carries_it", async () => {
+  const { browser } = await samlSignIn({ nameId: "p-other", email: ["first@other.example", "second@acme.example"] });
+  expect((await handoffClaims(browser)).email).toBe("first@other.example");
 });
 
 test("test_when_idp_renames_user_then_next_handoff_carries_new_email", async () => {
@@ -134,6 +152,7 @@ test.each<[string, () => Partial<Answer>, string]>([
   ["to_no_request", () => ({ inResponseTo: undefined }), "unsolicited_response"],
   ["to_an_unknown_request", () => ({ inResponseTo: "_unknown" }), "Unknown or expired request ID"],
   ["with_an_email_name_id", () => ({ format: "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" }), "name_id_not_persistent"],
+  ["with_only_empty_emails", () => ({ email: ["", ""] }), "no_email_attribute"],
   ["with_no_email", () => ({ email: null }), "no_email_attribute"],
 ])("test_when_response_%s_then_refused", async (_, answer, reason) => {
   const logged = silenced();
@@ -148,7 +167,7 @@ test("test_when_assertion_changed_after_signing_then_refused", async () => {
   const signed = Buffer.from(samlResponse(ID, { signer: idp, inResponseTo: requestId }), "base64").toString();
   const SAMLResponse = Buffer.from(signed.replace("alice@", "owner@")).toString("base64");
   const res = await postAnswer(browser, ID, { SAMLResponse, RelayState: relayState });
-  await expectRefused(browser, res.headers.get("location"), logged, "Invalid SAML response");
+  await expectRefused(browser, landing(res), logged, "Invalid SAML response");
 });
 
 // Better Auth strips U+202F before it verifies; some Node versions (26, not 22)
@@ -160,7 +179,7 @@ test("test_when_body_decodes_two_ways_then_claims_are_the_verified_ones", async 
   const answer = samlResponse(ID, { signer: idp, inResponseTo: requestId, nameId: "p-signed", email: "signed@acme.example" });
   const SAMLResponse = `${answer.slice(0, 400)}\u202f${answer.slice(400)}`;
   const res = await postAnswer(browser, ID, { SAMLResponse, RelayState: relayState });
-  expect(res.headers.get("location")).toBe(COMPLETE);
+  expect(landing(res)).toBe(COMPLETE);
   expect(await handoffClaims(browser)).toMatchObject({ idp_iss: SAML_ISSUER, idp_sub: "p-signed", email: "signed@acme.example" });
 });
 
@@ -180,7 +199,7 @@ test.each<[string, (signed: string, forged: string) => string]>([
   const wrapped = wrap(signed, forged);
   expect(wrapped.match(/<saml:Assertion /g)).toHaveLength(2);
   const res = await postAnswer(browser, ID, { SAMLResponse: Buffer.from(wrapped).toString("base64"), RelayState: relayState });
-  await expectRefused(browser, res.headers.get("location"), logged, "contains 2 assertions");
+  await expectRefused(browser, landing(res), logged, "contains 2 assertions");
 });
 
 // ---- The answer belongs to the browser that asked ----
@@ -188,16 +207,16 @@ test.each<[string, (signed: string, forged: string) => string]>([
 test.each<[string, (relayState: string) => Record<string, string>]>([
   ["missing", () => ({})],
   ["mismatched", relayState => ({ RelayState: `${relayState}x` })],
-])("test_when_relay_state_%s_then_refused_and_cookie_dropped", async (_, sent) => {
+])("test_when_relay_state_%s_then_refused_and_open_sign_in_still_finishes", async (_, sent) => {
   const logged = silenced();
   const browser = new Browser();
   const { requestId, relayState } = await startSaml(browser, ID);
   const SAMLResponse = samlResponse(ID, { signer: idp, inResponseTo: requestId });
   const res = await postAnswer(browser, ID, { SAMLResponse, ...sent(relayState) });
-  await expectRefused(browser, res.headers.get("location"), logged, "relay_state_mismatch");
-  // The right RelayState comes too late: the refused post dropped the cookie.
+  await expectRefused(browser, landing(res), logged, "relay_state_mismatch");
+  // The refused post did not cancel the sign-in this browser has open.
   const late = await postAnswer(browser, ID, { SAMLResponse, RelayState: relayState });
-  expect(late.headers.get("location")).toBe(SSO_FAILED);
+  expect(landing(late)).toBe(COMPLETE);
 });
 
 test("test_when_attacker_answer_posted_in_victim_browser_then_victim_session_untouched", async () => {
@@ -208,7 +227,7 @@ test("test_when_attacker_answer_posted_in_victim_browser_then_victim_session_unt
   for (const withOwnSignInOpen of [false, true]) {
     if (withOwnSignInOpen) await startSaml(victim, ID);
     const res = await postAnswer(victim, ID, { SAMLResponse, RelayState: attacker.relayState });
-    expect(res.headers.get("location")).toBe(SSO_FAILED);
+    expect(landing(res)).toBe(SSO_FAILED);
     expect(await handoffClaims(victim)).toMatchObject({ idp_sub: "p-victim", email: "victim@acme.example" });
   }
 });
@@ -218,7 +237,7 @@ test("test_when_answer_posted_twice_then_second_refused", async () => {
   const { browser, SAMLResponse, relayState, landed } = await samlSignIn();
   expect(landed).toBe(COMPLETE);
   const again = await postAnswer(browser, ID, { SAMLResponse, RelayState: relayState });
-  expect(again.headers.get("location")).toBe(SSO_FAILED);
+  expect(landing(again)).toBe(SSO_FAILED);
 });
 
 // Past the cookie: a stolen answer in a sign-in the thief really started.
@@ -228,7 +247,7 @@ test("test_when_used_answer_posted_in_a_new_sign_in_then_refused", async () => {
   const thief = new Browser();
   const { relayState } = await startSaml(thief, ID);
   const res = await postAnswer(thief, ID, { SAMLResponse, RelayState: relayState });
-  await expectRefused(thief, res.headers.get("location"), logged, "Unknown or expired request ID");
+  await expectRefused(thief, landing(res), logged, "Unknown or expired request ID");
 });
 
 test("test_relay_state_cookie_attributes", async () => {
@@ -237,6 +256,39 @@ test("test_relay_state_cookie_attributes", async () => {
   expect(cookie).toMatch(/; HttpOnly/);
   expect(cookie).toMatch(/; Secure/);
   expect(cookie).toMatch(/; SameSite=None/i);
+  expect(cookie).toMatch(/; Max-Age=600;/);
+});
+
+// The clock moves for the service too: it runs in this process.
+test.each<[string, number, string]>([["9_minutes", 9, COMPLETE], ["11_minutes", 11, SSO_FAILED]])(
+  "test_when_person_spends_%s_at_the_idp_then_lands_as_expected", async (_, minutes, landed) => {
+    silenced();
+    const browser = new Browser();
+    const { requestId, relayState } = await startSaml(browser, ID);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + minutes * 60_000 });
+    try {
+      const SAMLResponse = samlResponse(ID, { signer: idp, inResponseTo: requestId });
+      expect(landing(await postAnswer(browser, ID, { SAMLResponse, RelayState: relayState }))).toBe(landed);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+test("test_when_provider_deleted_during_sign_in_then_refused", async () => {
+  await internal("PUT", "sso_gone", samlProvider([idp.cert]));
+  const logged = silenced();
+  const browser = new Browser();
+  const { requestId, relayState } = await startSaml(browser, "sso_gone");
+  await internal("DELETE", "sso_gone");
+  const res = await postAnswer(browser, "sso_gone", { SAMLResponse: samlResponse("sso_gone", { signer: idp, inResponseTo: requestId }), RelayState: relayState });
+  await expectRefused(browser, landing(res), logged, "No SAML provider found");
+});
+
+test("test_when_post_has_no_answer_then_refused", async () => {
+  const logged = silenced();
+  const browser = new Browser();
+  const { relayState } = await startSaml(browser, ID);
+  await expectRefused(browser, landing(await postAnswer(browser, ID, { RelayState: relayState })), logged, "SAMLResponse");
 });
 
 test("test_when_provider_is_oidc_then_saml_answer_refused", async () => {
@@ -245,10 +297,25 @@ test("test_when_provider_is_oidc_then_saml_answer_refused", async () => {
   const browser = new Browser();
   const { relayState, requestId } = await startSaml(browser, ID);
   const res = await postAnswer(browser, "sso_oidc", { SAMLResponse: samlResponse("sso_oidc", { signer: idp, inResponseTo: requestId }), RelayState: relayState });
-  expect(res.headers.get("location")).toBe(SSO_FAILED);
+  expect(landing(res)).toBe(SSO_FAILED);
 });
 
 // ---- Internal PUT ----
+
+// Each reads as a certificate, and would fail every sign-in if stored.
+test.each<[string, () => string]>([
+  ["a_bundle_of_two", () => idp.cert + next.cert],
+  ["text_before_the_pem", () => `subject=CN = idp\n${idp.cert}`],
+  ["text_after_the_pem", () => `${idp.cert}expires soon\n`],
+])("test_when_certificate_entry_is_%s_then_400", async (_, entry) => {
+  expect((await internal("PUT", "sso_badpem", samlProvider([idp.cert, entry()]))).status).toBe(400);
+});
+
+test("test_when_certificate_has_crlf_and_blank_lines_then_signs_in", async () => {
+  const cert = `\r\n${idp.cert.replaceAll("\n", "\r\n")}\r\n`;
+  expect((await internal("PUT", "sso_crlf", samlProvider([cert]))).status).toBe(204);
+  expect((await samlSignIn({}, "sso_crlf")).landed).toBe(COMPLETE);
+});
 
 test.each<[string, Record<string, unknown>]>([
   ["no_certificates", { certificates: [] }],
@@ -257,6 +324,8 @@ test.each<[string, Record<string, unknown>]>([
   ["no_entry_point", { entryPoint: undefined }],
   ["a_javascript_entry_point", { entryPoint: "javascript:alert(1)//https://idp.saml.example/sso" }],
   ["an_http_entry_point", { entryPoint: "http://idp.saml.example/sso" }],
+  ["an_entry_point_with_a_trailing_space", { entryPoint: "https://idp.saml.example/sso " }],
+  ["an_entry_point_with_a_fragment", { entryPoint: "https://idp.saml.example/sso#login" }],
   ["an_entry_point_that_is_no_url", { entryPoint: "idp.saml.example/sso" }],
   ["no_issuer", { issuer: "" }],
   ["an_unknown_protocol", { protocol: "ldap" }],

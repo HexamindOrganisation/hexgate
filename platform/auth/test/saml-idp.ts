@@ -47,8 +47,8 @@ export interface Answer {
   issuer?: string;
   nameId?: string;
   format?: string;
-  /** null: no email attribute. */
-  email?: string | null;
+  /** null: no email attribute. Several: one attribute with several values. */
+  email?: string | string[] | null;
   audience?: string;
   recipient?: string;
   destination?: string;
@@ -77,7 +77,7 @@ export function samlResponse(providerId: string, a: Answer): string {
     `<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData Recipient="${a.recipient ?? acsUrl(providerId)}" NotOnOrAfter="${at(a.expires ?? 5)}"${answers}/></saml:SubjectConfirmation></saml:Subject>` +
     `<saml:Conditions${until}><saml:AudienceRestriction><saml:Audience>${a.audience ?? spEntity(providerId)}</saml:Audience></saml:AudienceRestriction></saml:Conditions>` +
     `<saml:AuthnStatement AuthnInstant="${at(0)}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>` +
-    (email === null ? "" : `<saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>${email}</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>`) +
+    (email === null ? "" : `<saml:AttributeStatement><saml:Attribute Name="email">${[email].flat().map(value => `<saml:AttributeValue>${value}</saml:AttributeValue>`).join("")}</saml:Attribute></saml:AttributeStatement>`) +
     `</saml:Assertion></samlp:Response>`;
   if (a.sign === "none") return Buffer.from(xml).toString("base64");
   const signed = samlify.SamlLib.constructSAMLSignature({

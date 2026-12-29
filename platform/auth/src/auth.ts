@@ -31,6 +31,9 @@ export function createAuth(options: AuthOptions) {
     console.error("sso callback failed:", describeFailure(ctx.params?.providerId, query));
     return ctx.redirect(ssoFailed);
   };
+  // How long a person may take at the IdP: Better Auth's limit for OIDC. Its
+  // SAML defaults, one for the cookie and one for the request, are 5 minutes.
+  const signInSeconds = 600;
   return betterAuth({
     baseURL: dashboardOrigin,
     basePath: "/api/auth",
@@ -60,7 +63,7 @@ export function createAuth(options: AuthOptions) {
     },
     advanced: {
       // A SAML IdP answers with a cross-site post, which carries no Lax cookie.
-      cookies: { relay_state: { attributes: { sameSite: "none", secure: true, httpOnly: true } } },
+      cookies: { relay_state: { attributes: { sameSite: "none", secure: true, httpOnly: true, maxAge: signInSeconds } } },
     },
     user: {
       validateUserInfo: async ({ source }) => (source.method === "sso-saml" ? readAssertion(source.sso?.profile) : undefined),
@@ -77,7 +80,7 @@ export function createAuth(options: AuthOptions) {
     },
     plugins: [
       // platform-api owns domains and writes providers through the adapter.
-      sso({ providersLimit: 0, domainVerification: { enabled: false }, saml: { requireTimestamps: true } }),
+      sso({ providersLimit: 0, domainVerification: { enabled: false }, saml: { requireTimestamps: true, requestTTL: signInSeconds * 1000 } }),
       // No audience here: only the hand-off sets one, so no other JWT carries it.
       jwt({ jwks: { keyPairConfig: { alg: "EdDSA" } } }),
     ],
@@ -94,7 +97,11 @@ export function createAuth(options: AuthOptions) {
         if (ctx.path !== CALLBACK_ROUTE && ctx.path !== ACS_ROUTE) return;
         const { returned } = ctx.context;
         const query = ctx.path === ACS_ROUTE ? samlFailure(returned) : errorRedirectQuery(returned);
-        if (query) throw failSignIn(ctx, query);
+        if (!query) return;
+        failSignIn(ctx, query);
+        // Thrown, the redirect would keep the refusal's own status (a 404, say) and
+        // show a blank page. failSignIn has replaced the Location Better Auth set.
+        return new Response(null, { status: 302 });
       }),
     },
   });

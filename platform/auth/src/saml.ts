@@ -4,7 +4,6 @@
 // by a permanent id. Better Auth checks the rest (assertion signature,
 // audience, recipient, times, the request it answers, replay).
 import type { GenericEndpointContext } from "better-auth";
-import { expireCookie } from "better-auth/cookies";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { X509Certificate } from "node:crypto";
 import samlify from "samlify";
@@ -27,20 +26,25 @@ export interface SamlInput {
   domain: string;
 }
 
+/** Exactly one PEM block. X509Certificate reads the first and ignores the rest, which samlify then fails on at every sign-in. */
+const ONE_PEM = /^\s*-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*$/;
+
 function isCertificate(value: unknown): boolean {
   try {
-    return typeof value === "string" && new X509Certificate(value) !== null;
+    return typeof value === "string" && ONE_PEM.test(value) && new X509Certificate(value) !== null;
   } catch {
     return false;
   }
 }
 
-const isHttpsUrl = (value: unknown) => typeof value === "string" && URL.canParse(value) && new URL(value).protocol === "https:";
+/** samlify appends the request to this URL as text, so whitespace the parser would drop, or a fragment, breaks every sign-in. */
+const isSignInUrl = (value: unknown) =>
+  typeof value === "string" && !/[\s#]/.test(value) && URL.canParse(value) && new URL(value).protocol === "https:";
 
 export function isSamlInput(b: Record<string, unknown>): b is Record<string, unknown> & SamlInput {
   const { certificates } = b;
   return (
-    [b.issuer, b.domain].every(v => typeof v === "string" && v) && isHttpsUrl(b.entryPoint) &&
+    [b.issuer, b.domain].every(v => typeof v === "string" && v) && isSignInUrl(b.entryPoint) &&
     Array.isArray(certificates) && certificates.length > 0 && certificates.every(isCertificate)
   );
 }
@@ -104,15 +108,15 @@ export function hardenSignatureChecks() {
  * Whether this browser started the sign-in the answer belongs to. Better Auth
  * skips this check for SAML, since the IdP's post is cross-site; without it,
  * anyone could make a visitor's browser post their own answer and sign the
- * visitor in as them. auth.ts lets the cookie travel cross-site for this.
+ * visitor in as them. auth.ts lets the cookie travel cross-site for this. A
+ * refusal keeps the cookie: it may belong to a sign-in still open in this
+ * browser, which a stray post must not cancel.
  */
 export async function startedHere(ctx: GenericEndpointContext): Promise<boolean> {
   const cookie = ctx.context.createAuthCookie("relay_state");
   const started = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
   const relayState: unknown = ctx.body?.RelayState;
-  if (typeof relayState === "string" && relayState && relayState === started) return true;
-  expireCookie(ctx, cookie);
-  return false;
+  return typeof relayState === "string" && relayState !== "" && relayState === started;
 }
 
 /**
@@ -120,7 +124,8 @@ export async function startedHere(ctx: GenericEndpointContext): Promise<boolean>
  * once Better Auth has verified it, or refuses. A NameID that is not
  * persistent (an email, a login) can pass to another person, who would then
  * get this one's Hexgate user. The email comes from the `email` attribute
- * alone, and SAML has no standard way to say it is verified, so it never is.
+ * alone, the first value if there are several, and SAML has no standard way to
+ * say it is verified, so it never is.
  */
 export function readAssertion(profile: Record<string, unknown> | undefined): { error: string } | undefined {
   const request = samlRequest.getStore();
@@ -133,7 +138,7 @@ export function readAssertion(profile: Record<string, unknown> | undefined): { e
   ]);
   if (typeof iss !== "string" || typeof sub !== "string" || !sub) return { error: "no_issuer_or_name_id" };
   if (format !== PERSISTENT) return { error: "name_id_not_persistent" };
-  const email = profile?.email;
+  const [email] = [profile?.email].flat(); // samlify has dropped empty values
   if (typeof email !== "string" || !email) return { error: "no_email_attribute" };
   request.claims = { idpIss: iss, idpSub: sub, idpEmail: email.toLowerCase(), idpEmailVerified: false };
 }
