@@ -56,9 +56,10 @@ export function FileTree({
   selected: string | null;
   onSelect: (name: string) => void;
   onNewFile: (name: string) => void;
-  /** Notify the page a stored file is gone, so it can drop any open tab/buffer
-   * for it (else a phantom tab's Save would re-create the file). */
-  onDeleted?: (name: string) => void;
+  /** A stored file deleted from the tree, with the content it had: the page
+   * drops its tab and buffer (else a phantom tab's Save would re-create the
+   * file), says so, and offers to put it back. */
+  onDeleted?: (name: string, stored: string) => void;
   onAddFolder: (prefix: string) => void;
   onRemoveFolder: (prefix: string) => void;
   /** Rename or move a stored file. Move = a rename with a new path prefix. */
@@ -131,15 +132,14 @@ export function FileTree({
   }
 
   function remove(name: string) {
+    // As listed at the click: the tree offers to delete only listed files.
+    const stored = files.find((f) => f.name === name)!.content;
     del.mutate(name, {
       onError: (e) =>
         toast.error(
           e instanceof ApiError ? e.message : `Could not delete ${name}`,
         ),
-      onSuccess: () => {
-        onDeleted?.(name);
-        toast.success(`Deleted ${name}`);
-      },
+      onSuccess: () => onDeleted?.(name, stored),
     });
   }
 

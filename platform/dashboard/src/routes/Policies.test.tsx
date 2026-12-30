@@ -16,13 +16,14 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { toast } from "sonner";
+import { toast, Toaster } from "sonner";
 
 import { PoliciesPage } from "./Policies";
 import { useActive } from "@/lib/active";
 import { FULL_BLEED_PAGE } from "@/lib/layout";
 import { useUi } from "@/lib/ui";
 import { resetAssistant } from "@/lib/assistant";
+import { clearPendingDeletes } from "@/lib/pending_deletes";
 import { makeQueryClient, renderWithProviders } from "@/test/render";
 import { sseResponse } from "@/test/sse";
 
@@ -115,6 +116,13 @@ function stubFetch(routes: Record<string, unknown>): void {
     },
   );
 }
+
+afterEach(() => {
+  clearPendingDeletes();
+  act(() => {
+    toast.dismiss();
+  });
+});
 
 describe("PoliciesPage", () => {
   beforeEach(() => {
@@ -303,6 +311,394 @@ describe("PoliciesPage", () => {
     await waitFor(() =>
       expect(screen.queryByTitle("caps.yaml")).not.toBeInTheDocument(),
     );
+  });
+
+  describe("undoing a delete from the tree", () => {
+    const NOTES = "tools: { b: { mode: allow } }\n";
+    const STORED_NOTES = { ...file("notes.yaml", NOTES), text_hash: "h1" };
+
+    /** The base project plus notes.yaml, which nothing imports, with a
+     * DELETE that removes it and a PUT that answers as `put` says; the PUT
+     * bodies are kept. */
+    function stubNotes(put: () => Response) {
+      const routes = baseRoutes();
+      const key = `/v1/projects/${PID}/policy-files`;
+      routes[key] = [...(routes[key] as unknown[]), STORED_NOTES];
+      // A second project, empty, to switch to.
+      routes["/v1/orgs/org-a/projects"] = [
+        { id: PID, name: "proj-1", org_id: ORG.id },
+        { id: "proj-2", name: "proj-2", org_id: ORG.id },
+      ];
+      routes["/v1/projects/proj-2/policy-files"] = [];
+      const puts: unknown[] = [];
+      vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+        const path = (
+          typeof input === "string" ? input : input.toString()
+        ).split("?")[0];
+        if (path.startsWith(`${key}/`) && init?.method === "DELETE") {
+          const name = path.slice(key.length + 1);
+          routes[key] = (routes[key] as { name: string }[]).filter(
+            (f) => f.name !== name,
+          );
+          return new Response(null, { status: 204 });
+        }
+        if (path === `${key}/notes.yaml` && init?.method === "PUT") {
+          puts.push(JSON.parse(init.body as string));
+          const res = put();
+          // Created again: listed again, as the server answered.
+          if (res.ok) {
+            routes[key] = [
+              ...(routes[key] as unknown[]),
+              await res.clone().json(),
+            ];
+          }
+          return res;
+        }
+        if (path in routes) return Response.json(routes[path]);
+        return new Response("not found", { status: 404 });
+      });
+      return puts;
+    }
+
+    it("puts the file back as it was stored, and its draft in the editor", async () => {
+      const puts = stubNotes(() => Response.json(STORED_NOTES));
+      renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByText("notes.yaml"));
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(NOTES));
+      fireEvent.change(editor, { target: { value: NOTES + "# mine\n" } });
+
+      await userEvent.click(screen.getByTitle("Delete notes.yaml"));
+      expect(await screen.findByText("Deleted notes.yaml")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.queryByText("notes.yaml")).not.toBeInTheDocument(),
+      );
+
+      await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+      // Created again from its stored content, only if no file took the name.
+      await waitFor(() =>
+        expect(puts).toEqual([{ content: NOTES, if_absent: true }]),
+      );
+      expect(
+        await screen.findByText("Restored notes.yaml"),
+      ).toBeInTheDocument();
+      // Its tab back, the draft over it, still unsaved.
+      expect(await screen.findByLabelText("policy editor")).toHaveValue(
+        NOTES + "# mine\n",
+      );
+      expect(screen.getByText(/unsaved changes/i)).toBeInTheDocument();
+      // Written against what is stored again: nothing to reconcile.
+      expect(
+        screen.queryByText("Changed since you started editing"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps a draft flagged that was behind the stored file", async () => {
+      // Put back, the file's hash is not the one the draft was written
+      // against: the stored file had moved on under the draft.
+      stubNotes(() => Response.json({ ...STORED_NOTES, text_hash: "h2" }));
+      renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByText("notes.yaml"));
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(NOTES));
+      fireEvent.change(editor, { target: { value: NOTES + "# mine\n" } });
+      await userEvent.click(screen.getByTitle("Delete notes.yaml"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Undo" }),
+      );
+      expect(
+        await screen.findByText("Changed since you started editing"),
+      ).toBeInTheDocument();
+    });
+
+    it("leaves alone a new file of that name opened since", async () => {
+      stubNotes(() => Response.json(STORED_NOTES));
+      renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByText("notes.yaml"));
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(NOTES));
+      fireEvent.change(editor, { target: { value: NOTES + "# mine\n" } });
+      await userEvent.click(screen.getByTitle("Delete notes.yaml"));
+      const undo = await screen.findByRole("button", { name: "Undo" });
+
+      // A new notes.yaml, not saved, with its own text.
+      fireEvent.click(screen.getByRole("button", { name: /new file/i }));
+      const input = screen.getByPlaceholderText(/e\.g\./i);
+      fireEvent.change(input, { target: { value: "notes.yaml" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      const fresh = await screen.findByLabelText("policy editor");
+      fireEvent.change(fresh, { target: { value: "# new\n" } });
+
+      await userEvent.click(undo);
+      expect(
+        await screen.findByText("Restored notes.yaml"),
+      ).toBeInTheDocument();
+      // The new text stays, in its one tab, and across a tab switch.
+      expect(screen.getByLabelText("policy editor")).toHaveValue("# new\n");
+      expect(screen.getAllByTitle("notes.yaml")).toHaveLength(1);
+      await userEvent.click(screen.getByText("policy.yaml"));
+      await userEvent.click(screen.getByTitle("notes.yaml"));
+      expect(await screen.findByLabelText("policy editor")).toHaveValue(
+        "# new\n",
+      );
+    });
+
+    it("puts back a file never opened, with no tab and no draft", async () => {
+      const puts = stubNotes(() => Response.json(STORED_NOTES));
+      renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByTitle("Delete notes.yaml"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Undo" }),
+      );
+      expect(
+        await screen.findByText("Restored notes.yaml"),
+      ).toBeInTheDocument();
+      expect(puts).toEqual([{ content: NOTES, if_absent: true }]);
+      // Listed again, but no tab opened for it, nothing unsaved.
+      expect(await screen.findByText("notes.yaml")).toBeInTheDocument();
+      expect(screen.queryByTitle("notes.yaml")).not.toBeInTheDocument();
+      expect(screen.queryByText(/unsaved changes/i)).toBeNull();
+    });
+
+    it("hides the toast on another project, and shows it again on coming back", async () => {
+      const puts = stubNotes(() => Response.json(STORED_NOTES));
+      renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByTitle("Delete notes.yaml"));
+      expect(await screen.findByText("Deleted notes.yaml")).toBeInTheDocument();
+      act(() => {
+        useActive.setState({ activeOrgId: ORG.id, activeProjectId: "proj-2" });
+      });
+      await waitFor(() =>
+        expect(
+          screen.queryByText("Deleted notes.yaml"),
+        ).not.toBeInTheDocument(),
+      );
+      act(() => {
+        useActive.setState({ activeOrgId: ORG.id, activeProjectId: PID });
+      });
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Undo" }),
+      );
+      expect(
+        await screen.findByText("Restored notes.yaml"),
+      ).toBeInTheDocument();
+      expect(puts).toEqual([{ content: NOTES, if_absent: true }]);
+    });
+
+    it("shows the toast again on coming back to the page, the draft still put back", async () => {
+      stubNotes(() => Response.json(STORED_NOTES));
+      const page = renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByText("notes.yaml"));
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(NOTES));
+      fireEvent.change(editor, { target: { value: NOTES + "# mine\n" } });
+      await userEvent.click(screen.getByTitle("Delete notes.yaml"));
+      expect(await screen.findByText("Deleted notes.yaml")).toBeInTheDocument();
+
+      // Leaving Policies: the toast goes, the delete is kept.
+      page.rerender(
+        <>
+          {null}
+          <Toaster />
+        </>,
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByText("Deleted notes.yaml"),
+        ).not.toBeInTheDocument(),
+      );
+      page.rerender(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Undo" }),
+      );
+      expect(await screen.findByLabelText("policy editor")).toHaveValue(
+        NOTES + "# mine\n",
+      );
+      expect(screen.getByText(/unsaved changes/i)).toBeInTheDocument();
+    });
+
+    it("opens nothing on the project switched to while an undo runs", async () => {
+      let answer: (r: Response) => void = () => {};
+      const held = new Promise<Response>((r) => (answer = r));
+      const puts = stubNotes(() => {
+        throw new Error("answered below");
+      });
+      const fetchMock = vi.mocked(window.fetch);
+      const stubbed = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) =>
+        init?.method === "PUT" ? held : stubbed(input, init),
+      );
+      renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByText("notes.yaml"));
+      const editor = await screen.findByLabelText("policy editor");
+      await waitFor(() => expect(editor).toHaveValue(NOTES));
+      fireEvent.change(editor, { target: { value: NOTES + "# mine\n" } });
+      await userEvent.click(screen.getByTitle("Delete notes.yaml"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Undo" }),
+      );
+      act(() => {
+        useActive.setState({ activeOrgId: ORG.id, activeProjectId: "proj-2" });
+      });
+      await act(async () => {
+        answer(Response.json(STORED_NOTES));
+      });
+      expect(
+        await screen.findByText("Restored notes.yaml"),
+      ).toBeInTheDocument();
+      expect(puts).toEqual([]);
+      // Its tab and its draft belong to the other project: none here.
+      expect(screen.queryByTitle("notes.yaml")).not.toBeInTheDocument();
+      expect(screen.queryByText(/unsaved changes/i)).toBeNull();
+    });
+
+    it("shows one toast per delete, each once", async () => {
+      stubNotes(() => Response.json(STORED_NOTES));
+      renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByTitle("Delete notes.yaml"));
+      await screen.findByText("Deleted notes.yaml");
+      await userEvent.click(screen.getByTitle("Delete caps.yaml"));
+      await screen.findByText("Deleted caps.yaml");
+      expect(screen.getAllByText("Deleted notes.yaml")).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(2);
+    });
+
+    it("forgets a delete whose toast is closed", async () => {
+      stubNotes(() => Response.json(file("notes.yaml", NOTES)));
+      const page = renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByTitle("Delete notes.yaml"));
+      await screen.findByText("Deleted notes.yaml");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Close toast" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByText("Deleted notes.yaml"),
+        ).not.toBeInTheDocument(),
+      );
+      // Not shown again on coming back.
+      page.rerender(
+        <>
+          {null}
+          <Toaster />
+        </>,
+      );
+      page.rerender(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await waitFor(() =>
+        expect(screen.getByText("active")).toBeInTheDocument(),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByText("Deleted notes.yaml")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      [
+        "the server's message",
+        () => Response.json({ detail: "storage is down" }, { status: 500 }),
+        "storage is down",
+      ],
+      [
+        "that it could not, when the server can't be reached",
+        () => {
+          throw new TypeError("offline");
+        },
+        "Could not restore notes.yaml",
+      ],
+    ])("says %s when the undo fails", async (_what, put, message) => {
+      stubNotes(put);
+      renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByTitle("Delete notes.yaml"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Undo" }),
+      );
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      // Still deleted: Undo is offered again.
+      expect(
+        await screen.findByRole("button", { name: "Undo" }),
+      ).toBeInTheDocument();
+    });
+
+    it("overwrites nothing when a file took the name since", async () => {
+      const puts = stubNotes(() =>
+        Response.json({ detail: { code: "stale" } }, { status: 409 }),
+      );
+      renderWithProviders(
+        <>
+          <PoliciesPage />
+          <Toaster />
+        </>,
+      );
+      await userEvent.click(await screen.findByTitle("Delete notes.yaml"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Undo" }),
+      );
+      expect(
+        await screen.findByText(
+          "notes.yaml was created again since: not restored, nothing overwritten",
+        ),
+      ).toBeInTheDocument();
+      expect(puts).toHaveLength(1);
+    });
   });
 
   it("resets editor tabs when the active project changes", async () => {

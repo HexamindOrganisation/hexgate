@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bot, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -15,7 +15,15 @@ import {
   useRefetchOnChange,
   useRenameFile,
   useResolvedPolicy,
+  useRestoreFile,
+  isStaleWrite,
 } from "@/lib/policy_files";
+import {
+  addPendingDelete,
+  forgetPendingDelete,
+  usePendingDeletes,
+  type PendingDelete,
+} from "@/lib/pending_deletes";
 import {
   lastChangeTo,
   shownChange,
@@ -273,6 +281,130 @@ export function PoliciesPage() {
   const onRebase = useCallback((key: string, hash: string) => {
     setBases((prev) => ({ ...prev, [key]: hash }));
   }, []);
+
+  // A file deleted from the tree can be put back as it was, until its toast
+  // is closed: the stored file again, and its draft in the editor over it.
+  // Safe for the agents: the server deletes no file another still imports,
+  // so it took part in no enforced policy. The deletes are kept outside the
+  // page (lib/pending_deletes): leaving Policies, or the project, hides their
+  // toasts, and coming back shows them again.
+
+  // The project shown now, for an undo that ends after a switch.
+  const projectRef = useRef(projectId);
+  useEffect(() => {
+    projectRef.current = projectId;
+  }, [projectId]);
+
+  const onTreeDeleted = useCallback(
+    (name: string, stored: string) => {
+      const wasActive = active === name;
+      addPendingDelete({
+        // The tree deletes only within a project, as the rename does.
+        projectId: projectId as string,
+        name,
+        stored,
+        draft:
+          name in drafts
+            ? { text: drafts[name], base: bases[name] }
+            : undefined,
+        // Its tab, or the file shown with no tab open.
+        wasOpen: openTabs.includes(name) || wasActive,
+        wasActive,
+      });
+      onFileDeleted(name);
+    },
+    [drafts, bases, openTabs, active, projectId, onFileDeleted],
+  );
+
+  const { mutate: restoreFile } = useRestoreFile();
+  const undo = useCallback(
+    (p: PendingDelete) => {
+      // Gone from the list at once, so it isn't shown again while it runs.
+      forgetPendingDelete(p.id);
+      restoreFile(
+        { projectId: p.projectId, name: p.name, content: p.stored },
+        {
+          onSuccess: () => {
+            toast.success(`Restored ${p.name}`);
+            if (projectRef.current !== p.projectId) return;
+            // A draft of a new file of that name, opened since, stays: it is
+            // the newer work, and its null base flags the file stored again.
+            const draft = p.draft;
+            if (draft !== undefined) {
+              setDrafts((prev) =>
+                p.name in prev ? prev : { ...prev, [p.name]: draft.text },
+              );
+              setBases((prev) =>
+                p.name in prev ? prev : { ...prev, [p.name]: draft.base },
+              );
+            }
+            if (p.wasOpen) {
+              setOpenTabs((prev) =>
+                prev.includes(p.name)
+                  ? prev
+                  : [...prev, p.name].slice(-MAX_TABS),
+              );
+            }
+            if (p.wasActive) setSelection(p.name);
+          },
+          onError: (e) => {
+            if (isStaleWrite(e)) {
+              toast.error(
+                `${p.name} was created again since: not restored, nothing overwritten`,
+              );
+              return;
+            }
+            toast.error(
+              e instanceof ApiError ? e.message : `Could not restore ${p.name}`,
+            );
+            // Still deleted: Undo can be tried again.
+            addPendingDelete(p);
+          },
+        },
+      );
+    },
+    [restoreFile],
+  );
+
+  // One toast per delete this project can still undo, while the page shows
+  // it. Closing one forgets its delete; hiding them here, on leaving the page
+  // or the project, does not.
+  const pending = usePendingDeletes(projectId);
+  // The toast shown for each pending delete: a new id each time it is shown,
+  // since sonner keeps a hidden toast's id as closed for a while.
+  const shownToasts = useRef(new Map<string, string>());
+  const hiding = useRef(new Set<string>());
+  const showCount = useRef(0);
+  useEffect(() => {
+    for (const p of pending) {
+      if (shownToasts.current.has(p.id)) continue;
+      showCount.current += 1;
+      const toastId = `${p.id}-${showCount.current}`;
+      shownToasts.current.set(p.id, toastId);
+      toast(`Deleted ${p.name}`, {
+        id: toastId,
+        duration: Infinity,
+        closeButton: true,
+        action: { label: "Undo", onClick: () => undo(p) },
+        onDismiss: () => {
+          if (hiding.current.delete(toastId)) return;
+          shownToasts.current.delete(p.id);
+          forgetPendingDelete(p.id);
+        },
+      });
+    }
+  }, [pending, undo]);
+  useEffect(() => {
+    const shown = shownToasts.current;
+    const hidden = hiding.current;
+    return () => {
+      for (const toastId of shown.values()) {
+        hidden.add(toastId);
+        toast.dismiss(toastId);
+      }
+      shown.clear();
+    };
+  }, [projectId]);
 
   // The editor's unsaved overlay (null = clean or unparseable) + whether the
   // buffer parses client-side (gates the server preview round-trip).
@@ -557,7 +689,7 @@ export function PoliciesPage() {
                   selected={active}
                   onSelect={openFile}
                   onNewFile={onNewFile}
-                  onDeleted={onFileDeleted}
+                  onDeleted={onTreeDeleted}
                   onAddFolder={addFolder}
                   onRemoveFolder={removeFolder}
                   onRename={onRename}

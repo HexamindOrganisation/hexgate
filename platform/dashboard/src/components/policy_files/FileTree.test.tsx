@@ -118,6 +118,27 @@ describe("FileTree", () => {
     expect(spy.mock.calls[0][1]?.method).toBe("DELETE");
   });
 
+  it("hands the page a deleted file's stored content", async () => {
+    vi.spyOn(window, "fetch").mockImplementation(
+      async () => new Response(null, { status: 204 }),
+    );
+    const onDeleted = vi.fn();
+    renderTree({
+      files: [
+        file("policy.yaml"),
+        { ...file("caps/refunds.yaml"), content: "tools: {}\n" },
+      ],
+      onDeleted,
+    });
+    await userEvent.click(screen.getByTitle("Delete caps/refunds.yaml"));
+    await waitFor(() =>
+      expect(onDeleted).toHaveBeenCalledWith(
+        "caps/refunds.yaml",
+        "tools: {}\n",
+      ),
+    );
+  });
+
   it("gives the entry file no delete button", () => {
     renderTree();
     expect(screen.queryByTitle("Delete policy.yaml")).not.toBeInTheDocument();
