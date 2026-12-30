@@ -584,10 +584,15 @@ def _inline(
         # sub-field fails the element), so `every`/`some` match pydantic instead
         # of Rego treating an undefined element body as vacuously satisfied.
         fn = _register_quant_body_fn(node, var, helpers)
+        # Only a list is a collection: Rego's `every`/`some` also iterate an
+        # object's values (and `every` over {} holds), so without the guard an
+        # object whose values pass got past a list constraint (#423). Failing
+        # it here matches pydantic's non-list → False, negated alike by `not`.
+        guard = f"is_array({coll})"
         if node.kind == "every":
-            return [f"every {var} in {coll} {{ {fn}({var}) }}"]
+            return [guard, f"every {var} in {coll} {{ {fn}({var}) }}"]
         # any → existential: bind the element, then assert the predicate holds.
-        return [f"some {var} in {coll}", f"{fn}({var})"]
+        return [guard, f"some {var} in {coll}", f"{fn}({var})"]
     if isinstance(node, And):
         lines: list[str] = []
         for part in node.parts:
