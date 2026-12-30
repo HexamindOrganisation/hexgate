@@ -12,7 +12,10 @@ describe("portable core", () => {
       (name) => name.endsWith(".ts") && !name.endsWith(".d.ts") && name !== "node.ts",
     );
     for (const name of files) {
-      const text = await readFile(join(SRC, name), "utf8");
+      // Comments may name Node APIs (`process.env`); only code counts.
+      const text = (await readFile(join(SRC, name), "utf8"))
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "");
       expect(text, `src/${name} imports a Node module`).not.toMatch(/from\s+["']node:/);
       expect(text, `src/${name} uses a Node global`).not.toMatch(/\b(Buffer|process)\./);
     }

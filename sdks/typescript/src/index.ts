@@ -17,6 +17,18 @@ export {
   type RolesDecision,
 } from "./bundle.js";
 export {
+  type AgentPayload,
+  type ApiKeyEnvelope,
+  type ConditionalResponse,
+  DEFAULT_API_URL,
+  DEFAULT_REFRESH_TIMEOUT_MS,
+  DEFAULT_TIMEOUT_MS,
+  type Env,
+  HexgateClient,
+  type HexgateClientOptions,
+  parseApiKey,
+} from "./client.js";
+export {
   type CombinedVerdict,
   combineRoleVerdicts,
   MAX_REASON_CHARS,
@@ -34,11 +46,16 @@ export {
   BundleIntegrityError,
   BundleLoadError,
   BundleSignatureError,
+  HexgateApiError,
   HexgateError,
   PolicySourceError,
   SignatureError,
 } from "./errors.js";
 export type { BundleManifest } from "./manifest.js";
+export {
+  PlatformPolicySource,
+  type PlatformPolicySourceOptions,
+} from "./platform.js";
 export { verdictFromRego } from "./policy.js";
 export {
   distinctRoles,

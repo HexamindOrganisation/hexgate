@@ -38,6 +38,13 @@ async function check(format, core, node) {
   });
   assert.equal(verdict.outcome, "allow", `${format}: wrong outcome`);
   assert.equal(decidingRole, "billing", `${format}: wrong deciding role`);
+
+  // 4. The platform client is exported, and refuses a malformed key offline.
+  const client = new core.HexgateClient({
+    apiKey: "not-a-key",
+    fetch: () => assert.fail("no request"),
+  });
+  await assert.rejects(client.getAgent("bot"), core.HexgateApiError);
 }
 
 await check("esm", await import(join(DIST, "index.js")), await import(join(DIST, "node.js")));

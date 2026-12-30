@@ -49,7 +49,34 @@ const { verdict, decidingRole, evaluatedRoles } = bundle.evaluateRoles({
 Without `publicKey`, only integrity is checked, as with `HEXGATE_LOCAL_POLICY` in the
 Python SDK.
 
-### A bundle served by the platform
+### An agent's policy from the platform
+
+```ts
+import { HexgateClient, PlatformPolicySource } from "@hexgate/sdk";
+
+// HEXGATE_API_KEY, and optionally HEXGATE_API_URL and HEXGATE_PUBLIC_KEY.
+// Without a public key, the platform's is fetched once from /v1/.well-known/keys.
+const client = HexgateClient.fromEnv();
+const policy = await PlatformPolicySource.load(client, "support-bot");
+
+// At the start of each agent run: a conditional GET (If-None-Match). An unchanged
+// policy answers 304 and keeps the same bundle; a new one is verified before use.
+const bundle = await policy.refresh();
+const { verdict } = bundle.evaluateRoles({ roles: ["support"], tool: "refund_order", args });
+```
+
+`load` and `fetch` reject on any failure. `refresh` keeps the last verified bundle when the
+platform is unreachable or serves a bundle that fails verification, and reports the error to
+`onRefreshError` (a `console.warn` by default), as the Python SDK keeps its previous policy. An
+agent the platform could not compile into a signed bundle is refused: this SDK has no engine
+for the raw `policy_yaml`.
+
+`HexgateClient` also reads the project's bans (`getBans`) and usage counters (`getAgentUsage`,
+`readUserUsage`), for the enforcer. Unlike the Python SDK, it does not verify the API key's
+Biscuit signature before sending it: the platform verifies it on every call, and the bundles it
+serves are still verified here.
+
+### A bundle served by the platform, by hand
 
 ```ts
 import { decodeAndVerifyPlatformBundle, decodeKey } from "@hexgate/sdk";
@@ -112,10 +139,10 @@ of this repository (see [`fixtures/`](fixtures/)):
   manifest's claimed hash, and the source yaml is read once at load time rather than again at
   verification.
 
-## Not in v0.1.0
+## Not yet
 
-The full `PolicyEnforcer` (context, audit, observers), framework adapters (Vercel AI SDK,
-OpenAI Agents JS, LangChain.js), the platform client and npm publication.
+The full `PolicyEnforcer` (context, approvals, audit, bans and usage gates, Biscuit facts),
+framework adapters (Vercel AI SDK first) and npm publication.
 
 ## Development
 

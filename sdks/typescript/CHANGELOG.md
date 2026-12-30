@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- `HexgateClient`: the platform API on `fetch` (`getAgent` with conditional GETs, `getBans`,
+  `getAgentUsage`, `readUserUsage`, the platform key from `/v1/.well-known/keys`), configured
+  from `HEXGATE_API_KEY`, `HEXGATE_API_URL` and `HEXGATE_PUBLIC_KEY` by `fromEnv`. It does not
+  verify the key's Biscuit signature yet.
+- `PlatformPolicySource`: an agent's verified bundle kept current with ETags; `refresh` keeps
+  the last verified bundle on failure. A platform response without a compiled bundle is refused.
+- `HexgateApiError`, with the HTTP `status`.
+- `PolicyBundle.fromFiles`: a full `hexgate policy build` output held in memory.
+- `pnpm check` smoke-tests the built ESM and CommonJS entry points.
+
 ### Changed
 
 - The core no longer imports Node modules. Hashes and Ed25519 signatures use the Web Crypto
@@ -15,11 +27,6 @@
 - Parity fixtures re-recorded with hexgate 0.3.5 (no decision changed);
   `HEXGATE_PYTHON_REFERENCE` is now `"0.3.5"` and a test keeps it equal to the repository's
   `pyproject.toml`.
-
-### Added
-
-- `PolicyBundle.fromFiles`: a full `hexgate policy build` output held in memory.
-- `pnpm check` smoke-tests the built ESM and CommonJS entry points.
 
 ## 0.1.0 — 2026-12-16
 

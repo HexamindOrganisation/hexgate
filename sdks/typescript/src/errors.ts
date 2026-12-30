@@ -25,6 +25,19 @@ export class BundleIntegrityError extends HexgateError {}
 export class BundleSignatureError extends HexgateError {}
 
 /**
+ * A call to the Hexgate platform failed. `status` is the HTTP status code, or
+ * null for a transport error (unreachable host, timeout) or a bad response.
+ */
+export class HexgateApiError extends HexgateError {
+  readonly status: number | null;
+
+  constructor(message: string, options?: ErrorOptions & { status?: number | null }) {
+    super(message, options);
+    this.status = options?.status ?? null;
+  }
+}
+
+/**
  * A policy source (platform payload or local bundle directory) could not be
  * turned into a verified bundle. The SDK refuses to run on it rather than
  * falling back to a weaker engine.
