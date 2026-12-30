@@ -5,10 +5,11 @@
 // provider-row lock, so it reads its own.
 import type { GenericEndpointContext } from "better-auth";
 import { decodeJwt } from "jose";
-import { CALLBACK_ROUTE } from "./callback.ts";
+import { ACS_ROUTE, CALLBACK_ROUTE } from "./callback.ts";
+import { samlSessionClaims } from "./saml.ts";
 
 export interface SessionClaims {
-  /** The token's `iss` and `sub`: a sub names a person only together with its issuer. */
+  /** The token's `iss` and `sub` (SAML: the assertion's Issuer and NameID): a sub names a person only together with its issuer. */
   idpIss?: string;
   idpSub?: string;
   /** Absent when the ID token has no email claim; the hand-off then refuses. */
@@ -41,11 +42,12 @@ export function claimsFromIdToken(idToken: string | null | undefined): SessionCl
 const NO_TOKENS = { idToken: null, accessToken: null, refreshToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null };
 
 /**
- * databaseHooks.session.create.before: stamps an SSO callback's session with
- * its ID token's claims, then blanks the account's IdP tokens. Nothing reads
+ * databaseHooks.session.create.before: stamps a SAML sign-in's session with its
+ * assertion's claims, and an OIDC callback's with its ID token's, then blanks the account's IdP tokens. Nothing reads
  * them afterwards, so the service keeps none.
  */
 export async function stampSessionClaims(session: { userId: string }, ctx: GenericEndpointContext | null) {
+  if (ctx?.path === ACS_ROUTE) return { data: samlSessionClaims() };
   if (ctx?.path !== CALLBACK_ROUTE) return;
   const providerId = ctx.params?.providerId;
   const accounts = await ctx.context.internalAdapter.findAccounts(session.userId);

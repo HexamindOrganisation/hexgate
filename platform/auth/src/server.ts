@@ -8,6 +8,7 @@ import { createAuth, type Auth } from "./auth.ts";
 import { loadConfig, type AuthConfig } from "./config.ts";
 import { mintHandoffToken } from "./handoff.ts";
 import { bearerMatches, deleteProvider, ensureOwnerUser, parseProviderInput, providerExists, upsertProvider } from "./internal.ts";
+import { withSamlRequest } from "./saml.ts";
 
 type RouteConfig = Pick<AuthConfig, "issuer" | "internalToken">;
 
@@ -32,14 +33,14 @@ async function handoff(auth: Auth, issuer: string, req: IncomingMessage, res: Se
   send(res, result.status, result.status === 200 ? { token: result.token } : undefined);
 }
 
-async function internal(auth: Auth, providerId: string, req: IncomingMessage, res: ServerResponse) {
+async function internal(auth: Auth, issuer: string, providerId: string, req: IncomingMessage, res: ServerResponse) {
   const { adapter } = await auth.$context;
   if (req.method === "GET") return send(res, (await providerExists(adapter, providerId)) ? 200 : 404);
   if (req.method === "DELETE") return send(res, (await deleteProvider(adapter, providerId)) ? 204 : 404);
   if (req.method !== "PUT") return send(res, 405);
   const input = parseProviderInput(await readJson(req));
   if (!input) return send(res, 400, { code: "invalid_provider" });
-  const result = await upsertProvider(adapter, providerId, input);
+  const result = await upsertProvider(adapter, issuer, providerId, input);
   if (result === "ok") send(res, 204);
   else send(res, 400, { code: result });
 }
@@ -56,11 +57,11 @@ export function createHandler(auth: Auth, config: RouteConfig) {
       if (!URL.canParse(path, "http://auth") || new URL(path, "http://auth").pathname !== path) return send(res, 404);
       if (path === "/healthz" && req.method === "GET") return send(res, 200, { ok: true });
       if (path === "/api/auth/hexgate/handoff-token" && req.method === "GET") return await handoff(auth, config.issuer, req, res);
-      if (path === "/api/auth" || path.startsWith("/api/auth/")) return await authHandler(req, res);
+      if (path === "/api/auth" || path.startsWith("/api/auth/")) return await withSamlRequest(() => authHandler(req, res));
       const provider = path.match(/^\/internal\/providers\/([A-Za-z0-9_-]+)$/);
       if (provider) {
         if (!bearerMatches(req.headers.authorization, config.internalToken)) return send(res, 401);
-        return await internal(auth, provider[1], req, res);
+        return await internal(auth, config.issuer, provider[1], req, res);
       }
       send(res, 404);
     } catch (e) {

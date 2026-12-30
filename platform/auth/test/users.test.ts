@@ -2,7 +2,7 @@
 // account (provider + sub) and no email held by another user can refuse them.
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
-  APP, acmeProvider, Browser, createIdpUser, deleteIdpUser, handoffToken, internal, ISSUER, signIn, signedIn, startApp, userIdFor, type App,
+  APP, acmeProvider, Browser, createIdpUser, deleteIdpUser, handoffClaims, internal, ISSUER, signIn, signedIn, startApp, userIdFor, type App,
 } from "./harness.ts";
 
 let app: App;
@@ -12,11 +12,6 @@ beforeAll(async () => {
   await internal("PUT", "sso_users_other", acmeProvider());
 });
 afterAll(() => app.close());
-
-async function handoffClaims(browser: Browser) {
-  const { token } = (await (await handoffToken(browser)).json()) as { token: string };
-  return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()) as Record<string, unknown>;
-}
 
 async function rows(model: string, field: string, value: string) {
   const { adapter } = await app.auth.$context;

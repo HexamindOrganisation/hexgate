@@ -61,6 +61,7 @@ async function idpReturnsError(params: Record<string, string>, errorCallbackURL 
   const res = await browser.fetch(`${ISSUER}/sso/callback/sso_ok?${new URLSearchParams({ ...params, state })}`);
   const lines = logged.mock.calls.filter(([prefix]) => prefix === "sso callback failed:").map(([, line]) => line as string);
   expect(lines).toHaveLength(1);
+  expect(res.status).toBe(302);
   return { location: res.headers.get("location"), line: lines[0] };
 }
 

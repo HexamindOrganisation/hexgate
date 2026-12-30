@@ -1,6 +1,7 @@
 // Test harness: the service in-process on a fixed port (Keycloak's redirect
 // URI names it), a Keycloak realm as the IdP, and a scripted browser that
 // follows the real OIDC redirects with a cookie jar.
+import { decodeJwt } from "jose";
 import { createServer } from "node:http";
 import pg from "pg";
 import { createAuth, type Auth } from "../src/auth.ts";
@@ -73,7 +74,9 @@ export function signInBody(providerId: string) {
   return { providerId, callbackURL: `${APP}/sso/complete`, errorCallbackURL: `${APP}/sign-in?error=sso_failed` };
 }
 
-export const { createUser: createIdpUser, updateUser: updateIdpUser, deleteUser: deleteIdpUser } = keycloakAdmin(KEYCLOAK, "acme");
+export const {
+  createUser: createIdpUser, updateUser: updateIdpUser, deleteUser: deleteIdpUser, createClient: createIdpClient, deleteClient: deleteIdpClient,
+} = keycloakAdmin(KEYCLOAK, "acme");
 
 // ---- Scripted browser ----
 
@@ -86,6 +89,10 @@ export class Browser {
     for (const c of res.headers.getSetCookie()) {
       const [pair] = c.split(";");
       const i = pair.indexOf("=");
+      if (/;\s*max-age=0(;|$)/i.test(c)) {
+        this.jar.delete(pair.slice(0, i));
+        continue;
+      }
       this.jar.set(pair.slice(0, i), pair.slice(i + 1));
     }
     return res;
@@ -96,19 +103,29 @@ export class Browser {
   }
 }
 
-/** Starts SSO for `providerId` and signs in at Keycloak; returns where the callback redirected. */
-export async function signIn(browser: Browser, providerId: string, username: string): Promise<string> {
+/** Starts SSO for `providerId`; returns the IdP URL the browser is sent to. */
+export async function startSignIn(browser: Browser, providerId: string): Promise<string> {
   const start = await browser.postJson(`${ISSUER}/sign-in/sso`, signInBody(providerId));
   if (start.status !== 200) throw new Error(`sign-in/sso: ${start.status} ${await start.text()}`);
-  const { url } = (await start.json()) as { url: string };
+  return ((await start.json()) as { url: string }).url;
+}
+
+/** Starts SSO for `providerId` and submits Keycloak's login form; returns Keycloak's answer. */
+export async function logInAtIdp(browser: Browser, providerId: string, username: string): Promise<Response> {
+  const url = await startSignIn(browser, providerId);
   const form = await (await browser.fetch(url)).text();
   const action = form.match(/id="kc-form-login"[^>]*action="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&");
   if (!action) throw new Error("no Keycloak login form");
-  const login = await browser.fetch(action, {
+  return browser.fetch(action, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ username, password: PASSWORD }),
   });
+}
+
+/** Signs in at Keycloak through `providerId`; returns where the callback redirected. */
+export async function signIn(browser: Browser, providerId: string, username: string): Promise<string> {
+  const login = await logInAtIdp(browser, providerId, username);
   const callback = await browser.fetch(login.headers.get("location") ?? "");
   return callback.headers.get("location") ?? "";
 }
@@ -124,6 +141,13 @@ export async function signedIn(providerId: string, prefix: string, emailVerified
 
 export function handoffToken(browser: Browser) {
   return browser.fetch(`${ISSUER}/hexgate/handoff-token`);
+}
+
+/** The hand-off token's claims for the browser's session. */
+export async function handoffClaims(browser: Browser) {
+  const res = await handoffToken(browser);
+  if (res.status !== 200) throw new Error(`hand-off: ${res.status}`);
+  return decodeJwt(((await res.json()) as { token: string }).token);
 }
 
 /** The Better Auth user id behind an IdP `sub` at `providerId` (stored emails are made up, so look up by account). */

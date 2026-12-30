@@ -39,6 +39,14 @@ export function keycloakAdmin(origin: string, realm: string) {
     async updateUser(id: string, changes: Record<string, unknown>) {
       await admin(`/users/${id}`, "PUT", changes);
     },
+    async createClient(client: Record<string, unknown>) {
+      await admin("/clients", "POST", client);
+    },
+    /** Deletes the client with this clientId, if there is one. */
+    async deleteClient(clientId: string) {
+      const found = (await (await admin(`/clients?${new URLSearchParams({ clientId })}`)).json()) as { id: string }[];
+      for (const { id } of found) await admin(`/clients/${id}`, "DELETE");
+    },
     async deleteUser(id: string) {
       await admin(`/users/${id}`, "DELETE");
     },
