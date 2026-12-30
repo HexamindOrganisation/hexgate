@@ -427,6 +427,29 @@ def test_two_renders_of_one_annex_are_byte_identical() -> None:
     assert render_annex_pdf(annex) == render_annex_pdf(annex)
 
 
+def test_two_renders_a_minute_apart_with_fonttools_subsetting_are_byte_identical(
+    monkeypatch,
+) -> None:
+    """Where HarfBuzz-Subset is missing, WeasyPrint subsets the fonts with
+    fontTools, which stamps the wall clock into each embedded font's
+    ``head.modified``. The test above only fails when its two renders straddle
+    a second; this one takes that path on purpose and moves the clock a minute
+    between renders, so a stamped font fails it every time (#601).
+    """
+    import itertools
+    import types
+
+    annex = sample_annex()
+    clock = itertools.count(start=1_766_000_000, step=60)
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    monkeypatch.setattr("weasyprint.pdf.fonts.harfbuzz_subset", None)
+    monkeypatch.setattr(
+        "fontTools.misc.timeTools.time", types.SimpleNamespace(time=lambda: next(clock))
+    )
+
+    assert render_annex_pdf(annex) == render_annex_pdf(annex)
+
+
 # Annex fields the document deliberately does not print, and why. Anything
 # not listed here has to appear, so a field the assembler adds later fails
 # this test instead of quietly going missing — which is how the matrix's
