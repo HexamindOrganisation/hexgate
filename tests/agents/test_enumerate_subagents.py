@@ -63,6 +63,8 @@ def test_hexgate_agent_reads_subagents_registry(_hermetic: None) -> None:
     parent, _ = factory.create_agent("m", tools=[_tool(child)], name="parent")
     links = enumerate_subagents(parent)
     assert links == [SubagentLink("billing_bot", "tool", child)]
+    # The delegation tool's name, as the manifest lists it under tools.
+    assert links[0].tool_name == "delegate"
 
 
 def test_hexgate_agent_without_subagents_is_empty(_hermetic: None) -> None:
@@ -158,6 +160,13 @@ def test_openai_handoffs_and_as_tool() -> None:
         tools=[as_tool, plain],
     )
     assert _links(parent) == {("billing_bot", "handoff"), ("refunds", "tool")}
+    tool_names = {
+        (link.target, link.via): link.tool_name for link in enumerate_subagents(parent)
+    }
+    assert tool_names == {
+        ("billing_bot", "handoff"): None,
+        ("refunds", "tool"): "consult_refunds",
+    }
 
 
 def test_openai_agent_without_edges_is_empty() -> None:
@@ -195,6 +204,13 @@ def test_google_sub_agents_and_agent_tool() -> None:
         tools=[AgentTool(agent=LlmAgent(name="refunds", model="gemini-2.0-flash"))],
     )
     assert _links(parent) == {("billing_bot", "handoff"), ("refunds", "tool")}
+    tool_names = {
+        (link.target, link.via): link.tool_name for link in enumerate_subagents(parent)
+    }
+    assert tool_names == {
+        ("billing_bot", "handoff"): None,
+        ("refunds", "tool"): "refunds",
+    }
 
 
 def test_google_agent_without_edges_is_empty() -> None:

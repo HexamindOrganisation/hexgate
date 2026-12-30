@@ -75,7 +75,7 @@ def create_manifest(
         skills_middleware=skills_middleware,
     )
     refs = [
-        SubagentRef(name=link.target, via=link.via)
+        SubagentRef(name=link.target, via=link.via, tool_name=link.tool_name)
         for link in enumerate_subagents(agent)
     ]
     if refs:

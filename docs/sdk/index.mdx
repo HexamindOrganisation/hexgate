@@ -45,7 +45,7 @@ from hexgate import (
 | Symbol | What it does |
 |---|---|
 | `enumerate_subagents(agent)` | List an agent's outgoing sub-agent edges as `SubagentLink`s, read off the framework object (OpenAI, Google ADK, Hexgate agents; `[]` where the framework hides them). It only reads, nothing is wrapped. |
-| `SubagentLink` | One edge from `enumerate_subagents`: `target` (the sub-agent's name), `via` (`"tool"` or `"handoff"`) and `child` (the live object when the framework exposes it, else `None`). |
+| `SubagentLink` | One edge from `enumerate_subagents`: `target` (the sub-agent's name), `via` (`"tool"` or `"handoff"`), `child` (the live object when the framework exposes it, else `None`) and `tool_name` (the name of the tool that carries a `"tool"` edge, else `None`). |
 | `SubagentEdge` | One edge from a Hexgate agent's `.subagents`: `child`, `via` and `as_name` (the tool name the model calls, `delegate_to_<child>` by default). |
 
 See [agent-level enforcement](/concepts/agent-level-enforcement) for how a policy

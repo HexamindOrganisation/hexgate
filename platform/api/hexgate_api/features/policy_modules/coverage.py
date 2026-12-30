@@ -161,9 +161,14 @@ def _agent_coverage(
     tools: list[UncoveredToolOut] = []
     subagents: list[UncoveredSubagentOut] = []
     if manifest is not None:
-        tools = _uncovered_tools(manifest, enforced.covered)
+        tool_reach = policy_set.declares_tool_reach()
+        tools = _uncovered_tools(
+            manifest,
+            enforced.covered,
+            reach_tools=_reach_tool_names(manifest, tool_reach),
+        )
         subagents = _uncovered_subagents(
-            manifest, enforced.named, tool_reach=policy_set.declares_tool_reach()
+            manifest, enforced.named, tool_reach=tool_reach
         )
     return AgentCoverageOut(
         agent=agent,
@@ -208,15 +213,33 @@ def _covered_keys(policy_set: PolicySet) -> tuple[set[str], set[str]]:
 
 
 def _uncovered_tools(
-    manifest: AgentManifest, covered: set[str]
+    manifest: AgentManifest, covered: set[str], *, reach_tools: frozenset[str]
 ) -> list[UncoveredToolOut]:
     """The manifest's tools the policy does not cover (:func:`_covered_keys`),
-    in manifest order (the platform stores a tool name once per manifest)."""
+    in manifest order (the platform stores a tool name once per manifest).
+
+    A tool in ``reach_tools`` carries a sub-agent ``tool`` edge whose call the
+    policy decides by its reach key, so :func:`_uncovered_subagents` judges it
+    and it is left out here."""
     return [
         UncoveredToolOut(tool=t.name, untrusted_description=t.description)
         for t in manifest.tools
-        if t.name not in covered
+        if t.name not in covered and t.name not in reach_tools
     ]
+
+
+def _reach_tool_names(manifest: AgentManifest, tool_reach: bool) -> frozenset[str]:
+    """The names of the manifest's tools that reach a sub-agent, once the policy
+    declares tool reach: from then on the adapters decide such a call by its
+    ``agent.tool:<target>`` key, not by the tool's own name. Empty until then, and
+    for a ref from an SDK that does not record the tool's name."""
+    if not tool_reach:
+        return frozenset()
+    return frozenset(
+        ref.tool_name
+        for ref in manifest.subagents or ()
+        if ref.via == "tool" and ref.tool_name
+    )
 
 
 def _uncovered_subagents(
