@@ -31,8 +31,9 @@ export function createAuth(options: AuthOptions) {
     console.error("sso callback failed:", describeFailure(ctx.params?.providerId, query));
     return ctx.redirect(ssoFailed);
   };
-  // How long a person may take at the IdP: Better Auth's limit for OIDC. Its
-  // SAML defaults, one for the cookie and one for the request, are 5 minutes.
+  // How long a person may take at the IdP: as long as Better Auth keeps the
+  // state row. Its sign-in cookies and its record of the SAML request last 5
+  // minutes by default, which a slow MFA enrolment outlasts.
   const signInSeconds = 600;
   return betterAuth({
     baseURL: dashboardOrigin,
@@ -62,8 +63,11 @@ export function createAuth(options: AuthOptions) {
       },
     },
     advanced: {
-      // A SAML IdP answers with a cross-site post, which carries no Lax cookie.
-      cookies: { relay_state: { attributes: { sameSite: "none", secure: true, httpOnly: true, maxAge: signInSeconds } } },
+      cookies: {
+        state: { attributes: { maxAge: signInSeconds } },
+        // A SAML IdP answers with a cross-site post, which carries no Lax cookie.
+        relay_state: { attributes: { sameSite: "none", secure: true, httpOnly: true, maxAge: signInSeconds } },
+      },
     },
     user: {
       validateUserInfo: async ({ source }) => (source.method === "sso-saml" ? readAssertion(source.sso?.profile) : undefined),

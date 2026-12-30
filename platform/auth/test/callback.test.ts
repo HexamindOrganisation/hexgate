@@ -45,6 +45,13 @@ test("test_when_token_endpoint_closed_or_plain_http_then_identical_location", as
   expect(logged).toHaveBeenCalledWith("sso callback failed:", 'provider "sso_plain": "invalid_provider": "Not Found"');
 });
 
+// The time the user has at the IdP: the callback is refused once the browser drops this cookie.
+test("test_sign_in_state_cookie_happy_path", async () => {
+  const start = await new Browser().postJson(`${ISSUER}/sign-in/sso`, signInBody("sso_ok"));
+  const stateCookie = start.headers.getSetCookie().find(c => c.startsWith("better-auth.state="));
+  expect(stateCookie).toContain("Max-Age=600;");
+});
+
 /** Starts a sign-in, then returns from the IdP with `error` params; gives the callback's Location and its log line. */
 async function idpReturnsError(params: Record<string, string>, errorCallbackURL = SSO_FAILED) {
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
