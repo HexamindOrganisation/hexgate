@@ -33,6 +33,9 @@ export function createAuth(options: AuthOptions) {
     // (no trusted forwarding header), so Better Auth's limiter would put every
     // user in one bucket and throttle all sign-ins together.
     rateLimit: { enabled: false },
+    // As long as Better Auth keeps the state row. Its own cookie lasts 300 s,
+    // which a slow MFA enrolment at the IdP outlasts.
+    advanced: { cookies: { state: { attributes: { maxAge: 600 } } } },
     // Issuer origins never go here: a trusted origin skips the SSRF guard on
     // its endpoints and passes callbackURL checks.
     trustedOrigins: [dashboardOrigin, ...(options.extraTrustedOrigins ?? [])],
