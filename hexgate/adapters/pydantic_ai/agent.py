@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from langfuse import get_client
 from pydantic_ai import Agent
-from pydantic_ai.agent import AgentRun, AgentRunResult
+from pydantic_ai.agent import AbstractAgent, AgentRun, AgentRunResult
 from pydantic_ai.result import StreamedRunResult
 
 from hexgate.adapters._common import (
@@ -34,7 +34,8 @@ _log = logging.getLogger(__name__)
 class HexgatePydanticAgent:
     """Proxy around a pydantic_ai ``Agent`` that opens a HexgateContext scope per call.
 
-    Tools are already enforcer-installed at construction (by
+    The wrapped agent gates every tool call of every run itself (a
+    :class:`~hexgate.adapters.pydantic_ai.gate.GatedAgent`, built by
     :func:`wrap_pydantic_agent`). This proxy pushes the active
     :class:`HexgateContext` onto the contextvar and propagates identity into
     Langfuse spans. ``hexgate_context`` is per-call, so one proxy serves many
@@ -45,7 +46,7 @@ class HexgatePydanticAgent:
     def __init__(
         self,
         *,
-        agent: Agent,
+        agent: AbstractAgent[Any, Any],
         api_key: str,
         agent_name: str,
         binding: PolicyBinding | None = None,

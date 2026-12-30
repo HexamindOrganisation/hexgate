@@ -18,11 +18,8 @@ from pydantic_ai.tools import Tool
 
 from hexgate.adapters.pydantic_ai import wrapper as wrapper_mod
 from hexgate.adapters.pydantic_ai.agent import HexgatePydanticAgent
-from hexgate.adapters.pydantic_ai.wrapper import (
-    _clone_agent_with_tools,
-    _extract_tools,
-    wrap_pydantic_agent,
-)
+from hexgate.adapters.pydantic_ai.gate import GatedAgent, PolicyGateCapability
+from hexgate.adapters.pydantic_ai.wrapper import _clone_agent, wrap_pydantic_agent
 from hexgate.security import AgentPolicy, BaseToolPolicy, PolicySet, ResolvedPolicy
 from hexgate.security.enforcer import PolicyEnforcer
 from hexgate.security.policy_set import DEFAULT_ROLE_NAME
@@ -73,53 +70,31 @@ def _make_agent(name: str | None = "my-agent", *, with_tools: bool = True) -> Ag
     return Agent(TestModel(), name=name, tools=tools)
 
 
-def test_extract_tools_returns_registered_tools() -> None:
-    """Pull every Tool registered on the agent's function toolset."""
+def test_clone_agent_instruments_a_copy_and_leaves_the_original() -> None:
+    """The copy is instrumented; the caller's agent and its tools are untouched."""
     agent = _make_agent()
+    tools = dict(agent._function_toolset.tools)
 
-    extracted = _extract_tools(agent)
-
-    assert sorted(t.name for t in extracted) == ["echo", "shout"]
-
-
-def test_extract_tools_returns_empty_list_when_no_tools_are_registered() -> None:
-    """An agent with no tools yields an empty list."""
-    agent = _make_agent(with_tools=False)
-
-    assert _extract_tools(agent) == []
-
-
-def test_extract_tools_returns_empty_list_when_function_toolset_is_missing() -> None:
-    """Tolerate agent-like objects without a `_function_toolset` attribute."""
-
-    class BareAgent:
-        """Stand in for an Agent that exposes no toolset."""
-
-    assert _extract_tools(BareAgent()) == []  # type: ignore[arg-type]
-
-
-def test_clone_agent_with_tools_does_not_mutate_original() -> None:
-    """Cloning replaces tools on the copy only — the original keeps its tools."""
-    agent = _make_agent()
-    original_tool_names = sorted(t.name for t in _extract_tools(agent))
-
-    clone = _clone_agent_with_tools(agent, [])
+    clone = _clone_agent(agent)
 
     assert clone is not agent
     assert clone.instrument is True
-    assert clone._function_toolset is not agent._function_toolset
-    assert clone._function_toolset.tools == {}
-    assert sorted(t.name for t in _extract_tools(agent)) == original_tool_names
+    assert agent.instrument is not True
+    assert agent._function_toolset.tools == tools
 
 
-def test_clone_agent_with_tools_installs_provided_tools_on_clone() -> None:
-    """The clone exposes exactly the wrapped tools, keyed by name."""
+def test_wrap_runs_a_gated_copy_of_the_agent() -> None:
+    """The proxy runs a GatedAgent around a copy, its gate on the binding's
+    enforcer: a policy refresh reaches the gate, no re-wrap."""
     agent = _make_agent()
-    [echo_tool, _] = _extract_tools(agent)
 
-    clone = _clone_agent_with_tools(agent, [echo_tool])
+    wrapped = wrap_pydantic_agent(agent=agent, api_key="k")
 
-    assert list(clone._function_toolset.tools.keys()) == ["echo"]
+    assert isinstance(wrapped._agent, GatedAgent)
+    assert wrapped._agent.wrapped is not agent
+    assert isinstance(wrapped._agent.gate, PolicyGateCapability)
+    assert wrapped._binding is not None
+    assert wrapped._agent.gate._enforcer is wrapped._binding.enforcer
 
 
 def test_wrap_pydantic_agent_returns_hexgate_proxy() -> None:
@@ -134,17 +109,19 @@ def test_wrap_pydantic_agent_returns_hexgate_proxy() -> None:
 
 
 def test_wrap_pydantic_agent_does_not_mutate_original_agent() -> None:
-    """Wrapping must clone the agent so the input agent stays usable."""
+    """Wrapping must clone the agent so the input agent stays usable: its
+    tools keep their own functions."""
     agent = _make_agent()
-    original_tools = _extract_tools(agent)
+    calls = {
+        n: t.function_schema.call for n, t in agent._function_toolset.tools.items()
+    }
 
     wrapped = wrap_pydantic_agent(agent=agent, api_key="k")
 
     assert wrapped._agent is not agent
-    same_tools = _extract_tools(agent)
-    assert {t.name for t in same_tools} == {t.name for t in original_tools}
-    for original_tool in original_tools:
-        assert original_tool.function_schema is original_tool.function_schema
+    assert {
+        n: t.function_schema.call for n, t in agent._function_toolset.tools.items()
+    } == calls
 
 
 def test_wrap_pydantic_agent_falls_back_to_env_var(
@@ -199,21 +176,8 @@ def test_wrap_pydantic_agent_uses_default_name_when_agent_has_none() -> None:
     assert wrapped._agent_name == "default"
 
 
-def test_wrap_pydantic_agent_clone_has_wrapped_tools() -> None:
-    """The cloned agent exposes wrapped (not original) Tool instances."""
-    agent = _make_agent()
-    original_tools = {t.name: t for t in _extract_tools(agent)}
-
-    wrapped = wrap_pydantic_agent(agent=agent, api_key="k")
-
-    cloned_tools = wrapped._agent._function_toolset.tools
-    assert set(cloned_tools.keys()) == set(original_tools.keys())
-    for name, cloned_tool in cloned_tools.items():
-        assert cloned_tool is not original_tools[name]
-
-
 def test_wrap_pydantic_agent_with_no_tools() -> None:
-    """An agent with no tools wraps cleanly to an empty toolset."""
+    """An agent with no tools wraps cleanly."""
     agent = _make_agent(with_tools=False)
 
     wrapped = wrap_pydantic_agent(agent=agent, api_key="k")
@@ -227,8 +191,8 @@ def test_wrap_pydantic_agent_with_no_tools() -> None:
 
 
 def test_wrap_attaches_binding_sharing_the_tools_enforcer() -> None:
-    """The proxy carries a binding whose enforcer is the one the wrapped
-    toolset consults — a refresh swap reaches the tools, no re-wrap."""
+    """The proxy carries a binding whose enforcer is the one the gate
+    consults — a refresh swap reaches every tool call, no re-wrap."""
     wrapped = wrap_pydantic_agent(agent=_make_agent(), api_key="k")
 
     assert wrapped._binding is not None
@@ -260,11 +224,13 @@ def test_wrap_shares_one_client_across_policy_and_enforcer(
 
 
 @pytest.mark.asyncio
-async def test_wrap_enforces_the_resolved_policy_not_allow_all(
+async def test_wrap_enforces_the_resolved_policy_on_every_toolset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A deny-by-default engine from resolve actually blocks the tools."""
-    from pydantic_ai import ModelRetry
+    """A deny-by-default engine from resolve blocks the tools, a toolsets=
+    one too (#466): neither body runs."""
+    from pydantic_ai.exceptions import UnexpectedModelBehavior
+    from pydantic_ai.toolsets import FunctionToolset
 
     monkeypatch.setattr(
         wrapper_mod,
@@ -280,12 +246,30 @@ async def test_wrap_enforces_the_resolved_policy_not_allow_all(
             None,
         ),
     )
+    ran: list[str] = []
 
-    wrapped = wrap_pydantic_agent(agent=_make_agent(), api_key="k")
+    def echo(text: str) -> str:
+        """Echo the input back."""
+        ran.append("echo")
+        return text
 
-    echo_tool = wrapped._agent._function_toolset.tools["echo"]
-    with pytest.raises(ModelRetry, match="policy_denied"):
-        await echo_tool.function_schema.call({"text": "hi"}, None)
+    def drop(table: str) -> str:
+        """Drop a table."""
+        ran.append("drop")
+        return table
+
+    agent = Agent(
+        TestModel(),
+        name="my-agent",
+        tools=[Tool(echo)],
+        toolsets=[FunctionToolset([drop])],
+    )
+
+    wrapped = wrap_pydantic_agent(agent=agent, api_key="k")
+
+    with pytest.raises(UnexpectedModelBehavior):
+        await wrapped._agent.run("go")
+    assert ran == []
 
 
 def test_wrap_falls_back_to_stamped_guards(monkeypatch: pytest.MonkeyPatch) -> None:

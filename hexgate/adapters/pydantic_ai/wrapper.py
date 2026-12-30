@@ -1,7 +1,7 @@
 """pydantic_ai adapter: resolve the platform policy, construct one
 :class:`PolicyEnforcer`, and return a :class:`HexgatePydanticAgent`
-proxy backed by a clone of the caller's ``Agent`` with policy-gated
-tools.
+proxy backed by a clone of the caller's ``Agent`` whose every run is
+policy-gated (:class:`~hexgate.adapters.pydantic_ai.gate.GatedAgent`).
 
 Policy is resolved from the platform at wrap time (fail-loud on a 404 —
 register the agent first with ``hexgate register``) and refreshed by the
@@ -15,10 +15,9 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from pydantic_ai import Agent
-from pydantic_ai.tools import Tool
 
 from hexgate.adapters.pydantic_ai.agent import HexgatePydanticAgent
-from hexgate.adapters.pydantic_ai.tools import wrap_tools
+from hexgate.adapters.pydantic_ai.gate import GatedAgent, PolicyGateCapability
 from hexgate.approvals import ApprovalHandler
 from hexgate.cloud.client import HexgateClient, HexgateConfig
 from hexgate.config.env import resolve_api_key
@@ -38,25 +37,11 @@ if TYPE_CHECKING:
     from hexgate.guards.types import Guard, GuardObserver
 
 
-def _extract_tools(agent: Agent) -> list[Tool]:
-    """Return Tool instances from ``agent._function_toolset`` (constructor
-    args and ``@agent.tool``/``tool_plain`` decorators normalize there)."""
-    toolset = getattr(agent, "_function_toolset", None)
-    tools = getattr(toolset, "tools", None) if toolset is not None else None
-    if tools is None:
-        return []
-    return list(tools.values())
-
-
-def _clone_agent_with_tools(agent: Agent, wrapped_tools: list[Tool]) -> Agent:
-    """Return a shallow copy of ``agent`` with ``wrapped_tools`` installed."""
+def _clone_agent(agent: Agent) -> Agent:
+    """A shallow copy of ``agent`` with instrumentation on, the caller's own
+    agent left as it was."""
     agent_copy = copy.copy(agent)
     agent_copy.instrument = True
-    toolset = getattr(agent, "_function_toolset", None)
-    if toolset is not None:
-        toolset_copy = copy.copy(toolset)
-        toolset_copy.tools = {t.name: t for t in wrapped_tools}
-        agent_copy._function_toolset = toolset_copy
     return agent_copy
 
 
@@ -87,7 +72,6 @@ def wrap_pydantic_agent(
         )
 
     agent_name = canonical_agent_name(agent)
-    tools = _extract_tools(agent)
 
     # One client shared by the policy and ban resolvers — avoids a second
     # biscuit verify + JWKS round-trip per wrapped agent.
@@ -107,15 +91,17 @@ def wrap_pydantic_agent(
     resolved_guards = resolve_guards(agent, guards)
     pipeline = build_pipeline(resolved_guards, observer=guard_observer)
     validate_guard_policy(resolved.engine, resolved_guards, agent_name=agent_name)
-    cloned_agent = _clone_agent_with_tools(
-        agent,
-        wrap_tools(
-            tools, enforcer, approval_handler=approval_handler, pipeline=pipeline
+    # One gate on every tool call of every run, whichever toolset the tool
+    # comes from (#466), rather than each tool of the function toolset only.
+    gated_agent = GatedAgent(
+        _clone_agent(agent),
+        PolicyGateCapability(
+            enforcer, approval_handler=approval_handler, pipeline=pipeline
         ),
     )
 
     return HexgatePydanticAgent(
-        agent=cloned_agent,
+        agent=gated_agent,
         api_key=resolved_key,
         agent_name=agent_name,
         binding=PolicyBinding(enforcer, resolved.source),

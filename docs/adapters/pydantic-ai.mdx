@@ -15,9 +15,13 @@ table](/adapters/overview#compatible-framework-versions) for the verified
 </Info>
 
 `wrap_pydantic_agent` returns a `HexgatePydanticAgent` proxy backed by a clone of
-the original agent whose tools are gated by a freshly built `PolicyEnforcer`.
-Tools registered via the `Agent(...)` constructor or via `@agent.tool` /
-`@agent.tool_plain` are all picked up. The `hexgate_context` is supplied **per call**, so a
+the original agent whose every tool call is checked by a freshly built
+`PolicyEnforcer`. That covers every way a tool reaches a run: `tools=`,
+`@agent.tool` / `@agent.tool_plain`, `toolsets=` (a `FunctionToolset`, an MCP
+server, any toolset), `@agent.toolset`, `toolsets=` passed to `run`, and
+`agent.override(...)`. The policy names a tool as the model calls it, a
+toolset's prefix included (`ops_delete_db` for `FunctionToolset([...]).prefixed("ops")`).
+The `hexgate_context` is supplied **per call**, so a
 single wrapped agent can serve many users concurrently — role resolution happens
 at call time from the contextvar.
 
@@ -79,11 +83,13 @@ if __name__ == "__main__":
 
 ## Under the hood
 
-- `wrap_pydantic_agent` builds a `PolicySet`, constructs one `PolicyEnforcer`,
-  reads tools off the agent's internal `_function_toolset`, copies each tool with
-  an enforcer-gated `function_schema.call`, and returns a shallow-copied agent
-  whose toolset holds those gated copies — your original `agent` is untouched, so
-  it can be reused or wrapped again independently.
+- `wrap_pydantic_agent` resolves the agent's policy from the platform,
+  constructs one `PolicyEnforcer`, and returns a shallow copy of the agent
+  inside a `GatedAgent` that adds a policy-gate capability to every run. The
+  capability's `wrap_tool_execute` runs around every tool execution, whichever
+  toolset the tool comes from, and is the innermost capability, so it checks
+  the arguments the tool will receive. Your original `agent` is untouched, so it
+  can be reused or wrapped again independently.
 - Each invocation method on `HexgatePydanticAgent` (`run` / `run_sync` /
   `run_stream` / `iter`) takes `hexgate_context=` and opens a `HexgateContext` scope around the
   delegated `Agent` call. The contextvar is per-task, so concurrent `run` calls
