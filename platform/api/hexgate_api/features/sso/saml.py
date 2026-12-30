@@ -34,9 +34,8 @@ MAX_METADATA_BYTES = 256 * 1024
 _MD = "{urn:oasis:names:tc:SAML:2.0:metadata}"
 _DS = "{http://www.w3.org/2000/09/xmldsig#}"
 _REDIRECT = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect"
-_PEM_BODY = re.compile(
-    r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", re.DOTALL
-)
+_PEM_BEGIN = "-----BEGIN CERTIFICATE-----"
+_PEM_END = "-----END CERTIFICATE-----"
 
 
 class SamlMetadataError(Exception):
@@ -181,7 +180,10 @@ def _encoded_certificates(idp: ElementTree.Element) -> Iterator[str]:
             continue
         for element in key.iter(f"{_DS}X509Certificate"):
             text = element.text or ""
-            yield from _PEM_BODY.findall(text) or [text]
+            # Not a BEGIN(.*?)END regex: on many BEGINs with no END that takes
+            # seconds, and the api has one worker.
+            for block in text.split(_PEM_BEGIN)[1:] or [text]:
+                yield block.partition(_PEM_END)[0]
 
 
 def _load_certificate(encoded: str) -> x509.Certificate:

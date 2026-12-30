@@ -1,5 +1,5 @@
-// The whole product behind one origin, routed as nginx does on the box: five
-// paths to the auth service, the rest of /api/auth/ a 404, and platform-api
+// The whole product behind one origin, routed as nginx does on the box: its
+// allowlisted paths to the auth service, the rest of /api/auth/ a 404, and platform-api
 // (which serves the built dashboard) for everything else. Postgres and the two companies' Keycloak realms come
 // from compose.yml.
 import { spawn, type ChildProcess } from "node:child_process";

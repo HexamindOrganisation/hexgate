@@ -29,7 +29,7 @@
 #      every SSO route carries its zone: Better Auth's limiter is off and the
 #      api has none.
 #   8. Live: prod's include behind a running nginx with stub upstreams. The
-#      five allowlisted /api/auth/ paths reach auth, a SAML answer over the
+#      allowlisted /api/auth/ paths reach auth, a SAML answer over the
 #      other paths' 64k body cap included; every other /api/auth/
 #      path, `..` and `%2e%2e` included, is a 404 for GET, HEAD and POST;
 #      /internal/ never reaches auth. Needs curl and the free ports 17900,
@@ -331,4 +331,4 @@ expect PUT /v1/orgs/org-1/sso "200 api"
 head -c $((300 * 1024)) /dev/zero >"$tmp/metadata"
 expect PUT /v1/orgs/org-1/sso "200 api" "$tmp/metadata"
 expect POST /v1/orgs/org-1/sso/domains/a.example/verify "200 api"
-echo "live: the five /api/auth/ paths reach auth, the rest of /api/auth/ is 404 for GET, HEAD and POST"
+echo "live: the allowlisted /api/auth/ paths reach auth, the rest of /api/auth/ is 404 for GET, HEAD and POST"

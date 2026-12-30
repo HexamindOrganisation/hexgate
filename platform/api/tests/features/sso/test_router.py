@@ -7,11 +7,9 @@ import json
 import re
 
 import pytest
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.features.sso.service import issuer_key
-from hexgate_api.models import SsoConnection
 from hexgate_api.settings import get_settings
 from tests.features.sso.conftest import (
     ADMIN_ID,
@@ -22,15 +20,11 @@ from tests.features.sso.conftest import (
     OWNER_ID,
     SECRET,
     as_user,
+    connection_rows,
     discovery_document,
     domain_rows,
     put_sso,
 )
-
-
-async def _rows(factory) -> list[SsoConnection]:
-    async with factory() as session:
-        return list((await session.exec(select(SsoConnection))).all())
 
 
 # --- create, read ----------------------------------------------------------
@@ -40,7 +34,7 @@ async def test_put_sso_happy_path(client, url, auth, factory):
     response = put_sso(client, url, domains=["acme.example"])
 
     assert response.status_code == 200, response.text
-    [row] = await _rows(factory)
+    [row] = await connection_rows(factory)
     [claim] = await domain_rows(factory)
     token = claim.verification_token
     assert claim.created_by_user_id == OWNER_ID
@@ -118,7 +112,7 @@ async def test_when_created_without_secret_then_422_and_nothing_written(
 
     assert response.status_code == 422
     assert response.json()["detail"] == {"code": "sso_secret_required"}
-    assert await _rows(factory) == []
+    assert await connection_rows(factory) == []
     assert auth.requests == []
 
 
@@ -135,7 +129,7 @@ async def test_when_client_changes_without_secret_then_422(
 
     assert response.status_code == 422
     assert response.json()["detail"] == {"code": "sso_secret_required"}
-    [row] = await _rows(factory)
+    [row] = await connection_rows(factory)
     assert (row.issuer, row.client_id) == (ISSUER, "hexgate")
 
 
@@ -153,14 +147,14 @@ async def test_when_rediscovery_moves_token_endpoint_without_secret_then_422(
     client, url, idp, factory
 ):
     put_sso(client, url)
-    [before] = await _rows(factory)
+    [before] = await connection_rows(factory)
     idp.document = discovery_document(token_endpoint=f"{ISSUER}/new-token")
 
     response = put_sso(client, url, client_secret=None)
 
     assert response.status_code == 422
     assert response.json()["detail"] == {"code": "sso_secret_required"}
-    [after] = await _rows(factory)
+    [after] = await connection_rows(factory)
     assert after.updated_at == before.updated_at
 
 
@@ -178,7 +172,7 @@ async def test_when_put_twice_then_one_row_and_same_provider(client, url, factor
     first = put_sso(client, url).json()["redirect_uri"]
     second = put_sso(client, url, client_id="hexgate-2").json()
 
-    [row] = await _rows(factory)
+    [row] = await connection_rows(factory)
     assert second["redirect_uri"] == first
     assert row.client_id == "hexgate-2"
 
@@ -193,7 +187,7 @@ async def test_when_issuer_is_private_then_422_not_public(client, url, idp, fact
 
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "sso_issuer_not_public"
-    assert await _rows(factory) == []
+    assert await connection_rows(factory) == []
 
 
 async def test_when_document_issuer_mismatches_then_422_discovery_failed(
@@ -233,7 +227,7 @@ async def test_when_auth_unavailable_then_put_503_and_no_rows(
     response = put_sso(client, url)
 
     assert response.status_code == 503
-    assert await _rows(factory) == []
+    assert await connection_rows(factory) == []
 
 
 async def test_when_auth_down_then_update_503_and_row_unchanged(
@@ -243,7 +237,7 @@ async def test_when_auth_down_then_update_503_and_row_unchanged(
     auth.mode = "down"
 
     assert put_sso(client, url, client_id="other").status_code == 503
-    [row] = await _rows(factory)
+    [row] = await connection_rows(factory)
     assert row.client_id == "hexgate"
 
 
@@ -256,7 +250,7 @@ async def test_delete_sso_happy_path(client, url, auth, factory):
     response = client.delete(url, headers=as_user(OWNER_ID, **ORIGIN))
 
     assert response.status_code == 204
-    assert await _rows(factory) == []
+    assert await connection_rows(factory) == []
     assert auth.providers == {}
 
 
@@ -267,7 +261,7 @@ async def test_when_auth_has_no_provider_then_delete_still_204(
     auth.providers.clear()
 
     assert client.delete(url, headers=as_user(OWNER_ID, **ORIGIN)).status_code == 204
-    assert await _rows(factory) == []
+    assert await connection_rows(factory) == []
 
 
 async def test_when_auth_down_then_delete_503_and_row_kept(client, url, auth, factory):
@@ -277,7 +271,7 @@ async def test_when_auth_down_then_delete_503_and_row_kept(client, url, auth, fa
     response = client.delete(url, headers=as_user(OWNER_ID, **ORIGIN))
 
     assert response.status_code == 503
-    assert len(await _rows(factory)) == 1
+    assert len(await connection_rows(factory)) == 1
 
 
 # --- who may call ----------------------------------------------------------
@@ -288,7 +282,7 @@ async def test_when_not_owner_then_403(client, url, factory, user_id):
     assert client.get(url, headers=as_user(user_id)).status_code == 403
     assert put_sso(client, url, user_id=user_id).status_code == 403
     assert client.delete(url, headers=as_user(user_id, **ORIGIN)).status_code == 403
-    assert await _rows(factory) == []
+    assert await connection_rows(factory) == []
 
 
 async def test_when_put_or_delete_without_dashboard_origin_then_403(
@@ -303,7 +297,7 @@ async def test_when_put_or_delete_without_dashboard_origin_then_403(
         ).status_code
         == 403
     )
-    assert len(await _rows(factory)) == 1
+    assert len(await connection_rows(factory)) == 1
 
 
 async def test_when_unauthenticated_then_401(client, url):
@@ -341,7 +335,7 @@ async def test_when_unauthenticated_then_put_and_delete_401(client, url, factory
     body = {"issuer": ISSUER, "client_id": "hexgate", "client_secret": SECRET}
     assert client.put(url, json=body, headers=ORIGIN).status_code == 401
     assert client.delete(url, headers=ORIGIN).status_code == 401
-    assert await _rows(factory) == []
+    assert await connection_rows(factory) == []
     assert auth.requests == []
 
 
@@ -356,7 +350,7 @@ async def test_when_an_endpoint_host_is_private_then_422_not_public(
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "sso_issuer_not_public"
     assert auth.requests == []
-    assert await _rows(factory) == []
+    assert await connection_rows(factory) == []
 
 
 async def test_when_token_endpoint_hides_a_host_behind_a_backslash_then_422(

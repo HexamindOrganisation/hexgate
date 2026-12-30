@@ -487,7 +487,7 @@ services:
     platform: linux/amd64
     restart: unless-stopped
     ports:
-      # Loopback only: the box's nginx routes the five public /api/auth/ paths
+      # Loopback only: the box's nginx routes the allowlisted /api/auth/ paths
       # here and refuses the rest (platform/nginx). The service always listens
       # on 3000, the port its healthcheck and the api's http://auth:3000 name.
       - "127.0.0.1:${HEXGATE_AUTH_PORT:?HEXGATE_AUTH_PORT missing - add it to the /hexgate/<stage> secret, then make platform-env-pull STAGE=<stage> (DEPLOY.md section 6)}:3000"

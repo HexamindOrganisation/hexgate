@@ -86,6 +86,15 @@ class FakeIdp:
 
 
 @pytest.fixture
+def fresh_settings(monkeypatch) -> Iterator[None]:
+    """The SSO fetches' settings, whatever the developer's own env sets."""
+    monkeypatch.delenv("HEXGATE_SSO_ALLOW_HTTP_ISSUER", raising=False)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture
 def idp(monkeypatch) -> FakeIdp:
     fake = FakeIdp(hosts={"idp.acme.example": [PUBLIC_IP]})
     monkeypatch.setattr(client_metadata, "_resolve", fake.resolve)
@@ -118,10 +127,9 @@ ORIGIN = {"Origin": DASHBOARD}
 class FakeAuth:
     providers: dict[str, dict] = field(default_factory=dict)
     requests: list[httpx.Request] = field(default_factory=list)
-    # "up", "down" (connection refused) or an HTTP status to answer everything with.
+    # "up", "down" (connection refused), "refuses" (PUT answers 400
+    # ``invalid_provider``) or an HTTP status to answer everything with.
     mode: str | int = "up"
-    # PUT answers 400 ``invalid_provider``.
-    refuses_provider: bool = False
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -138,7 +146,7 @@ class FakeAuth:
         if request.method == "DELETE":
             return httpx.Response(204 if self.providers.pop(provider_id, None) else 404)
         body = json.loads(request.content)
-        if self.refuses_provider:
+        if self.mode == "refuses":
             return httpx.Response(400, json={"code": "invalid_provider"})
         if body.get("protocol") == "saml":
             self.providers[provider_id] = body
@@ -236,6 +244,11 @@ def put_sso(client, url, user_id=OWNER_ID, **body):
     }
     payload = {k: v for k, v in payload.items() if v is not None}
     return client.put(url, json=payload, headers=as_user(user_id, **ORIGIN))
+
+
+async def connection_rows(factory) -> list[SsoConnection]:
+    async with factory() as session:
+        return list((await session.exec(select(SsoConnection))).all())
 
 
 async def domain_rows(factory) -> list[SsoDomain]:

@@ -135,12 +135,12 @@ async def put_connection(
     if len(body.domains) > MAX_DOMAINS:
         raise TooManyDomains
     conn = await find_connection(session, org_id)
-    if isinstance(body, SsoConnectionPut):
-        _require_secret(conn, body)
     domains = normalise_all(body.domains)
     provider_id = new_provider_id() if conn is None else conn.provider_id
     if isinstance(body, SsoConnectionPut):
-        client_id, config = body.client_id, await _oidc_config(provider_id, body)
+        _require_secret(conn, body)
+        client_id = body.client_id
+        config = await _oidc_config(provider_id, body)
     else:
         client_id = sp_entity_id(provider_id)
         config = await _saml_config(provider_id, body)
@@ -216,7 +216,9 @@ async def _put_provider(
         raise SecretRequired from exc
     except AuthProviderRefused as exc:
         if isinstance(config, OidcProviderConfig):
-            raise  # this side's bug: nothing the owner typed reaches auth unchecked
+            # This side's bug: nothing the owner typed reaches auth unchecked.
+            _log.error("auth refused the OIDC provider %s", provider_id)
+            raise AuthUnavailable from exc
         # The metadata passed parse_metadata, but Node reads URLs and
         # certificates its own way: still the document, not an outage.
         raise SamlMetadataError(

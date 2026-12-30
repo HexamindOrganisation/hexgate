@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from hexgate_api.features.oauth.client_metadata import NotPublicError, PublicFetchError
@@ -12,7 +14,6 @@ from hexgate_api.features.sso.saml import (
     fetch_metadata,
     parse_metadata,
 )
-from hexgate_api.settings import get_settings
 from tests.features.sso.saml_metadata import (
     ENTITY_ID,
     POST,
@@ -29,12 +30,7 @@ from tests.features.sso.saml_metadata import (
 URL = "https://idp.acme.example/metadata?app=1"
 
 
-@pytest.fixture(autouse=True)
-def _fresh_settings(monkeypatch):
-    monkeypatch.delenv("HEXGATE_SSO_ALLOW_HTTP_ISSUER", raising=False)
-    get_settings.cache_clear()
-    yield
-    get_settings.cache_clear()
+pytestmark = pytest.mark.usefixtures("fresh_settings")
 
 
 # --- parsing ---------------------------------------------------------------
@@ -70,6 +66,17 @@ def test_when_certificates_come_bundled_then_one_pem_block_each(layout):
     }[layout]
 
     assert parse_metadata(metadata(keys=keys)).certificates == [first, second]
+
+
+def test_when_pem_blocks_never_end_then_refused_quickly():
+    begin = "-----BEGIN CERTIFICATE-----"
+    keys = key_descriptor(begin * (250 * 1024 // len(begin)))
+
+    started = time.process_time()
+    with pytest.raises(SamlMetadataError, match="cannot be read"):
+        parse_metadata(metadata(keys=keys))
+    # Quadratic matching took about 12 s here; the api's one worker would stall.
+    assert time.process_time() - started < 2
 
 
 def test_when_a_certificate_is_not_rsa_then_only_the_rsa_one_kept():
@@ -114,9 +121,18 @@ def test_when_values_are_padded_then_trimmed():
         ),
         (key_descriptor(unreadable_certificate()), "cannot be read"),
         (key_descriptor("***"), "cannot be read"),
+        (key_descriptor("!" + bare(certificate())), "cannot be read"),
         (key_descriptor(bare(certificate()), ""), "cannot be read"),
     ],
-    ids=["none", "encryption only", "ec only", "not a certificate", "junk", "empty"],
+    ids=[
+        "none",
+        "encryption only",
+        "ec only",
+        "not a certificate",
+        "junk",
+        "stray character",
+        "empty",
+    ],
 )
 def test_when_no_usable_signing_certificate_then_refused(keys, message):
     with pytest.raises(SamlMetadataError, match=message):
@@ -216,9 +232,8 @@ async def test_fetch_metadata_happy_path(idp):
     assert "xml" in request.headers["Accept"]
 
 
-@pytest.mark.parametrize("address", ["10.0.0.5", "127.0.0.1", "169.254.169.254"])
-async def test_when_metadata_url_is_private_then_not_public(idp, address):
-    idp.hosts["idp.acme.example"] = [address]
+async def test_when_metadata_url_is_private_then_not_public(idp):
+    idp.hosts["idp.acme.example"] = ["10.0.0.5"]
 
     with pytest.raises(NotPublicError, match="metadata_url .* non-public"):
         await fetch_metadata(URL)

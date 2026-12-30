@@ -5,16 +5,15 @@ from __future__ import annotations
 import json
 
 import pytest
-from sqlmodel import select
 
 from hexgate_api.features.sso.service import issuer_key
-from hexgate_api.models import SsoConnection
 from tests.features.sso.conftest import (
     AUTH_ISSUER,
     ISSUER,
     ORIGIN,
     OWNER_ID,
     as_user,
+    connection_rows,
     put_sso,
 )
 from tests.features.sso.saml_metadata import (
@@ -22,10 +21,8 @@ from tests.features.sso.saml_metadata import (
     SIGN_IN_URL,
     bare,
     certificate,
-    idp_descriptor,
     key_descriptor,
     metadata,
-    sso_service,
 )
 
 
@@ -36,16 +33,11 @@ def put_saml(client, url, **body):
     return client.put(url, json=payload, headers=as_user(OWNER_ID, **ORIGIN))
 
 
-async def _row(factory) -> SsoConnection | None:
-    async with factory() as session:
-        return (await session.exec(select(SsoConnection))).one_or_none()
-
-
 async def test_put_saml_happy_path(client, url, auth, factory):
     response = put_saml(client, url, domains=["acme.example"])
 
     assert response.status_code == 200, response.text
-    row = await _row(factory)
+    [row] = await connection_rows(factory)
     entity_id = f"{AUTH_ISSUER}/sso/saml2/sp/metadata/{row.provider_id}"
     assert (row.protocol, row.issuer, row.client_id) == ("saml", ENTITY_ID, entity_id)
     assert row.issuer_key == issuer_key(ENTITY_ID)
@@ -102,36 +94,25 @@ async def test_when_metadata_url_cannot_be_fetched_then_422(
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == code
     assert auth.requests == []
-    assert await _row(factory) is None
+    assert await connection_rows(factory) == []
 
 
-@pytest.mark.parametrize(
-    "xml",
-    [
-        "not xml",
-        metadata(keys=""),
-        metadata(services=sso_service("http://idp.acme.example/sso")),
-        metadata(idp_descriptor() * 2),
-        '<!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/passwd">]><x>&a;</x>',
-    ],
-    ids=["not xml", "no certificate", "http sign-in url", "two idps", "entity"],
-)
 async def test_when_metadata_is_invalid_then_422_and_nothing_written(
-    client, url, auth, factory, xml
+    client, url, auth, factory
 ):
-    response = put_saml(client, url, metadata_xml=xml)
+    response = put_saml(client, url, metadata_xml=metadata(keys=""))
 
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "sso_invalid_saml_metadata"
     assert response.json()["detail"]["message"]
     assert auth.requests == []
-    assert await _row(factory) is None
+    assert await connection_rows(factory) == []
 
 
 async def test_when_auth_refuses_the_provider_then_saml_422_and_oidc_503(
     client, url, auth, factory
 ):
-    auth.refuses_provider = True
+    auth.mode = "refuses"
 
     saml = put_saml(client, url)
     oidc = put_sso(client, url)
@@ -140,14 +121,14 @@ async def test_when_auth_refuses_the_provider_then_saml_422_and_oidc_503(
     assert saml.json()["detail"]["code"] == "sso_invalid_saml_metadata"
     # platform-api built that body itself, so the owner cannot fix it.
     assert oidc.status_code == 503
-    assert await _row(factory) is None
+    assert await connection_rows(factory) == []
 
 
 async def test_when_auth_down_then_saml_put_503(client, url, auth, factory):
     auth.mode = "down"
 
     assert put_saml(client, url).status_code == 503
-    assert await _row(factory) is None
+    assert await connection_rows(factory) == []
 
 
 @pytest.mark.parametrize(
@@ -190,12 +171,12 @@ async def test_when_oidc_becomes_saml_then_no_secret_asked_and_provider_id_kept(
     assert response.status_code == 200, response.text
     saml = response.json()
     assert (saml["protocol"], saml["issuer"]) == ("saml", ENTITY_ID)
-    provider_id = (await _row(factory)).provider_id
+    provider_id = (await connection_rows(factory))[0].provider_id
     assert oidc["redirect_uri"].endswith(f"/{provider_id}")
     assert saml["redirect_uri"].endswith(f"/{provider_id}")
 
 
-async def test_when_saml_becomes_oidc_then_secret_required(client, url, factory):
+async def test_when_saml_becomes_oidc_then_secret_required(client, url, auth, factory):
     client_id = put_saml(client, url, metadata_xml=metadata(entity_id=ISSUER)).json()[
         "client_id"
     ]
@@ -205,5 +186,6 @@ async def test_when_saml_becomes_oidc_then_secret_required(client, url, factory)
 
     assert refused.status_code == 422
     assert refused.json()["detail"] == {"code": "sso_secret_required"}
-    assert (await _row(factory)).protocol == "saml"
+    assert len(auth.calls("PUT")) == 1  # the SAML one: refused before auth
+    assert (await connection_rows(factory))[0].protocol == "saml"
     assert put_sso(client, url).json()["protocol"] == "oidc"

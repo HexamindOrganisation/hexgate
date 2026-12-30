@@ -26,7 +26,7 @@ class AuthUnavailable(Exception):
     """auth did not answer, or answered with a code its contract does not have."""
 
 
-class AuthProviderRefused(AuthUnavailable):
+class AuthProviderRefused(Exception):
     """auth read the provider and refused it (``invalid_provider``)."""
 
 
@@ -95,12 +95,12 @@ class AuthClient:
         response = await self._send("PUT", provider_id, json=config.body())
         if response.status_code == 204:
             return
-        if response.status_code == 400 and _code(response) == "secret_required":
+        code = _code(response) if response.status_code == 400 else None
+        if code == "secret_required":
             raise AuthSecretRequired
-        unexpected = self._unexpected(response)
-        if response.status_code == 400 and _code(response) == "invalid_provider":
+        if code == "invalid_provider":
             raise AuthProviderRefused
-        raise unexpected
+        raise self._unexpected(response)
 
     async def delete_provider(self, provider_id: str) -> None:
         """Delete the provider; one auth does not have counts as deleted."""
@@ -128,9 +128,8 @@ class AuthClient:
                 raise AuthUnavailable from exc
 
     def _unexpected(self, response: httpx.Response) -> AuthUnavailable:
-        # 401 means the two services hold different tokens; 400
-        # invalid_provider means this side sent a body auth refuses. Both are
-        # deploy or code bugs, so they are logged with the code.
+        # 401, for one, means the two services hold different tokens: a deploy or
+        # code bug, so it is logged with the code.
         _log.error(
             "auth %s %s answered %s %s",
             response.request.method,
