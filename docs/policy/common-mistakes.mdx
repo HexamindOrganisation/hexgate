@@ -1,6 +1,6 @@
 ---
 title: "Common mistakes"
-description: "The traps to check every time you write or change a policy: agent reach, egress, safe patterns, scope, usage caps and trust."
+description: "The traps to check every time you write or change a policy: agent reach, egress, safe patterns, scope, modules, usage caps and trust."
 ---
 
 Each item below is a mistake that validates, or looks right, and still does the
@@ -105,6 +105,15 @@ egress layers with the other checks: [Egress rules](/policy/egress).
   narrow a grant; they never grant.
 - **Strict types.** `true` is not `1`, a number compared with a string fails
   closed, and a missing field fails closed.
+
+## Modules
+
+- **A floor's `default_policy` mode doesn't reach unlisted tools.** Any
+  `default_policy` on a boundary other than `deny` makes it a floor, and a
+  floor only subtracts what it names: unlisted tools pass through to the
+  capabilities as they are. So `default_policy: { mode: approval_required }`
+  on a boundary does not put unlisted tools behind approval. List each tool
+  that needs approval in the boundary with `mode: approval_required`.
 
 ## Usage caps
 
