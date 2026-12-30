@@ -1,6 +1,6 @@
 """The auth service's internal provider routes, as platform-api calls them.
 
-auth holds each connection's client secret and runs the OIDC sign-in;
+auth holds each connection's client secret and runs the sign-in;
 platform-api holds everything else. These routes are on the compose network
 only, behind a bearer token, and auth answers them with a small fixed set of
 codes. Any other answer, or no answer, is ``AuthUnavailable``: the caller
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict, dataclass
+from typing import Any, Literal
 
 import httpx
 
@@ -25,14 +26,18 @@ class AuthUnavailable(Exception):
     """auth did not answer, or answered with a code its contract does not have."""
 
 
+class AuthProviderRefused(AuthUnavailable):
+    """auth read the provider and refused it (``invalid_provider``)."""
+
+
 class AuthSecretRequired(Exception):
     """auth has no secret it may reuse for this client: a new provider, or a
     changed issuer, client id or token endpoint, sent without one."""
 
 
 @dataclass(frozen=True)
-class ProviderConfig:
-    """The body of auth's provider PUT, in its field names.
+class OidcProviderConfig:
+    """The body of auth's provider PUT for an OIDC IdP, in its field names.
 
     No ``userInfoEndpoint``: auth accepts it and does not store it.
     """
@@ -48,6 +53,23 @@ class ProviderConfig:
     def body(self) -> dict[str, str]:
         # Absent, not null, when there is no secret: auth then keeps its own.
         return {key: value for key, value in asdict(self).items() if value is not None}
+
+
+@dataclass(frozen=True)
+class SamlProviderConfig:
+    """The body of auth's provider PUT for a SAML IdP, in its field names."""
+
+    issuer: str
+    entryPoint: str
+    certificates: list[str]
+    domain: str
+    protocol: Literal["saml"] = "saml"
+
+    def body(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+type ProviderConfig = OidcProviderConfig | SamlProviderConfig
 
 
 class AuthClient:
@@ -75,7 +97,10 @@ class AuthClient:
             return
         if response.status_code == 400 and _code(response) == "secret_required":
             raise AuthSecretRequired
-        raise self._unexpected(response)
+        unexpected = self._unexpected(response)
+        if response.status_code == 400 and _code(response) == "invalid_provider":
+            raise AuthProviderRefused
+        raise unexpected
 
     async def delete_provider(self, provider_id: str) -> None:
         """Delete the provider; one auth does not have counts as deleted."""

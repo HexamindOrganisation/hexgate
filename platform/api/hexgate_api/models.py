@@ -233,7 +233,7 @@ class OrganizationMember(SQLModel, table=True):
 
 
 class SsoConnection(SQLModel, table=True):
-    """An org's company IdP (OIDC), one per org.
+    """An org's company IdP (OIDC or SAML), one per org.
 
     The client secret is not here: the ``auth`` service holds the only copy.
     Deleting the break-glass user leaves ``enforced`` on with no one exempt.
@@ -246,10 +246,11 @@ class SsoConnection(SQLModel, table=True):
     # The ``auth`` service's provider id: "sso_" + 12 random url-safe chars,
     # so the redirect URI never reveals the org id.
     provider_id: str = Field(unique=True)
-    protocol: str  # "oidc"
+    protocol: str  # "oidc" or "saml"
     issuer: str
     # First 16 hex chars of sha256(issuer), the namespace of the IdP's subs.
     issuer_key: str
+    # SAML has no client id: Hexgate's own entity id at the IdP.
     client_id: str
     enforced: bool = Field(default=False)
     # The one owner still allowed a password login once SSO is required.

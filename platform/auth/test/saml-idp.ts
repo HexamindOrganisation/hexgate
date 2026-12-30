@@ -58,7 +58,24 @@ export interface Answer {
   algorithm?: string;
   /** Leave the certificate out of the signature. */
   anonymous?: boolean;
-  sign?: "assertion" | "response" | "none";
+  sign?: "assertion" | "response" | "both" | "none";
+  /** Signs the response when `sign` is "both"; `signer` by default. */
+  responseSigner?: Key;
+}
+
+function withSignature(xml: string, part: "assertion" | "response", signer: Key, { algorithm, anonymous }: Answer): string {
+  const element = part === "response" ? "/*" : "/*/*[local-name(.)='Assertion']";
+  const signed = samlify.SamlLib.constructSAMLSignature({
+    rawSamlMessage: xml,
+    ...(part === "response" ? { isMessageSigned: true } : { referenceTagXPath: element }),
+    privateKey: signer.key,
+    signingCert: samlify.Utility.normalizeCerString(signer.cert),
+    signatureAlgorithm: algorithm ?? RSA_SHA256,
+    signatureConfig: { prefix: "ds", location: { reference: `${element}/*[local-name(.)='Issuer']`, action: "after" } },
+    isBase64Output: false,
+  });
+  // KeyInfo is outside what the signature covers, so it can go; in "both", the response's signature is made after that.
+  return anonymous ? signed.replace(/<ds:KeyInfo>.*?<\/ds:KeyInfo>/s, "") : signed;
 }
 
 /** The base64 SAMLResponse for `providerId`. */
@@ -80,21 +97,11 @@ export function samlResponse(providerId: string, a: Answer): string {
     (email === null ? "" : `<saml:AttributeStatement><saml:Attribute Name="email">${[email].flat().map(value => `<saml:AttributeValue>${value}</saml:AttributeValue>`).join("")}</saml:Attribute></saml:AttributeStatement>`) +
     `</saml:Assertion></samlp:Response>`;
   if (a.sign === "none") return Buffer.from(xml).toString("base64");
-  const signed = samlify.SamlLib.constructSAMLSignature({
-    rawSamlMessage: xml,
-    ...(a.sign === "response" ? { isMessageSigned: true } : { referenceTagXPath: "/*/*[local-name(.)='Assertion']" }),
-    privateKey: a.signer.key,
-    signingCert: samlify.Utility.normalizeCerString(a.signer.cert),
-    signatureAlgorithm: a.algorithm ?? RSA_SHA256,
-    signatureConfig: {
-      prefix: "ds",
-      location: { reference: a.sign === "response" ? "/*/*[local-name(.)='Issuer']" : "/*/*[local-name(.)='Assertion']/*[local-name(.)='Issuer']", action: "after" },
-    },
-    isBase64Output: false,
-  });
-  // KeyInfo is outside what the signature covers.
-  const xmlOut = a.anonymous ? signed.replace(/<ds:KeyInfo>.*?<\/ds:KeyInfo>/s, "") : signed;
-  return Buffer.from(xmlOut).toString("base64");
+  let signed = xml;
+  // The assertion first: the response's signature then covers it, signature included.
+  if (a.sign !== "response") signed = withSignature(signed, "assertion", a.signer, a);
+  if (a.sign === "response" || a.sign === "both") signed = withSignature(signed, "response", a.responseSigner ?? a.signer, a);
+  return Buffer.from(signed).toString("base64");
 }
 
 /** Posts the answer as the IdP's page makes the browser do: a cross-site form. */

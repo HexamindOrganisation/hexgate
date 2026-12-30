@@ -136,6 +136,18 @@ test.each([
   expect((await samlSignIn({ signer: which === "first" ? idp : next, anonymous })).landed).toBe(COMPLETE);
 });
 
+// Many IdPs sign both. Each signature may come from either pinned key while the IdP rotates.
+test.each<[string, () => Partial<Answer>]>([
+  ["the_same_key", () => ({})],
+  ["the_second_pinned_key_unnamed", () => ({ signer: next, anonymous: true })],
+  ["two_pinned_keys", () => ({ responseSigner: next })],
+])("test_when_response_and_assertion_both_signed_by_%s_then_signs_in", async (_, answer) => {
+  const { browser, SAMLResponse, landed } = await samlSignIn({ sign: "both", nameId: "p-both", email: "both@acme.example", ...answer() });
+  expect(Buffer.from(SAMLResponse, "base64").toString().match(/<ds:Signature /g)).toHaveLength(2);
+  expect(landed).toBe(COMPLETE);
+  expect(await handoffClaims(browser)).toMatchObject({ idp_sub: "p-both", email: "both@acme.example" });
+});
+
 const { RSA_SHA1 } = samlify.Constants.algorithms.signature;
 test.each<[string, () => Partial<Answer>, string]>([
   ["unsigned", () => ({ sign: "none" }), "Invalid SAML response"],

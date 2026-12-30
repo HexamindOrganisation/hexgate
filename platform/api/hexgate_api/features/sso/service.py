@@ -18,9 +18,12 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from hexgate_api.features.sso.auth_client import (
     AuthClient,
+    AuthProviderRefused,
     AuthSecretRequired,
     AuthUnavailable,
+    OidcProviderConfig,
     ProviderConfig,
+    SamlProviderConfig,
 )
 from hexgate_api.features.sso.discovery import discover
 from hexgate_api.features.sso.domains import (
@@ -33,13 +36,25 @@ from hexgate_api.features.sso.domains import (
     txt_name,
     txt_value,
 )
+from hexgate_api.features.sso.saml import (
+    SamlMetadataError,
+    acs_url,
+    fetch_metadata,
+    parse_metadata,
+    sp_entity_id,
+)
 from hexgate_api.models import SsoConnection, SsoDomain, utcnow
-from hexgate_api.schemas import SsoConnectionPut, SsoConnectionRead, SsoDomainRead
+from hexgate_api.schemas import (
+    SsoConnectionPut,
+    SsoConnectionRead,
+    SsoDomainRead,
+    SsoSamlConnectionPut,
+)
 from hexgate_api.settings import get_settings
 
 _log = logging.getLogger(__name__)
 
-# The scopes auth requests; the owner's IdP app must allow them.
+# The scopes auth requests from an OIDC IdP; the owner's IdP app must allow them.
 SCOPES = ["openid", "email", "profile"]
 
 
@@ -79,13 +94,14 @@ async def find_connection(session: AsyncSession, org_id: str) -> SsoConnection |
 async def read_connection(
     session: AsyncSession, conn: SsoConnection, *, needs_secret: bool
 ) -> SsoConnectionRead:
+    saml = conn.protocol == "saml"
     domains = await list_domains(session, conn.id)
     return SsoConnectionRead(
         protocol=conn.protocol,
         issuer=conn.issuer,
         client_id=conn.client_id,
-        redirect_uri=redirect_uri(conn.provider_id),
-        scopes=SCOPES,
+        redirect_uri=(acs_url if saml else redirect_uri)(conn.provider_id),
+        scopes=[] if saml else SCOPES,
         enforced=conn.enforced,
         break_glass_user_id=conn.break_glass_user_id,
         needs_secret=needs_secret,
@@ -105,59 +121,44 @@ def _read_domain(row: SsoDomain) -> SsoDomainRead:
 async def put_connection(
     session: AsyncSession,
     org_id: str,
-    body: SsoConnectionPut,
+    body: SsoConnectionPut | SsoSamlConnectionPut,
     actor_id: str,
     auth: AuthClient,
 ) -> SsoConnection:
     """Create or replace the org's connection.
 
-    Raises ``TooManyDomains``, ``SecretRequired``, ``DomainNotAllowed``, ``DomainTaken``, the
-    discovery errors, or ``AuthUnavailable``; on any of them nothing is
-    committed, the domain rows included.
+    Raises ``TooManyDomains``, ``SecretRequired``, ``DomainNotAllowed``,
+    ``DomainTaken``, ``SamlMetadataError``, the discovery errors, or
+    ``AuthUnavailable``; on any of them nothing is committed, the domain rows
+    included.
     """
     if len(body.domains) > MAX_DOMAINS:
         raise TooManyDomains
     conn = await find_connection(session, org_id)
-    new_client = (
-        conn is None or conn.issuer != body.issuer or conn.client_id != body.client_id
-    )
-    # Never let auth reuse a stored secret for another client. auth refuses
-    # that too, and also when only the token endpoint moved.
-    if new_client and body.client_secret is None:
-        raise SecretRequired
+    if isinstance(body, SsoConnectionPut):
+        _require_secret(conn, body)
     domains = normalise_all(body.domains)
-    endpoints = await discover(body.issuer)
+    provider_id = new_provider_id() if conn is None else conn.provider_id
+    if isinstance(body, SsoConnectionPut):
+        client_id, config = body.client_id, await _oidc_config(provider_id, body)
+    else:
+        client_id = sp_entity_id(provider_id)
+        config = await _saml_config(provider_id, body)
     created = conn is None
     if conn is None:
         conn = SsoConnection(
-            org_id=org_id,
-            provider_id=new_provider_id(),
-            protocol="oidc",
-            created_by_user_id=actor_id,
+            org_id=org_id, provider_id=provider_id, created_by_user_id=actor_id
         )
-    conn.issuer = body.issuer
-    conn.issuer_key = issuer_key(body.issuer)
-    conn.client_id = body.client_id
+    conn.protocol = body.protocol
+    conn.issuer = config.issuer
+    conn.issuer_key = issuer_key(config.issuer)
+    conn.client_id = client_id
     conn.updated_at = utcnow()
     conn.updated_by_user_id = actor_id
     session.add(conn)
     await session.flush()
     await replace_domains(session, conn, domains, actor_id)
-    try:
-        await auth.put_provider(
-            conn.provider_id,
-            ProviderConfig(
-                issuer=body.issuer,
-                clientId=body.client_id,
-                clientSecret=body.client_secret,
-                authorizationEndpoint=endpoints.authorization,
-                tokenEndpoint=endpoints.token,
-                jwksEndpoint=endpoints.jwks,
-                domain=auth_domain(conn.provider_id),
-            ),
-        )
-    except AuthSecretRequired as exc:
-        raise SecretRequired from exc
+    await _put_provider(auth, provider_id, config)
     try:
         await session.commit()
     except Exception:
@@ -165,6 +166,62 @@ async def put_connection(
             await _forget_provider(auth, conn.provider_id)
         raise
     return conn
+
+
+def _require_secret(conn: SsoConnection | None, body: SsoConnectionPut) -> None:
+    """Never let auth reuse a stored secret for another client. auth refuses
+    that too, and also when only the token endpoint moved."""
+    same_client = (
+        conn is not None
+        and conn.protocol == "oidc"
+        and conn.issuer == body.issuer
+        and conn.client_id == body.client_id
+    )
+    if not same_client and body.client_secret is None:
+        raise SecretRequired
+
+
+async def _oidc_config(provider_id: str, body: SsoConnectionPut) -> OidcProviderConfig:
+    endpoints = await discover(body.issuer)
+    return OidcProviderConfig(
+        issuer=body.issuer,
+        clientId=body.client_id,
+        clientSecret=body.client_secret,
+        authorizationEndpoint=endpoints.authorization,
+        tokenEndpoint=endpoints.token,
+        jwksEndpoint=endpoints.jwks,
+        domain=auth_domain(provider_id),
+    )
+
+
+async def _saml_config(
+    provider_id: str, body: SsoSamlConnectionPut
+) -> SamlProviderConfig:
+    xml = body.metadata_xml or await fetch_metadata(body.metadata_url)
+    idp = parse_metadata(xml)
+    return SamlProviderConfig(
+        issuer=idp.entity_id,
+        entryPoint=idp.sign_in_url,
+        certificates=idp.certificates,
+        domain=auth_domain(provider_id),
+    )
+
+
+async def _put_provider(
+    auth: AuthClient, provider_id: str, config: ProviderConfig
+) -> None:
+    try:
+        await auth.put_provider(provider_id, config)
+    except AuthSecretRequired as exc:
+        raise SecretRequired from exc
+    except AuthProviderRefused as exc:
+        if isinstance(config, OidcProviderConfig):
+            raise  # this side's bug: nothing the owner typed reaches auth unchecked
+        # The metadata passed parse_metadata, but Node reads URLs and
+        # certificates its own way: still the document, not an outage.
+        raise SamlMetadataError(
+            "the sign-in service refused this identity provider's metadata"
+        ) from exc
 
 
 async def _forget_provider(auth: AuthClient, provider_id: str) -> None:

@@ -17,6 +17,7 @@ from urllib.parse import SplitResult, urlunsplit
 
 from hexgate_api.features.oauth.client_metadata import (
     FetchSpec,
+    Insecure,
     NotPublicError,
     PublicFetchError,
     check_public_host,
@@ -44,13 +45,18 @@ class Endpoints:
     jwks: str
 
 
+def insecure_fetch() -> Insecure:
+    """What the SSO fetches accept beyond https to public addresses."""
+    return "private" if get_settings().sso_allow_http_issuer else "off"
+
+
 def _spec(url_label: str) -> FetchSpec:
     return FetchSpec(
         url_label=url_label,
         document_label="discovery",
         timeout=TIMEOUT_SECONDS,
         max_bytes=MAX_DOCUMENT_BYTES,
-        insecure="private" if get_settings().sso_allow_http_issuer else "off",
+        insecure=insecure_fetch(),
     )
 
 

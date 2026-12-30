@@ -6,7 +6,7 @@ test states where a host resolves and what the issuer serves.
 
 The fake auth answers its internal routes as ``platform/auth`` does: GET
 200/404, PUT 204 or 400 ``secret_required`` (a new provider, or a changed
-issuer, client id or token endpoint, without a secret), DELETE 204/404.
+issuer, client id or token endpoint, without a secret; none is asked of a SAML provider), DELETE 204/404.
 """
 
 from __future__ import annotations
@@ -64,7 +64,8 @@ def discovery_document(issuer: str = ISSUER, **overrides) -> dict:
 class FakeIdp:
     # host -> addresses; a host missing here does not resolve.
     hosts: dict[str, list[str]] = field(default_factory=dict)
-    document: dict = field(default_factory=discovery_document)
+    # Bytes are served as they are, anything else as JSON.
+    document: dict | bytes = field(default_factory=discovery_document)
     status: int = 200
     requests: list[httpx.Request] = field(default_factory=list)
 
@@ -73,7 +74,10 @@ class FakeIdp:
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        body = json.dumps(self.document).encode()
+        document = self.document
+        body = (
+            document if isinstance(document, bytes) else json.dumps(document).encode()
+        )
 
         async def stream():
             yield body
@@ -116,6 +120,8 @@ class FakeAuth:
     requests: list[httpx.Request] = field(default_factory=list)
     # "up", "down" (connection refused) or an HTTP status to answer everything with.
     mode: str | int = "up"
+    # PUT answers 400 ``invalid_provider``.
+    refuses_provider: bool = False
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -132,8 +138,13 @@ class FakeAuth:
         if request.method == "DELETE":
             return httpx.Response(204 if self.providers.pop(provider_id, None) else 404)
         body = json.loads(request.content)
+        if self.refuses_provider:
+            return httpx.Response(400, json={"code": "invalid_provider"})
+        if body.get("protocol") == "saml":
+            self.providers[provider_id] = body
+            return httpx.Response(204)
         same_client = stored is not None and all(
-            stored[k] == body[k] for k in ("issuer", "clientId", "tokenEndpoint")
+            stored.get(k) == body[k] for k in ("issuer", "clientId", "tokenEndpoint")
         )
         secret = body.get("clientSecret") or (
             stored["clientSecret"] if same_client else None

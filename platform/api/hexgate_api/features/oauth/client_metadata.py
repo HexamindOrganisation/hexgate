@@ -1,8 +1,8 @@
-"""Fetch a JSON document from a URL a user typed without opening an SSRF hole.
+"""Fetch a document from a URL a user typed without opening an SSRF hole.
 
 Written for OAuth clients' metadata documents, and also used for an SSO
-issuer's discovery document (``features/sso/discovery.py``), which an org
-owner names the same way.
+issuer's discovery document (``features/sso/discovery.py``) and a SAML IdP's
+metadata (``features/sso/saml.py``), which an org owner names the same way.
 
 An MCP client names itself by a URL, its Client ID Metadata Document, and the
 API fetches that URL to learn where the client may redirect a login. Whoever
@@ -74,7 +74,7 @@ type Insecure = Literal["off", "loopback", "private"]
 
 
 class PublicFetchError(Exception):
-    """The document could not be fetched or is not a JSON object.
+    """The document could not be fetched or is not what the caller asked for.
 
     The message says why and names no internal address, so the caller may
     show it to the user who typed the URL.
@@ -101,6 +101,7 @@ class FetchSpec:
     timeout: float
     max_bytes: int
     insecure: Insecure = "off"
+    accept: str = "application/json"
 
 
 async def fetch_client_metadata(
@@ -136,16 +137,23 @@ async def fetch_public_json(raw_url: str, spec: FetchSpec) -> dict[str, Any]:
     Raises ``NotPublicError`` for a URL that is not https or a host that is
     not public, ``PublicFetchError`` for every other failure.
     """
+    return _parse_document(await fetch_public(raw_url, spec), spec)
+
+
+async def fetch_public(raw_url: str, spec: FetchSpec) -> bytes:
+    """Fetch the body at ``raw_url`` under the guard, whatever it holds.
+
+    Raises as ``fetch_public_json`` does, the JSON errors aside.
+    """
     url = parse_url(raw_url, spec)
     try:
         async with asyncio.timeout(spec.timeout):
             addresses = await _checked_addresses(url, spec)
-            body = await _get_from_any(url, addresses, spec)
+            return await _get_from_any(url, addresses, spec)
     except TimeoutError as exc:
         raise PublicFetchError(
             f"{spec.document_label} fetch timed out after {spec.timeout:g}s"
         ) from exc
-    return _parse_document(body, spec)
 
 
 def parse_url(raw_url: str, spec: FetchSpec) -> SplitResult:
@@ -317,7 +325,7 @@ async def _get(
             target,
             headers={
                 "Host": host_header,
-                "Accept": "application/json",
+                "Accept": spec.accept,
                 "Accept-Encoding": "identity",
             },
             extensions={"sni_hostname": url.hostname},
