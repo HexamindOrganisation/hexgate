@@ -25,9 +25,10 @@ DEDUP_MAX_ENTRIES = 500_000
 # every live entry, so record time is capped at our wall clock plus this.
 DEDUP_MAX_CLOCK_SKEW_MS = 60 * 1000
 
-# (project_id, event_id.int): the tables' own identity. The int, not the UUID
-# object, keeps a full cache well under 200MB.
-DedupKey = tuple[str, int]
+# (project_id, event type, event_id.int): each event type has its own table, so
+# two types may share an id. The int, not the UUID object, keeps a full cache
+# well under 200MB.
+DedupKey = tuple[str, type, int]
 
 
 def _wall_clock_ms() -> int:

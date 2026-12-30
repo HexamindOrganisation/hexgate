@@ -480,8 +480,8 @@ fetch, and an oversized DLQ envelope would be dropped client-side. Per poll
    lengths and enum checks apply everywhere). `occurred_at` is the span's
    `start_time_unix_nano` (zero → rejected). A rejected span becomes a DLQ
    envelope; its siblings in the same record are unaffected.
-4. **Dedup** by `(project_id, event_id)`, within the poll and across polls:
-   a span whose id this process already stored is skipped. The cross-poll
+4. **Dedup** by `(project_id, event type, event_id)`, within the poll and
+   across polls: a span this process already stored is skipped. The cross-poll
    cache (`jobs/enricher/dedup.py`) keeps ids for 15 minutes of Kafka record
    time, three times the Collector's produce-retry horizon, capped at 500 000
    entries, and remembers an id only after its insert acks.

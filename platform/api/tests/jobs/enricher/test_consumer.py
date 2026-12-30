@@ -176,6 +176,30 @@ async def test_when_a_run_span_arrives_twice_in_one_poll_then_inserted_once(
     assert len(args.args[1]) == 1
 
 
+@pytest.mark.parametrize("polls", [1, 2])
+async def test_when_two_event_types_share_an_event_id_then_both_are_inserted(
+    make_job, polls: int
+) -> None:
+    # Each type lands in its own table, so a shared id is not a duplicate.
+    job, clickhouse, consumer, producer, calls = make_job()
+    decision = decision_attrs()
+    usage = usage_attrs(**{semconv.EVENT_ID: decision[semconv.EVENT_ID]})
+    records = [
+        _record([(semconv.SCOPE_AUDIT, [make_span(decision)])], offset=0),
+        _record([(semconv.SCOPE_USAGE, [make_span(usage)])], offset=1),
+    ]
+
+    if polls == 1:
+        await job._process_poll(records)
+    else:
+        await job._process_poll(records[:1])
+        await job._process_poll(records[1:])
+
+    tables = [call.args[0] for call in clickhouse.insert.call_args_list]
+    assert len(tables) == 2
+    assert len(set(tables)) == 2
+
+
 async def test_when_two_projects_share_an_event_id_then_both_are_inserted(
     make_job,
 ) -> None:
@@ -399,6 +423,22 @@ async def test_when_the_record_value_is_none_then_whole_record_to_dlq(
     envelope = json.loads(producer.sent[0][2])
     assert envelope["error_class"] == "decode"
     assert envelope["record_value_base64"] == ""  # no bytes to carry
+    assert consumer.commits == 1
+
+
+async def test_when_the_record_key_is_empty_then_spans_parked_as_missing_key(
+    make_job,
+) -> None:
+    # "" is no attribution either: inserted, the rows would be invisible to
+    # every project-scoped query.
+    job, clickhouse, consumer, producer, calls = make_job()
+    records = [_record([(semconv.SCOPE_AUDIT, [make_span(decision_attrs())])], key=b"")]
+
+    await job._process_poll(records)
+
+    clickhouse.insert.assert_not_called()
+    envelope = json.loads(producer.sent[0][2])
+    assert envelope["error_class"] == "missing_key"
     assert consumer.commits == 1
 
 
