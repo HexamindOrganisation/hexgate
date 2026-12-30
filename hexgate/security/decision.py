@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Final, Protocol, runtime_checkable
+from typing import Any, Final, Literal, Protocol, runtime_checkable
 
 from hexgate.runtime.agent_usage import UsageScopeKind
 from hexgate.security.usage_inputs import NO_USAGE, UsageInputs
@@ -317,6 +317,9 @@ DETACHED_RUN: Final[RunAttribution] = RunAttribution()
 
 _NO_USAGE_STATES: Final[Mapping[UsageScopeKind, str]] = MappingProxyType({})
 
+# Where a halting guard ran: before the tool (a pre-guard) or on its result.
+GuardPosition = Literal["before_tool", "after_tool"]
+
 
 @dataclass(frozen=True, slots=True)
 class Decision:
@@ -355,6 +358,12 @@ class Decision:
     # constraints reference; empty unless a usage constraint failed. For the app, to
     # tell a user over quota from an agent over quota; never for the model.
     quota_scopes: frozenset[UsageScopeKind] = frozenset()
+    # The guard that halted the call (its label) and where it ran, on a DENY or
+    # NEEDS_APPROVAL a guard raised; ``None`` on a decision no guard made. Audit-
+    # only, absent from as_error_payload: the model already sees the guard's
+    # reason. The guard's free-text ``detail`` is never recorded here.
+    halted_by: str | None = None
+    guard_position: GuardPosition | None = None
 
     @classmethod
     def from_verdict(

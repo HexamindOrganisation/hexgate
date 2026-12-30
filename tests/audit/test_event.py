@@ -518,3 +518,18 @@ def test_run_fields_are_otlp_attribute_values() -> None:
         semconv.RUN_ELAPSED_MS,
     }
     assert all(isinstance(wire[key], (str, int)) for key in run_keys)
+
+
+def test_span_attributes_carry_the_halting_guard() -> None:
+    d = _decision(
+        error_type="guard_denied", halted_by="pii_scrubber", guard_position="after_tool"
+    )
+    wire = AuditEvent(decision=d).span_attributes()
+    assert wire[semconv.HALTED_BY] == "pii_scrubber"
+    assert wire[semconv.GUARD_POSITION] == "after_tool"
+
+
+def test_span_attributes_omit_the_guard_when_no_guard_halted() -> None:
+    wire = AuditEvent(decision=_decision()).span_attributes()
+    assert semconv.HALTED_BY not in wire
+    assert semconv.GUARD_POSITION not in wire

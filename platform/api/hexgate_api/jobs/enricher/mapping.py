@@ -112,6 +112,9 @@ def _decision_fields(attrs: dict[str, Any], scope: str) -> dict[str, Any]:
         ),
         "deciding_role": as_str(attrs.get(semconv.DECIDING_ROLE)),
         "error_type": as_str(attrs.get(semconv.ERROR_TYPE)),
+        # Absent unless a guard halted the call: as_str maps that to "".
+        "halted_by": as_str(attrs.get(semconv.HALTED_BY)),
+        "guard_position": as_str(attrs.get(semconv.GUARD_POSITION)),
         "reason": as_str(attrs.get(semconv.REASON)),
         # Redaction/caps happen here, before validation, so an over-long
         # violations list is bounded rather than rejected, and the batch

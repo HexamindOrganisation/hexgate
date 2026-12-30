@@ -88,6 +88,10 @@ ATTRIBUTES = "sec_ai.attributes"
 USAGE_STATE = "sec_ai.usage_state"
 USER_USAGE_STATE = "sec_ai.user_usage_state"
 USAGE_IDENTITY = "sec_ai.usage_identity"
+# The guard that halted the call and where it ran ("before_tool" | "after_tool");
+# omitted when no guard halted it. Never the guard's free-text detail.
+HALTED_BY = "sec_ai.halted_by"
+GUARD_POSITION = "sec_ai.guard_position"
 
 # --- Run attribution (SCOPE_AUDIT; RUN_ID also on SCOPE_USAGE, SCOPE_MESSAGES,
 # and required on SCOPE_RUNS) ---------------------------------------------------

@@ -126,6 +126,8 @@ sec_ai.outcome        "deny"
 sec_ai.user_roles     ["analyst", "billing"]   native string array; [] when none
 sec_ai.deciding_role  ""                   role that granted/gated it; "" on a deny
 sec_ai.error_type     "policy_denied"      "" for allow
+sec_ai.halted_by      "pii_scrubber"       label of the guard that halted the call; absent when none did
+sec_ai.guard_position "before_tool"        or "after_tool"; sent with halted_by, absent otherwise
 sec_ai.reason         "denied for path"
 sec_ai.violations     ["v1", "v2"]         native string array, capped (§7)
 sec_ai.hint           '{"glob": "/x/**"}'  JSON *string*; absent when unset

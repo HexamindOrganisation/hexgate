@@ -323,6 +323,36 @@ def test_multi_role_event_round_trips_both_new_columns(
     assert "role" not in audit._DECISION_COLUMNS
 
 
+def test_guard_halt_event_stores_the_guard_and_its_position(
+    client: TestClient, fake_clickhouse: MagicMock
+) -> None:
+    r = client.post(
+        "/v1/audit/decisions",
+        json=_event(
+            error_type="guard_denied",
+            halted_by="pii_scrubber",
+            guard_position="before_tool",
+        ),
+    )
+    assert r.status_code == 202
+    assert _inserted(fake_clickhouse, "halted_by") == "pii_scrubber"
+    assert _inserted(fake_clickhouse, "guard_position") == "before_tool"
+
+
+def test_event_without_a_guard_stores_empty_guard_columns(
+    client: TestClient, fake_clickhouse: MagicMock
+) -> None:
+    r = client.post("/v1/audit/decisions", json=_event())
+    assert r.status_code == 202
+    assert _inserted(fake_clickhouse, "halted_by") == ""
+    assert _inserted(fake_clickhouse, "guard_position") == ""
+
+
+def test_unknown_guard_position_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        DecisionEvent(**_event(halted_by="g", guard_position="sideways"))
+
+
 def test_old_sdk_role_only_event_materializes_a_single_role_set(
     client: TestClient, fake_clickhouse: MagicMock
 ) -> None:
@@ -1155,6 +1185,8 @@ def _decision_row(total: int, **overrides) -> tuple:
         "arguments": "",
         "attributes": "",
         "run_id": audit.ZERO_RUN_ID,
+        "halted_by": "",
+        "guard_position": "",
         "total_matches": total,
     }
     base.update(overrides)
@@ -1204,6 +1236,26 @@ def test_list_decisions_total_from_window_function() -> None:
     assert page["rows"][0]["arguments"] is None
     assert page["rows"][0]["attributes"] is None
     assert "total_matches" not in page["rows"][0]
+
+
+def test_list_decisions_returns_the_halting_guard() -> None:
+    client = MagicMock()
+    client.query.return_value.result_rows = [
+        _decision_row(
+            2,
+            error_type="guard_denied",
+            halted_by="pii_scrubber",
+            guard_position="after_tool",
+        ),
+        _decision_row(2),  # a policy decision, or a row from before the columns
+    ]
+    client.query.return_value.column_names = _LIST_COLUMN_NAMES
+
+    page = list_decisions(client, project_id="p1", since_hours=24)
+
+    assert page["rows"][0]["halted_by"] == "pii_scrubber"
+    assert page["rows"][0]["guard_position"] == "after_tool"
+    assert (page["rows"][1]["halted_by"], page["rows"][1]["guard_position"]) == ("", "")
 
 
 def test_list_decisions_returns_the_role_set_and_deciding_role() -> None:

@@ -90,6 +90,8 @@ _DECISION_COLUMNS = [
     "run_denials",
     "run_total_tokens",
     "run_elapsed_ms",
+    "halted_by",
+    "guard_position",
 ]
 
 # async_insert batches small inserts; wait_for_async_insert=1 blocks until flush
@@ -158,6 +160,8 @@ def _decision_row(
         event.run_denials,
         event.run_total_tokens,
         event.run_elapsed_ms,
+        event.halted_by,
+        event.guard_position,
     ]
 
 
@@ -648,7 +652,7 @@ _LIST_COLUMNS = (
     "event_id, occurred_at, received_at, agent_name, agent_version_id, "
     "session_id, user_id, tool_name, user_roles, deciding_role, "
     "outcome, error_type, reason, violations, hint, arguments, attributes, "
-    "run_id"
+    "run_id, halted_by, guard_position"
 )
 
 
