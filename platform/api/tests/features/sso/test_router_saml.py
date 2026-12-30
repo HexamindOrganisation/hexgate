@@ -10,10 +10,10 @@ from hexgate_api.features.sso.service import issuer_key
 from tests.features.sso.conftest import (
     AUTH_ISSUER,
     ISSUER,
-    ORIGIN,
     OWNER_ID,
     as_user,
     connection_rows,
+    put_saml,
     put_sso,
 )
 from tests.features.sso.saml_metadata import (
@@ -24,13 +24,6 @@ from tests.features.sso.saml_metadata import (
     key_descriptor,
     metadata,
 )
-
-
-def put_saml(client, url, **body):
-    payload = {"protocol": "saml", "domains": [], **body}
-    if "metadata_url" not in body:
-        payload.setdefault("metadata_xml", metadata())
-    return client.put(url, json=payload, headers=as_user(OWNER_ID, **ORIGIN))
 
 
 async def test_put_saml_happy_path(client, url, auth, factory):

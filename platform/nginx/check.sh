@@ -189,7 +189,8 @@ routes=("= /v1/traces 7001" "^~ /mcp 7002" "= /.well-known/oauth-protected-resou
         "^~ /v1/assistant/ 7003"
         "= /api/auth/sign-in/sso 7004" "^~ /api/auth/sso/callback/ 7004" "^~ /api/auth/sso/saml2/sp/acs/ 7004"
         "= /api/auth/hexgate/handoff-token 7004"
-        "= /api/auth/sign-out 7004" "^~ /v1/auth/sso/ 7000" "~ ^/v1/orgs/[^/]+/sso(/|$) 7000")
+        "= /api/auth/sign-out 7004" "^~ /v1/auth/sso/ 7000" "~ ^/v1/orgs/[^/]+/sso$ 7000"
+        "~ ^/v1/orgs/[^/]+/sso/ 7000")
 # The one location that answers 404 itself: the deny-by-default under /api/auth/.
 deny="^~ /api/auth/"
 while IFS= read -r header; do
@@ -251,7 +252,8 @@ fi
 sso_zones=("= /api/auth/sign-in/sso hexgate_auth_prod" "^~ /api/auth/sso/callback/ hexgate_auth_prod"
            "^~ /api/auth/sso/saml2/sp/acs/ hexgate_auth_prod"
            "= /api/auth/hexgate/handoff-token hexgate_auth_prod" "= /api/auth/sign-out hexgate_auth_prod"
-           "^~ /v1/auth/sso/ hexgate_sso_prod" "~ ^/v1/orgs/[^/]+/sso(/|$) hexgate_sso_prod")
+           "^~ /v1/auth/sso/ hexgate_sso_prod" "~ ^/v1/orgs/[^/]+/sso$ hexgate_sso_prod"
+           "~ ^/v1/orgs/[^/]+/sso/ hexgate_sso_prod")
 for entry in "${sso_zones[@]}"; do
     match="${entry% *}" zone="${entry##* }"
     if ! location_block "$match" | grep -qE "^limit_req zone=$zone( |;)"; then
@@ -330,5 +332,6 @@ expect PUT /v1/orgs/org-1/sso "200 api"
 # Pasted SAML metadata: the api takes 256k of it, before JSON escaping.
 head -c $((300 * 1024)) /dev/zero >"$tmp/metadata"
 expect PUT /v1/orgs/org-1/sso "200 api" "$tmp/metadata"
+expect POST /v1/orgs/org-1/sso/domains/a.example/verify 413 "$tmp/metadata"
 expect POST /v1/orgs/org-1/sso/domains/a.example/verify "200 api"
 echo "live: the allowlisted /api/auth/ paths reach auth, the rest of /api/auth/ is 404 for GET, HEAD and POST"

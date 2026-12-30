@@ -43,6 +43,7 @@ from hexgate_api.models import (
     utcnow,
 )
 from hexgate_api.settings import get_settings
+from tests.features.sso.saml_metadata import metadata
 
 ISSUER = "https://idp.acme.example/realms/acme"
 PUBLIC_IP = "93.184.216.34"
@@ -244,6 +245,13 @@ def put_sso(client, url, user_id=OWNER_ID, **body):
     }
     payload = {k: v for k, v in payload.items() if v is not None}
     return client.put(url, json=payload, headers=as_user(user_id, **ORIGIN))
+
+
+def put_saml(client, url, **body):
+    payload = {"protocol": "saml", "domains": [], **body}
+    if "metadata_url" not in body:
+        payload.setdefault("metadata_xml", metadata())
+    return client.put(url, json=payload, headers=as_user(OWNER_ID, **ORIGIN))
 
 
 async def connection_rows(factory) -> list[SsoConnection]:
