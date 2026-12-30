@@ -96,8 +96,10 @@ async def test_when_metadata_is_invalid_then_422_and_nothing_written(
     response = put_saml(client, url, metadata_xml=metadata(keys=""))
 
     assert response.status_code == 422
-    assert response.json()["detail"]["code"] == "sso_invalid_saml_metadata"
-    assert response.json()["detail"]["message"]
+    assert response.json()["detail"] == {
+        "code": "sso_invalid_saml_metadata",
+        "message": "the metadata has no RSA signing certificate",
+    }
     assert auth.requests == []
     assert await connection_rows(factory) == []
 
@@ -128,6 +130,8 @@ async def test_when_auth_down_then_saml_put_503(client, url, auth, factory):
     "sources",
     [
         {"metadata_xml": None},
+        {"metadata_xml": ""},
+        {"metadata_xml": " \n"},
         {"metadata_xml": metadata(), "metadata_url": "https://idp.acme.example/m"},
     ],
 )
@@ -138,8 +142,9 @@ async def test_when_not_exactly_one_metadata_source_then_422(
     assert auth.requests == []
 
 
-async def test_when_protocol_unknown_then_422(client, url, auth):
-    assert put_saml(client, url, protocol="ldap").status_code == 422
+@pytest.mark.parametrize("put", [put_saml, put_sso])
+async def test_when_protocol_unknown_then_422(client, url, auth, put):
+    assert put(client, url, protocol="ldap").status_code == 422
     assert auth.requests == []
 
 
@@ -164,7 +169,9 @@ async def test_when_oidc_becomes_saml_then_no_secret_asked_and_provider_id_kept(
     assert response.status_code == 200, response.text
     saml = response.json()
     assert (saml["protocol"], saml["issuer"]) == ("saml", ENTITY_ID)
-    provider_id = (await connection_rows(factory))[0].provider_id
+    [row] = await connection_rows(factory)
+    assert row.issuer_key == issuer_key(ENTITY_ID)
+    provider_id = row.provider_id
     assert oidc["redirect_uri"].endswith(f"/{provider_id}")
     assert saml["redirect_uri"].endswith(f"/{provider_id}")
 

@@ -68,6 +68,7 @@ class FakeIdp:
     # Bytes are served as they are, anything else as JSON.
     document: dict | bytes = field(default_factory=discovery_document)
     status: int = 200
+    headers: dict[str, str] = field(default_factory=dict)
     requests: list[httpx.Request] = field(default_factory=list)
 
     async def resolve(self, host: str):
@@ -83,7 +84,7 @@ class FakeIdp:
         async def stream():
             yield body
 
-        return httpx.Response(self.status, content=stream())
+        return httpx.Response(self.status, headers=self.headers, content=stream())
 
 
 @pytest.fixture

@@ -183,6 +183,25 @@ def test_when_not_exactly_one_idp_then_refused(descriptors):
         parse_metadata(metadata(descriptors))
 
 
+def _federation(*entities: str) -> str:
+    inside = "".join(entity.split("?>", 1)[1] for entity in entities)
+    namespace = "urn:oasis:names:tc:SAML:2.0:metadata"
+    return f'<EntitiesDescriptor xmlns="{namespace}">{inside}</EntitiesDescriptor>'
+
+
+def test_when_one_idp_is_wrapped_in_entities_descriptor_then_read():
+    sp = metadata("<md:SPSSODescriptor/>", entity_id="https://sp.example")
+
+    assert parse_metadata(_federation(sp, metadata())) == parse_metadata(metadata())
+
+
+def test_when_two_entities_each_hold_an_idp_then_refused():
+    other = metadata(entity_id="https://other.example")
+
+    with pytest.raises(SamlMetadataError, match="one identity provider, not 2"):
+        parse_metadata(_federation(metadata(), other))
+
+
 def test_when_no_entity_id_then_refused():
     with pytest.raises(SamlMetadataError, match="entityID"):
         parse_metadata(metadata(entity_id=" "))
@@ -194,11 +213,14 @@ def test_when_not_xml_then_refused(xml):
         parse_metadata(xml)
 
 
-def test_when_entities_declared_then_refused_unexpanded():
+@pytest.mark.parametrize(
+    "before", ["", '<?xml version="1.0"?>\n', "<!-- from our IdP -->"]
+)
+def test_when_entities_declared_then_refused_unexpanded(before):
     bomb = '<!DOCTYPE x [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]><x>&b;</x>'
 
     with pytest.raises(SamlMetadataError, match="DOCTYPE"):
-        parse_metadata(bomb)
+        parse_metadata(before + bomb)
 
 
 def test_when_deeply_nested_then_refused_not_crashed():
@@ -248,8 +270,9 @@ async def test_when_metadata_url_is_http_then_not_public(idp):
 
 async def test_when_metadata_url_redirects_then_refused(idp):
     idp.status = 302
+    idp.headers = {"Location": "https://idp.acme.example/moved"}
 
-    with pytest.raises(PublicFetchError, match="HTTP 302|redirect"):
+    with pytest.raises(PublicFetchError, match="redirect"):
         await fetch_metadata(URL)
 
 

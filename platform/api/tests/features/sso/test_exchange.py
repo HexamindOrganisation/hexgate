@@ -284,10 +284,12 @@ async def test_when_existing_user_and_email_not_verified_then_refused(
     assert await _memberships(factory, "u-carol") == {}
 
 
+# Even the same subject is another identity: it comes from another IdP.
+@pytest.mark.parametrize("name_id", ["name-id-zoe", "sub-zoe"])
 async def test_when_connection_moves_from_oidc_to_saml_then_linked_user_refused(
-    sso, factory, url
+    sso, factory, url, name_id
 ) -> None:
-    # Another IdP, so another subject, and SAML never says an email is verified.
+    # SAML never says an email is verified, so it cannot link by email either.
     assert post(sso, handoff()).status_code == 204
     [linked] = await _rows(factory, OAuthAccount)
     sso.cookies.clear()
@@ -296,7 +298,7 @@ async def test_when_connection_moves_from_oidc_to_saml_then_linked_user_refused(
     assert moved.json()["domains"][0]["verified_at"] is not None
 
     response = post(
-        sso, handoff(idp_iss=ENTITY_ID, idp_sub="name-id-zoe", email_verified=False)
+        sso, handoff(idp_iss=ENTITY_ID, idp_sub=name_id, email_verified=False)
     )
 
     refused(response, "sso_link_needs_verified_email")
