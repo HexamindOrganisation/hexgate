@@ -6,7 +6,7 @@ test states where a host resolves and what the issuer serves.
 
 The fake auth answers its internal routes as ``platform/auth`` does: GET
 200/404, PUT 204 or 400 ``secret_required`` (a new provider, or a changed
-issuer, client id or token endpoint, without a secret), DELETE 204/404.
+issuer, client id or token endpoint, without a secret; none is asked of a SAML provider), DELETE 204/404.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from hexgate_api.models import (
     utcnow,
 )
 from hexgate_api.settings import get_settings
+from tests.features.sso.saml_metadata import metadata
 
 ISSUER = "https://idp.acme.example/realms/acme"
 PUBLIC_IP = "93.184.216.34"
@@ -64,8 +65,10 @@ def discovery_document(issuer: str = ISSUER, **overrides) -> dict:
 class FakeIdp:
     # host -> addresses; a host missing here does not resolve.
     hosts: dict[str, list[str]] = field(default_factory=dict)
-    document: dict = field(default_factory=discovery_document)
+    # Bytes are served as they are, anything else as JSON.
+    document: dict | bytes = field(default_factory=discovery_document)
     status: int = 200
+    headers: dict[str, str] = field(default_factory=dict)
     requests: list[httpx.Request] = field(default_factory=list)
 
     async def resolve(self, host: str):
@@ -73,12 +76,24 @@ class FakeIdp:
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        body = json.dumps(self.document).encode()
+        document = self.document
+        body = (
+            document if isinstance(document, bytes) else json.dumps(document).encode()
+        )
 
         async def stream():
             yield body
 
-        return httpx.Response(self.status, content=stream())
+        return httpx.Response(self.status, headers=self.headers, content=stream())
+
+
+@pytest.fixture
+def fresh_settings(monkeypatch) -> Iterator[None]:
+    """The SSO fetches' settings, whatever the developer's own env sets."""
+    monkeypatch.delenv("HEXGATE_SSO_ALLOW_HTTP_ISSUER", raising=False)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -114,7 +129,8 @@ ORIGIN = {"Origin": DASHBOARD}
 class FakeAuth:
     providers: dict[str, dict] = field(default_factory=dict)
     requests: list[httpx.Request] = field(default_factory=list)
-    # "up", "down" (connection refused) or an HTTP status to answer everything with.
+    # "up", "down" (connection refused), "refuses" (PUT answers 400
+    # ``invalid_provider``) or an HTTP status to answer everything with.
     mode: str | int = "up"
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
@@ -132,8 +148,13 @@ class FakeAuth:
         if request.method == "DELETE":
             return httpx.Response(204 if self.providers.pop(provider_id, None) else 404)
         body = json.loads(request.content)
+        if self.mode == "refuses":
+            return httpx.Response(400, json={"code": "invalid_provider"})
+        if body.get("protocol") == "saml":
+            self.providers[provider_id] = body
+            return httpx.Response(204)
         same_client = stored is not None and all(
-            stored[k] == body[k] for k in ("issuer", "clientId", "tokenEndpoint")
+            stored.get(k) == body[k] for k in ("issuer", "clientId", "tokenEndpoint")
         )
         secret = body.get("clientSecret") or (
             stored["clientSecret"] if same_client else None
@@ -225,6 +246,18 @@ def put_sso(client, url, user_id=OWNER_ID, **body):
     }
     payload = {k: v for k, v in payload.items() if v is not None}
     return client.put(url, json=payload, headers=as_user(user_id, **ORIGIN))
+
+
+def put_saml(client, url, **body):
+    payload = {"protocol": "saml", "domains": [], **body}
+    if "metadata_url" not in body:
+        payload.setdefault("metadata_xml", metadata())
+    return client.put(url, json=payload, headers=as_user(OWNER_ID, **ORIGIN))
+
+
+async def connection_rows(factory) -> list[SsoConnection]:
+    async with factory() as session:
+        return list((await session.exec(select(SsoConnection))).all())
 
 
 async def domain_rows(factory) -> list[SsoDomain]:

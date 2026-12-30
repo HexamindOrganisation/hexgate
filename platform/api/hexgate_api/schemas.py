@@ -130,14 +130,16 @@ class SsoConnectionRead(BaseModel):
 
     protocol: str
     issuer: str
+    # What the IdP knows Hexgate by. SAML: Hexgate's entity id (the Audience).
     client_id: str
     # Where the IdP sends a sign-in back; the owner registers it at the IdP.
+    # SAML: the assertion consumer service URL.
     redirect_uri: str
     scopes: list[str]
     enforced: bool
     break_glass_user_id: Optional[str]
     # auth has no provider for this connection (its database was rebuilt):
-    # sign-in fails until the owner enters the secret again.
+    # sign-in fails until the owner enters the secret (SAML: the metadata) again.
     needs_secret: bool
     domains: list[SsoDomainRead]
 
@@ -146,8 +148,10 @@ _SsoText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)
 
 
 class SsoConnectionPut(BaseModel):
-    """``PUT /v1/orgs/{org_id}/sso``: create or replace the org's connection."""
+    """``PUT /v1/orgs/{org_id}/sso``: create or replace the org's OIDC connection."""
 
+    # Absent in every body sent before SAML existed.
+    protocol: Literal["oidc"] = "oidc"
     issuer: Annotated[_SsoText, StringConstraints(max_length=2048)]
     client_id: Annotated[_SsoText, StringConstraints(max_length=512)]
     # Required on create and when issuer or client_id changes; absent keeps
@@ -157,6 +161,27 @@ class SsoConnectionPut(BaseModel):
     ] = None
     # Required: an omitted list must not read as "remove every domain".
     domains: list[str]
+
+
+class SsoSamlConnectionPut(BaseModel):
+    """``PUT /v1/orgs/{org_id}/sso`` for a SAML IdP: its metadata, pasted or by URL.
+
+    The metadata is read once and not kept.
+    """
+
+    protocol: Literal["saml"]
+    # parse_metadata caps it, in bytes.
+    metadata_xml: Optional[_SsoText] = None
+    metadata_url: Optional[Annotated[_SsoText, StringConstraints(max_length=2048)]] = (
+        None
+    )
+    domains: list[str]
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "SsoSamlConnectionPut":
+        if (self.metadata_xml is None) == (self.metadata_url is None):
+            raise ValueError("give metadata_xml or metadata_url")
+        return self
 
 
 class SsoConnectionPatch(BaseModel):

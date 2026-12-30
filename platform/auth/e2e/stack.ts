@@ -1,5 +1,5 @@
-// The whole product behind one origin, routed as nginx does on the box: four
-// paths to the auth service, the rest of /api/auth/ a 404, and platform-api
+// The whole product behind one origin, routed as nginx does on the box: its
+// allowlisted paths to the auth service, the rest of /api/auth/ a 404, and platform-api
 // (which serves the built dashboard) for everything else. Postgres and the two companies' Keycloak realms come
 // from compose.yml.
 import { spawn, type ChildProcess } from "node:child_process";
@@ -153,7 +153,7 @@ async function stopApi(api: ChildProcess) {
 }
 
 /** The paths platform/nginx sends to the auth service. */
-const AUTH_PATHS = /^\/api\/auth\/(sign-in\/sso|sign-out|hexgate\/handoff-token|sso\/callback\/.*)$/;
+const AUTH_PATHS = /^\/api\/auth\/(sign-in\/sso|sign-out|hexgate\/handoff-token|sso\/callback\/.*|sso\/saml2\/sp\/acs\/.*)$/;
 
 const proxy: RequestListener = (req, res) => {
   const path = req.url!.split("?")[0];

@@ -131,7 +131,7 @@ whole; see `platform/DEPLOY.md`.
 
 | Env var | Purpose |
 |---|---|
-| `HEXGATE_AUTH_PORT` | The host port the auth service's container publishes on loopback, for the reverse proxy to route its four `/api/auth/` paths to. The container itself always listens on 3000. Set per stage in the `/hexgate/<stage>` secret. |
+| `HEXGATE_AUTH_PORT` | The host port the auth service's container publishes on loopback, for the reverse proxy to route its allowlisted `/api/auth/` paths to. The container itself always listens on 3000. Set per stage in the `/hexgate/<stage>` secret. |
 | `HEXGATE_AUTH_INTERNAL_TOKEN` | The bearer the API sends to the auth service's internal provider routes. Set per stage in the `/hexgate/<stage>` secret: the API reads it too. |
 | `HEXGATE_AUTH_POSTGRES_PASSWORD` | The password of the auth service's own Postgres login, which `make platform-up` creates or updates. Never the main `HEXGATE_POSTGRES_PASSWORD`. Set per stage in the `/hexgate/<stage>-auth` secret, never in `/hexgate/<stage>`. |
 | `HEXGATE_AUTH_SECRET` | Better Auth's secret; it encrypts the hand-off signing keys at rest, so a new value makes the stored keys unreadable. Set per stage in the `/hexgate/<stage>-auth` secret, never in `/hexgate/<stage>`. |

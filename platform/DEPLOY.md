@@ -27,12 +27,12 @@ hostname and path.
                            │    path /v1/traces             → 127.0.0.1:7001
                            │    path /mcp (+ its metadata)  → 127.0.0.1:7002
                            │    path /v1/assistant/         → 127.0.0.1:7003
-                           │    4 paths under /api/auth/    → 127.0.0.1:7004
+                           │    allowlisted /api/auth/ …    → 127.0.0.1:7004
    app.staging.hexgate.ai  │  Host: app.staging.hexgate.ai  → 127.0.0.1:7200
                            │    path /v1/traces             → 127.0.0.1:7201
                            │    path /mcp (+ its metadata)  → 127.0.0.1:7202
                            │    path /v1/assistant/         → 127.0.0.1:7203
-                           │    4 paths under /api/auth/    → 127.0.0.1:7204
+                           │    allowlisted /api/auth/ …    → 127.0.0.1:7204
                   ┌───────┴───────────────┐    ┌───────────────────────┐
                   │ hexgate-prod          │    │ hexgate-staging       │
                   │  api→pg,ch            │    │  api→pg,ch            │
@@ -123,8 +123,8 @@ Then add two routes to the box's reverse proxy (one-time), so each hostname
 terminates TLS and proxies to its loopback port:
 
 ```
-app.hexgate.ai          → 127.0.0.1:7000   (except path /v1/traces → 127.0.0.1:7001, the MCP paths → 127.0.0.1:7002, /v1/assistant/ → 127.0.0.1:7003, and four /api/auth/ paths → 127.0.0.1:7004)
-app.staging.hexgate.ai  → 127.0.0.1:7200   (except path /v1/traces → 127.0.0.1:7201, the MCP paths → 127.0.0.1:7202, /v1/assistant/ → 127.0.0.1:7203, and four /api/auth/ paths → 127.0.0.1:7204)
+app.hexgate.ai          → 127.0.0.1:7000   (except path /v1/traces → 127.0.0.1:7001, the MCP paths → 127.0.0.1:7002, /v1/assistant/ → 127.0.0.1:7003, and the allowlisted /api/auth/ paths → 127.0.0.1:7004)
+app.staging.hexgate.ai  → 127.0.0.1:7200   (except path /v1/traces → 127.0.0.1:7201, the MCP paths → 127.0.0.1:7202, /v1/assistant/ → 127.0.0.1:7203, and the allowlisted /api/auth/ paths → 127.0.0.1:7204)
 ```
 
 The `/v1/traces` path routes to the stage's `HEXGATE_OTLP_PORT` — the
@@ -299,19 +299,20 @@ while the feature stays dark. `HEXGATE_ASSISTANT_MODEL` and
 without a model every chat turn is refused (503). Set a credit limit with a
 daily reset on the OpenRouter key before enabling a stage.
 
-**The auth routes** are in the same files. Only four paths under `/api/auth/`
+**The auth routes** are in the same files. Only these paths under `/api/auth/`
 reach the stage's `HEXGATE_AUTH_PORT`: `= /api/auth/sign-in/sso`, `^~
-/api/auth/sso/callback/`, `= /api/auth/hexgate/handoff-token` and `=
+/api/auth/sso/callback/`, `^~ /api/auth/sso/saml2/sp/acs/` (a SAML IdP's signed
+answer, up to 256k), `= /api/auth/hexgate/handoff-token` and `=
 /api/auth/sign-out`; `^~ /api/auth/` answers 404 for everything else (Better
 Auth's provider management, its JWKS, its `/error` page), and the service
 refuses the same paths itself. Its `/internal/` routes are never routed: the
 api calls them on the compose network (`http://auth:3000`) with
 `HEXGATE_AUTH_INTERNAL_TOKEN`. Better Auth's own rate limiter is off (behind
 the proxy it cannot see the client IP and would throttle every user as one),
-so the `hexgate_auth_<stage>` zone on those four paths is the only limit, and
+so the `hexgate_auth_<stage>` zone on those paths is the only limit, and
 `hexgate_sso_<stage>` limits the api's SSO routes (`/v1/auth/sso/` and
 `/v1/orgs/<id>/sso…`), which have no limiter in the api. `make nginx-check`
-starts a real nginx on the include and fails unless the four paths reach
+starts a real nginx on the include and fails unless those paths reach
 auth and every other `/api/auth/` path is a 404 for GET, HEAD and POST.
 
 auth has its own Postgres login and database (`hexgate_auth`), created and
@@ -339,7 +340,7 @@ and the key becomes that hop's address, throttling every user as one.
 make platform-up STAGE=prod
 # /srv/hexgate-staging
 make platform-up STAGE=staging
-# then reload the box's reverse proxy so it routes to 7000/7200 (+ /v1/traces → 7001/7201, MCP paths → 7002/7202, /v1/assistant/ → 7003/7203, four /api/auth/ paths → 7004/7204)
+# then reload the box's reverse proxy so it routes to 7000/7200 (+ /v1/traces → 7001/7201, MCP paths → 7002/7202, /v1/assistant/ → 7003/7203, the allowlisted /api/auth/ paths → 7004/7204)
 ```
 
 Bring the env stacks up before the proxy routes them, so TLS issuance doesn't

@@ -56,12 +56,14 @@ from hexgate_api.models import (
 from tests.features.sso.conftest import (
     add_connection,
     ed25519_jwk,
+    put_saml,
     AUTH_ISSUER,
     ISSUER,
     MEMBER_ID,
     ORIGIN,
     OWNER_ID,
 )
+from tests.features.sso.saml_metadata import ENTITY_ID
 
 KID = "test-key"
 _KEY = Ed25519PrivateKey.generate()
@@ -280,6 +282,28 @@ async def test_when_existing_user_and_email_not_verified_then_refused(
     refused(response, "sso_link_needs_verified_email")
     await _nothing_written(factory)
     assert await _memberships(factory, "u-carol") == {}
+
+
+# Even the same subject is another identity: it comes from another IdP.
+@pytest.mark.parametrize("name_id", ["name-id-zoe", "sub-zoe"])
+async def test_when_connection_moves_from_oidc_to_saml_then_linked_user_refused(
+    sso, factory, url, name_id
+) -> None:
+    # SAML never says an email is verified, so it cannot link by email either.
+    assert post(sso, handoff()).status_code == 204
+    [linked] = await _rows(factory, OAuthAccount)
+    sso.cookies.clear()
+    moved = put_saml(sso, url, domains=["acme.example"])
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["domains"][0]["verified_at"] is not None
+
+    response = post(
+        sso, handoff(idp_iss=ENTITY_ID, idp_sub=name_id, email_verified=False)
+    )
+
+    refused(response, "sso_link_needs_verified_email")
+    [account] = await _rows(factory, OAuthAccount)
+    assert (account.id, account.account_id) == (linked.id, "sub-zoe")
 
 
 async def test_when_new_user_and_email_not_verified_then_created(sso, factory) -> None:

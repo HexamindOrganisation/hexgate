@@ -48,6 +48,7 @@ from hexgate_api.features.sso.enforcement import (
 )
 from hexgate_api.features.sso.exchange import ExchangeRefused, exchange
 from hexgate_api.features.sso.jwks import JwksCache, get_jwks
+from hexgate_api.features.sso.saml import SamlMetadataError
 from hexgate_api.features.sso.service import (
     SecretRequired,
     delete_connection,
@@ -63,6 +64,7 @@ from hexgate_api.schemas import (
     SsoDiscovered,
     SsoDomainVerified,
     SsoExchange,
+    SsoSamlConnectionPut,
 )
 from hexgate_api.settings import get_settings
 
@@ -126,7 +128,7 @@ async def api_get_sso(
 )
 async def api_put_sso(
     org_id: str,
-    body: SsoConnectionPut,
+    body: SsoConnectionPut | SsoSamlConnectionPut,
     membership: tuple[User, OrganizationMember] = Depends(require_org_owner),
     session: AsyncSession = Depends(get_session),
     auth: AuthClient = Depends(get_auth_client),
@@ -141,6 +143,11 @@ async def api_put_sso(
     except SecretRequired:
         raise HTTPException(
             status_code=422, detail={"code": "sso_secret_required"}
+        ) from None
+    except SamlMetadataError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "sso_invalid_saml_metadata", "message": str(exc)},
         ) from None
     except NotPublicError as exc:
         raise HTTPException(

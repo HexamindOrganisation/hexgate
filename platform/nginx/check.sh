@@ -29,7 +29,8 @@
 #      every SSO route carries its zone: Better Auth's limiter is off and the
 #      api has none.
 #   8. Live: prod's include behind a running nginx with stub upstreams. The
-#      four allowlisted /api/auth/ paths reach auth; every other /api/auth/
+#      allowlisted /api/auth/ paths reach auth, a SAML answer over the
+#      other paths' 64k body cap included; every other /api/auth/
 #      path, `..` and `%2e%2e` included, is a 404 for GET, HEAD and POST;
 #      /internal/ never reaches auth. Needs curl and the free ports 17900,
 #      17904 and 17980.
@@ -186,8 +187,10 @@ location_block() {
 routes=("= /v1/traces 7001" "^~ /mcp 7002" "= /.well-known/oauth-protected-resource/mcp 7002"
         "= /.well-known/oauth-authorization-server 7000" "= /.well-known/jwks.json 7000" "^~ /v1/oauth/ 7000"
         "^~ /v1/assistant/ 7003"
-        "= /api/auth/sign-in/sso 7004" "^~ /api/auth/sso/callback/ 7004" "= /api/auth/hexgate/handoff-token 7004"
-        "= /api/auth/sign-out 7004" "^~ /v1/auth/sso/ 7000" "~ ^/v1/orgs/[^/]+/sso(/|$) 7000")
+        "= /api/auth/sign-in/sso 7004" "^~ /api/auth/sso/callback/ 7004" "^~ /api/auth/sso/saml2/sp/acs/ 7004"
+        "= /api/auth/hexgate/handoff-token 7004"
+        "= /api/auth/sign-out 7004" "^~ /v1/auth/sso/ 7000" "~ ^/v1/orgs/[^/]+/sso$ 7000"
+        "~ ^/v1/orgs/[^/]+/sso/ 7000")
 # The one location that answers 404 itself: the deny-by-default under /api/auth/.
 deny="^~ /api/auth/"
 while IFS= read -r header; do
@@ -247,8 +250,10 @@ fi
 # Every SSO route is rate-limited: Better Auth's limiter is off and the api
 # has none, so a route without its zone has no limit at all.
 sso_zones=("= /api/auth/sign-in/sso hexgate_auth_prod" "^~ /api/auth/sso/callback/ hexgate_auth_prod"
+           "^~ /api/auth/sso/saml2/sp/acs/ hexgate_auth_prod"
            "= /api/auth/hexgate/handoff-token hexgate_auth_prod" "= /api/auth/sign-out hexgate_auth_prod"
-           "^~ /v1/auth/sso/ hexgate_sso_prod" "~ ^/v1/orgs/[^/]+/sso(/|$) hexgate_sso_prod")
+           "^~ /v1/auth/sso/ hexgate_sso_prod" "~ ^/v1/orgs/[^/]+/sso$ hexgate_sso_prod"
+           "~ ^/v1/orgs/[^/]+/sso/ hexgate_sso_prod")
 for entry in "${sso_zones[@]}"; do
     match="${entry% *}" zone="${entry##* }"
     if ! location_block "$match" | grep -qE "^limit_req zone=$zone( |;)"; then
@@ -289,11 +294,13 @@ trap 'kill "$(cat "$tmp/live.pid" 2>/dev/null)" 2>/dev/null; rm -rf "$tmp"' EXIT
 for _ in $(seq 50); do [[ -s "$tmp/live.pid" ]] && break; sleep 0.1; done
 
 # Fails unless method $1 on path $2 answers "<status> <body>" starting with $3.
+# $4, if given, is a file to send as the body.
 # --path-as-is: curl would otherwise resolve the `..` itself. HEAD needs -I:
 # with -X HEAD curl waits for a body that never comes.
 expect() {
     local code method=(-X "$1")
     [[ "$1" == HEAD ]] && method=(-I)
+    [[ -n "${4:-}" ]] && method+=(--data-binary "@$4")
     rm -f "$tmp/reply"
     code="$(curl -s --max-time 5 --path-as-is -o "$tmp/reply" -w '%{http_code}' "${method[@]}" "http://127.0.0.1:17980$2")" || true
     if [[ "$code $(cat "$tmp/reply" 2>/dev/null)" != "$3"* ]]; then
@@ -303,15 +310,30 @@ expect() {
 }
 expect POST /api/auth/sign-in/sso "200 auth"
 expect GET /api/auth/sso/callback/sso_abc "200 auth"
+expect POST /api/auth/sso/saml2/sp/acs/sso_abc "200 auth"
 expect GET /api/auth/hexgate/handoff-token "200 auth"
 expect POST /api/auth/sign-out "200 auth"
+# The form with a SAML answer may be 256k, more than on any other auth path.
+head -c $((250 * 1024)) /dev/zero >"$tmp/answer"
+expect POST /api/auth/sso/saml2/sp/acs/sso_abc "200 auth" "$tmp/answer"
+expect POST /api/auth/sso/callback/sso_abc 413 "$tmp/answer"
+head -c $((257 * 1024)) /dev/zero >"$tmp/answer"
+expect POST /api/auth/sso/saml2/sp/acs/sso_abc 413 "$tmp/answer"
 for path in /api/auth/sso/register /api/auth/sso/update-provider /api/auth/jwks /api/auth/error \
-        /api/auth/sso/callback/../register /api/auth/sso/callback/%2e%2e/%2e%2e/jwks /api/auth/internal/providers/x; do
+        /api/auth/sso/callback/../register /api/auth/sso/saml2/sp/metadata/sso_abc \
+        /api/auth/sso/saml2/sp/acs/../metadata/sso_abc /api/auth/sso/saml2/sp/slo/sso_abc \
+        /api/auth/sso/callback/%2e%2e/%2e%2e/jwks /api/auth/internal/providers/x; do
     for method in GET HEAD POST; do expect "$method" "$path" 404; done
 done
 # /internal/ is never routed to auth: it falls to the api's catch-all.
 expect GET /internal/providers/sso_abc "200 api"
 expect GET /v1/auth/sso/discover "200 api"
 expect PUT /v1/orgs/org-1/sso "200 api"
+# Pasted SAML metadata: the api takes 256k of it, before JSON escaping.
+head -c $((300 * 1024)) /dev/zero >"$tmp/metadata"
+expect PUT /v1/orgs/org-1/sso "200 api" "$tmp/metadata"
+expect POST /v1/orgs/org-1/sso/domains/a.example/verify 413 "$tmp/metadata"
+head -c $((600 * 1024)) /dev/zero >"$tmp/metadata"
+expect PUT /v1/orgs/org-1/sso 413 "$tmp/metadata"
 expect POST /v1/orgs/org-1/sso/domains/a.example/verify "200 api"
-echo "live: the four /api/auth/ paths reach auth, the rest of /api/auth/ is 404 for GET, HEAD and POST"
+echo "live: the allowlisted /api/auth/ paths reach auth, the rest of /api/auth/ is 404 for GET, HEAD and POST"

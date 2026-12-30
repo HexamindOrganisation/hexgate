@@ -10,12 +10,7 @@ from hexgate_api.settings import get_settings
 from tests.features.sso.conftest import ISSUER, discovery_document
 
 
-@pytest.fixture(autouse=True)
-def _fresh_settings(monkeypatch):
-    monkeypatch.delenv("HEXGATE_SSO_ALLOW_HTTP_ISSUER", raising=False)
-    get_settings.cache_clear()
-    yield
-    get_settings.cache_clear()
+pytestmark = pytest.mark.usefixtures("fresh_settings")
 
 
 async def test_discover_happy_path(idp):
