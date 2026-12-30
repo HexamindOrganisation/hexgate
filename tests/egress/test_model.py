@@ -54,6 +54,27 @@ def test_connect_to_args_brackets_ipv6_in_url() -> None:
     assert args["url"] == "https://[2606:4700::1]:443"
 
 
+@pytest.mark.parametrize(
+    ("typed", "host"),
+    [("API.Example.COM", "api.example.com"), ("2606:4700::ABCD", "2606:4700::abcd")],
+)
+def test_connect_to_args_lowercases_the_host_as_http_does(
+    typed: str, host: str
+) -> None:
+    args = connect_to_args(typed, 443)
+
+    assert args["host"] == host
+    display = f"[{host}]" if ":" in host else host
+    assert args["url"] == f"https://{display}:443"
+    # The same host over plain HTTP: both schemes give the policy one spelling.
+    assert (
+        http_to_args("GET", f"http://{f'[{typed}]' if ':' in typed else typed}/")[
+            "host"
+        ]
+        == host
+    )
+
+
 def test_split_authority_with_port() -> None:
     assert split_authority("api.github.com:443") == ("api.github.com", 443)
 

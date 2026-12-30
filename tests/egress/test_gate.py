@@ -51,6 +51,20 @@ async def test_denies_other_host() -> None:
     assert not result.allowed
 
 
+async def test_allows_an_allowlisted_host_connected_to_in_capitals() -> None:
+    gate = Gate(_enforcer("allow", ['args.host in ["ok.example.com"]']), _agent())
+    result = await gate.check(connect_to_args("OK.Example.COM", 443))
+    assert result.allowed
+
+
+async def test_denies_a_denied_host_connected_to_in_capitals() -> None:
+    """A rule against a host holds whatever case the client sends it in: an
+    uppercase ``CONNECT`` target used to slip past it over HTTPS (#141)."""
+    gate = Gate(_enforcer("allow", ['args.host != "evil.example.com"']), _agent())
+    result = await gate.check(connect_to_args("EVIL.Example.com", 443))
+    assert not result.allowed
+
+
 async def test_ip_literal_is_denied_by_host_allowlist() -> None:
     gate = Gate(_enforcer("allow", ['args.host in ["ok.example.com"]']), _agent())
     result = await gate.check(connect_to_args("203.0.113.5", 443))
