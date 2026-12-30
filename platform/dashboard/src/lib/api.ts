@@ -455,6 +455,11 @@ export interface PolicyTestResponse {
   reason: string | null;
   violations: string[];
   hint: string | null;
+  /** Whether the policy (the draft included) declares the request's agent; an
+   * agent it does not declare was evaluated under the generic `"*"` view. */
+  agent_declared: boolean;
+  /** The agents the policy declares, `"*"` first. */
+  declared_agents: string[];
 }
 
 // --- Audit dashboard (mirrors platform/api/schemas.py) ----------------------

@@ -1,8 +1,9 @@
 /**
  * TestPanel tests — the decision tester drives the role/agent form and posts
  * the default sample call to `/policy/test`, rendering the verdict (with its
- * reason, violations, and hint). Covers the allow path, an error path, and the
- * two disabled states (no roles / doesn't resolve).
+ * reason, violations, and hint). Covers the allow path, an error path, the
+ * two disabled states (no roles / doesn't resolve), and an agent the policy
+ * does not declare (#470).
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -48,6 +49,8 @@ describe("TestPanel", () => {
       reason: "within refund limit",
       violations: [],
       hint: "looks good",
+      agent_declared: true,
+      declared_agents: ["*"],
     };
     const spy = stubTest(verdict);
     renderPanel();
@@ -97,6 +100,17 @@ describe("TestPanel", () => {
     );
   });
 
+  it("tests the generic agent when the agent field is left empty", async () => {
+    const spy = stubTest({ outcome: "allow", violations: [] });
+    renderPanel();
+    await userEvent.clear(screen.getByPlaceholderText("*"));
+
+    await userEvent.click(screen.getByRole("button", { name: /check/i }));
+
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(JSON.parse(spy.mock.calls[0][1].body as string).agent).toBe("*");
+  });
+
   it("selects a different role before testing", async () => {
     const spy = stubTest({
       outcome: "allow",
@@ -110,6 +124,69 @@ describe("TestPanel", () => {
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const sent = JSON.parse(spy.mock.calls[0][1].body as string);
     expect(sent.role).toBe("billing");
+  });
+
+  describe("when the tested agent is not declared", () => {
+    const generic = {
+      outcome: "allow",
+      reason: null,
+      violations: [],
+      hint: null,
+      agent_declared: false,
+      declared_agents: ["*", "billing_bot", "triage_bot"],
+    } satisfies PolicyTestResponse;
+
+    async function testAs(agent: string) {
+      const field = screen.getByPlaceholderText("*");
+      await userEvent.clear(field);
+      await userEvent.type(field, agent);
+      await userEvent.click(screen.getByRole("button", { name: /check/i }));
+    }
+
+    it("says the verdict is the generic one and lists the declared agents", async () => {
+      stubTest(generic);
+      renderPanel();
+
+      await testAs("biling_bot");
+
+      const warning = await screen.findByRole("status");
+      expect(warning).toHaveTextContent(
+        "biling_bot is not declared in this policy",
+      );
+      expect(warning).toHaveTextContent("generic * one");
+      for (const name of ["*", "billing_bot", "triage_bot"]) {
+        expect(screen.getByRole("button", { name })).toBeInTheDocument();
+      }
+      // The verdict stays: it is what the agent would get at run time.
+      expect(screen.getByText("ALLOW")).toBeInTheDocument();
+    });
+
+    it("tests a declared agent picked from the list in its place", async () => {
+      const spy = stubTest(generic);
+      renderPanel();
+      await testAs("biling_bot");
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "billing_bot" }),
+      );
+
+      await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+      const sent = JSON.parse(spy.mock.calls[1][1].body as string);
+      expect(sent).toMatchObject({ agent: "billing_bot", role: "support" });
+      expect(screen.getByPlaceholderText("*")).toHaveValue("billing_bot");
+    });
+
+    it("warns about nothing when the agent is declared", async () => {
+      stubTest({ ...generic, agent_declared: true });
+      renderPanel();
+
+      await testAs("billing_bot");
+
+      await waitFor(() =>
+        expect(screen.getByText("ALLOW")).toBeInTheDocument(),
+      );
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
   });
 
   it("degrades (no crash) on an unknown outcome from the server", async () => {
