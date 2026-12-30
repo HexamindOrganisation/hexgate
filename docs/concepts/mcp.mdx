@@ -94,3 +94,6 @@ Runs [`deploy/mcp_gate_demo.py`](https://github.com/HexamindOrganisation/hexgate
   error; the toolset doesn't auto-reconnect.
 - **Declarative `mcp_servers:` block in `agent.yaml`** — attach servers
   programmatically via `MCPToolset(...)`; there's no YAML wiring yet.
+
+An OpenAI Agents SDK server passed directly as `Agent(mcp_servers=[...])` is gated
+too, under the name the model calls: see [OpenAI Agents](/adapters/openai#mcp-servers).

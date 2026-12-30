@@ -80,10 +80,13 @@ if __name__ == "__main__":
 
 ## Under the hood
 
-- `HexgateRunner.run` calls `wrap_openai_agent`, which builds a `PolicySet` for
-  `(api_key, agent.name, tool_names)`, constructs one `PolicyEnforcer`, and returns
-  a `dataclasses.replace`'d copy of the agent with policy-gated tool copies — your
+- `HexgateRunner.run` resolves the agent's policy from the platform, builds one
+  `PolicyEnforcer`, and calls `wrap_openai_agent`, which returns a
+  `dataclasses.replace`'d copy of the agent with policy-gated tool copies — your
   original `agent` is untouched.
+- The tools of the agent's `mcp_servers` are gated too. The SDK builds them on
+  every turn (`Agent.get_mcp_tools`), so the copy is of a subclass of your agent's
+  class that gates each one as it is built; a clone the SDK makes keeps it.
 - The runner opens an `async with hexgate_context:` scope around the underlying `Runner.run*`
   call. When the model calls a tool, the guard asks `enforcer.decide(...)` for a
   `Decision`. On non-allow, it returns `decision.as_error_message()` — a
@@ -93,6 +96,20 @@ if __name__ == "__main__":
   metadata={"user_roles": ...})`, so Langfuse spans carry the caller identity.
 
 `run_sync` and `run_streamed` work the same way.
+
+## MCP servers
+
+Tools served by `Agent(mcp_servers=[...])` go through the same policy check,
+guards and approval as the agent's own tools. The policy names a tool as the
+model calls it: by default the SDK exposes an MCP tool under its bare name
+(`drop_database`). To have the server in the name, turn on the SDK's
+`include_server_in_tool_names` (`openai-agents` 0.17 and later) in the agent's
+`mcp_config`: the model then calls a server-prefixed name, and that is the name
+the policy uses.
+
+The SDK's own approval for an MCP server (`require_approval`) still applies, before
+the policy check. MCP tools hosted by OpenAI (`HostedMCPTool`) run on OpenAI's
+side and are not gated by hexgate.
 
 ## Agent-level enforcement
 
