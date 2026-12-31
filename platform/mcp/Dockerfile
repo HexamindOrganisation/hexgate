@@ -6,12 +6,12 @@
 # bumps.
 
 # The uv binary only, for the image below.
-FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 # The official Python image, not uv's python image: it is rebuilt with each
 # Debian point release, where uv's lagged and shipped fixable openssl/gnutls
 # CVEs. Same base as platform/api/Dockerfile.
-FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
 
 # Debian publishes security fixes to bookworm-security days to weeks before
 # the official image is rebuilt with them, and the image scan fails on any

@@ -17,7 +17,7 @@ ARG TARGETARCH
 # once, natively, instead of again under emulation.
 # Base images are pinned by digest (tag kept for readability), so a re-pushed
 # tag can't change what we publish; Dependabot proposes the bumps.
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS dashboard
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS dashboard
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
@@ -52,13 +52,13 @@ ADD --checksum=sha256:74ebcc877967025eefbf609436ae620470ddb6a504547d577b717c5610
 FROM opa-${TARGETARCH} AS opa
 
 # The uv binary only, for the runtime stage below.
-FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 # ---- control-plane API ---------------------------------------------------
 # The official Python image, not uv's python image: it is rebuilt with each
 # Debian point release, where uv's lagged and shipped fixable openssl/gnutls
 # CVEs. uv is copied in from its own pinned image.
-FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
 
 # Debian publishes security fixes to bookworm-security days to weeks before
 # the official image is rebuilt with them, and the image scan fails on any
